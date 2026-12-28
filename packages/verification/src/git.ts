@@ -141,6 +141,24 @@ export class GitReader {
     throw new IncorrectInputError(`the git configuration of the repository is not correct: ${r.err}`);
   }
 
+  /** Writes one value to the configuration file of the repository. git reads no other file and starts no program for this. */
+  async setConfigValue(key: string, value: string): Promise<void> {
+    await this.#run(["config", "--file", join(this.at.commonDir, "config"), "--replace-all", key, value]);
+  }
+
+  readRef(name: string): string | undefined {
+    return readRef(this.at, name);
+  }
+
+  /** The commit of the working files. Undefined if the branch has no commit. */
+  head(): string | undefined {
+    const text = textOf(join(this.at.gitDir, "HEAD"))?.trim() ?? "";
+    if (SHA.test(text)) return text;
+    const name = symbolicTarget(text);
+    if (name === undefined) throw new IncorrectInputError("the file HEAD of the repository is damaged");
+    return this.readRef(name);
+  }
+
   /** Copies a commit and all its ancestors, with no files. */
   async requireCommit(sha: string, what: string): Promise<void> {
     const wrong = new IncorrectInputError(`${what} ${sha} is not a commit in this repository, or its history is damaged`);
@@ -251,6 +269,13 @@ export class GitReader {
       });
       return other[0] === undefined ? [] : [{ path: c.path, with: other[0] }];
     });
+  }
+
+  /** All files and links of a commit, with no folders and no submodules. */
+  async files(commit: string): Promise<Map<string, TreeEntry>> {
+    await this.#requireFiles(commit);
+    const out = (await this.#run(["ls-tree", "-r", "-z", "--full-tree", commit])).toString("utf8");
+    return new Map([...out.matchAll(/(\d{6}) blob ([0-9a-f]+)\t([^\0]+)\0/g)].map(([, mode = "", sha = "", path = ""]) => [path, { mode, sha }]));
   }
 
   /** The entry of one path in a commit, or undefined. */
