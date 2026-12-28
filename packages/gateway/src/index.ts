@@ -1,2 +1,3 @@
-// Empty until its stream of M2 is approved (docs/m2/plan-shared.md).
-export {};
+export { type GatewayOptions, JournalError, LocalGateway } from "./gateway.ts";
+export { GatewayFileError } from "./errors.ts";
+export { parseModels, readCredential, readModels } from "./models.ts";
