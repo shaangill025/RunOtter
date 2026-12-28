@@ -10,9 +10,9 @@ A package is created at the milestone where it first gets code. `contracts`, `ve
 | `contracts` | M0 | Schemas, state machine, assurance calculation, ports, data formats. Pure code: no file, network, process, or clock access | No harness package |
 | `verification` | M1 | Verification environment, diff guard, evidence store | `contracts` |
 | `repo-harness` | M1 | The commands repo init, audit, verify, and map. Must operate without the control plane and the runtime (REPO-10) | `contracts`, `verification` |
-| `control-plane` | M2 | Identity, policy gate, budgets, audit API | `contracts` |
-| `gateway` | M2 | Model gateway and provider adapters | `contracts` |
-| `runtime` | M2 | Triggers, run execution, sandbox, event log, Git host | `contracts`, `verification` |
+| `control-plane` | M2 | Identity, evaluation of the policy, organization configuration, audit API. It operates in the process of the command in M2 (ADR 0019) | `contracts` |
+| `gateway` | M2 | Model gateway, price list, and budget ledger. The provider adapters are in the engines (GW-4) | `contracts` |
+| `runtime` | M2 | Triggers, run execution, sandbox, event log, Git host, context manifest, secret scan, publication | `contracts`, `verification` |
 | `engines/*` | M2, M3 | One adapter for each engine | `contracts` |
 | `cli` | M1 | The `harness` command. The only place that connects implementations to ports | All packages |
 | `evaluations` | M4 | Task runner, comparison, reports | `contracts`, `verification`, `runtime` |
