@@ -320,7 +320,8 @@ The gateway owns the ledger `budget.db`. The log is the history. Both can stop a
 | `packages/control-plane`, `runtime`, `gateway`, `engines/own-loop` | Empty packages with all dependencies of both plans, so `pnpm-lock.yaml` changes one time. `yaml` for `control-plane` and `gateway` |
 | `packages/runtime` | One entry file for each folder. No stream changes a common `index.ts` |
 | `packages/cli/src/commands/` | One file for each group of commands, with the behaviour of today |
-| `packages/cli/src/main.ts` | Registers each group of commands of both plans, with an empty file for each new group. No stream changes it |
+| `packages/cli/src/main.ts` | Registers each group of commands of both plans, with an empty file for each new group, and `revoke.ts` for `policy revoke`. No stream changes it |
+| `packages/cli/package.json` | All dependencies of both plans. No stream changes it |
 | `packages/verification` | The export of `private-git.ts` in `src/index.ts`, and a separate entry `./container` in `package.json`, with empty files. No stream changes these two files |
 
 A first test in S2 puts a failing test in `packages/engines/own-loop/test/` and shows that `pnpm test` finds it. The final commit does not contain it.
@@ -437,7 +438,7 @@ In both cases, a setting of the repository on the Git host is not the control â€
 
 ## Docker test before the contracts
 
-This test starts containers, so it needs its own approval of the person, or the approval of M2. It uses only temporary folders and an image with a locked digest. It is not production code. The limit is 2 hours. **S3 and S4 wait for its result**, because an alternative of I3 (a volume in the place of a mount) also changes how stream A reads the worktree.
+This test starts containers, so it needs its own permission of the person (step 0). It uses only temporary folders and an image with a locked digest. It is not production code. The limit is 2 hours. **S3 and S4 wait for its result**, because an alternative of I3 (a volume in the place of a mount) also changes how stream A reads the worktree.
 
 | # | Question | If the result is bad |
 | --- | --- | --- |
