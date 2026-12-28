@@ -170,9 +170,10 @@ describe("EVT-10 end of a run", () => {
   it("after run.finalized, accepts only outcome and budget.reconciled", () => {
     const d = HISTORIES.running();
     d.log.add(...reserve("r1")).add(...settle("r1", "1000", "0", false));
+    const settled_event_id = d.log.events.at(-1)?.envelope.id ?? "";
     d.steps("session_ended", "checks_passed", "pr_merged");
     d.log.finalize().add("outcome", { outcome: "defect" })
-      .add("budget.reconciled", { settled_event_id: "evt-1", difference_microusd: "-400", price_list_version: "1" });
+      .add("budget.reconciled", { settled_event_id, difference_microusd: "-400", price_list_version: "1" });
     expect(rebuildRun(d.log.events)).toMatchObject({ state: "merged", finalized: true, settled_cost: 600n });
     expect(() => rebuildRun([...d.log.events, d.log.make("run.state", { from: "merged", to: "failed", cause: "error" })])).toThrow("after run.finalized");
   });
@@ -202,6 +203,105 @@ describe("GW-9 money in the replay", () => {
   it("shows a cost above the reservation, and does not hide it", () => {
     const { log } = HISTORIES.running();
     expect(rebuildRun(log.add(...reserve("a")).add(...settle("a", "1200", "0")).events).settled_cost).toBe(1200n);
+  });
+});
+
+describe("GW-9 EVT-12 reconciliation in the replay", () => {
+  const reconcile = (settled_event_id: string, difference_microusd: string) =>
+    ["budget.reconciled", { settled_event_id, difference_microusd, price_list_version: "1" }] as const;
+  /** A run with one uncertain settlement of 1000 and one certain settlement of 250. */
+  function settled() {
+    const { log } = HISTORIES.running();
+    log.add(...reserve("a")).add(...settle("a", "1000", "0", false));
+    const uncertain = log.events.at(-1)?.envelope.id ?? "";
+    log.add(...reserve("b")).add(...settle("b", "250", "750"));
+    return { log, uncertain, certain: log.events.at(-1)?.envelope.id ?? "" };
+  }
+  const after = (log: RunLog, ...e: ReturnType<typeof reconcile>) => rebuildRun([...log.events, log.make(...e)]);
+
+  it("corrects an uncertain settlement one time", () => {
+    const { log, uncertain } = settled();
+    expect(rebuildRun(log.events)).toMatchObject({ settled_cost: 1250n, uncertain_settlements: new Map([[uncertain, 1000n]]) });
+    log.add(...reconcile(uncertain, "-400"));
+    expect(rebuildRun(log.events)).toMatchObject({ settled_cost: 850n, uncertain_settlements: new Map() });
+    expect(() => after(log, ...reconcile(uncertain, "-400"))).toThrow("still open");
+    expect(() => after(log, ...reconcile(uncertain, "0"))).toThrow("still open");
+  });
+  it("accepts a difference of zero, a cost of zero, and a cost above the reservation", () => {
+    for (const [difference, cost] of [["0", 1250n], ["-1000", 250n], ["500", 1750n]] as const) {
+      const { log, uncertain } = settled();
+      expect(after(log, ...reconcile(uncertain, difference)).settled_cost).toBe(cost);
+    }
+  });
+  it("refuses a cost below zero for this settlement, also if the total of the run stays positive", () => {
+    const { log, uncertain } = settled();
+    expect(() => after(log, ...reconcile(uncertain, "-1001"))).toThrow("below zero");
+  });
+  it("refuses a certain settlement, an event of a different type, and an event of a different run", () => {
+    const { log, certain } = settled();
+    const other = new RunDriver({}, "0043").steps("started", "prepared").log.add(...reserve("a")).add(...settle("a", "1000", "0", false));
+    for (const id of [certain, log.events[0]?.envelope.id ?? "", other.events.at(-1)?.envelope.id ?? "", "evt-unknown"])
+      expect(() => after(log, ...reconcile(id, "-1"))).toThrow("does not name");
+  });
+  it("refuses a reconciliation before its settlement", () => {
+    const { log } = HISTORIES.running();
+    log.add(...reserve("a"));
+    const next = `evt-0042-${log.events.length + 2}`;
+    log.add(...reconcile(next, "-1")).add(...settle("a", "1000", "0", false));
+    expect(log.events.at(-1)?.envelope.id).toBe(next);
+    expect(() => rebuildRun(log.events)).toThrow("does not name");
+  });
+  it("refuses the correction of a run that never settled an amount, after run.finalized", () => {
+    const { log } = HISTORIES.merged();
+    log.finalize();
+    expect(() => after(log, ...reconcile("evt-0042-1", "100"))).toThrow("does not name");
+  });
+  it("refuses an uncertain settlement that is not the full reservation, a second use of a reservation ID, and a second use of an event ID", () => {
+    const { log } = HISTORIES.running();
+    log.add(...reserve("a"));
+    expect(() => rebuildRun([...log.events, log.make(...settle("a", "1200", "0", false))])).toThrow("full reservation");
+    log.add(...settle("a", "250", "750"));
+    expect(() => rebuildRun([...log.events, log.make(...reserve("a"))])).toThrow("used before");
+    const id = log.events[0]?.envelope.id;
+    expect(() => rebuildRun([...log.events, log.make(...reserve("b"), { id })])).toThrow("event ID was used before");
+  });
+  it("for generated histories, the settled cost is the sum of the corrected settlements", async () => {
+    const call = fc.record({
+      amount: fc.bigInt({ min: 0n, max: 10n ** 12n }), certain: fc.boolean(), part: fc.integer({ min: 0, max: 100 }),
+      actual: fc.option(fc.bigInt({ min: 0n, max: 2n * 10n ** 12n }), { nil: undefined }),
+    });
+    await fc.assert(
+      fc.property(fc.array(call, { maxLength: 15 }), fc.boolean(), (calls, atEnd) => {
+        const d = HISTORIES.running();
+        const late: (() => void)[] = [];
+        let expected = 0n;
+        let open = 0;
+        for (const [i, c] of calls.entries()) {
+          const cost = c.certain ? (c.amount * BigInt(c.part)) / 100n : c.amount;
+          d.log.add(...reserve(`r${i}`, c.amount.toString())).add(...settle(`r${i}`, cost.toString(), (c.amount - cost).toString(), c.certain));
+          const id = d.log.events.at(-1)?.envelope.id ?? "";
+          const { actual } = c;
+          if (c.certain || actual === undefined) {
+            expected += cost;
+            if (!c.certain) open++;
+            continue;
+          }
+          expected += actual;
+          const correct = () => void d.log.add(...reconcile(id, (actual - c.amount).toString()));
+          if (atEnd) late.push(correct);
+          else correct();
+        }
+        if (atEnd) {
+          d.step("stop_command");
+          d.log.finalize();
+          for (const correct of late.reverse()) correct();
+        }
+        const s = rebuildRun(d.log.events);
+        expect(s.settled_cost).toBe(expected);
+        expect(s.uncertain_settlements.size).toBe(open);
+      }),
+      seeded(200),
+    );
   });
 });
 

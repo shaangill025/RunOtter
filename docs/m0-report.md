@@ -6,16 +6,16 @@ Date: 2026-12-27. Branch: `m0-contracts`. **Result: complete, locally and in CI.
 
 | Item | Result | Evidence |
 | --- | --- | --- |
-| `pnpm lint` and `pnpm test` locally | Satisfactory | 456 tests in 14 files, also in a clean clone of commit `54bc2dd` |
+| `pnpm lint` and `pnpm test` locally | Satisfactory | 481 tests in 15 files |
 | `pnpm lint` and `pnpm test` in CI | Satisfactory | [run 52203694969](https://github.com/shaangill025/RunOtter/actions/runs/52203694969) for commit `2d40c03`: the jobs `verify` and `supply-chain` pass |
 | One storage suite, two fakes, the same results | Satisfactory | `test/ports/contracts.test.ts`: 12 cases. Six storages with a defect fail the suite |
-| Each transition, refusal of others, replay | Satisfactory | `test/run/transitions.test.ts`, `test/run/rebuild.test.ts` |
+| Each transition, refusal of others, replay | Satisfactory | `test/run/transitions.test.ts`, `test/run/rebuild.test.ts`, `test/run/publication.test.ts` |
 | Assurance level for each combination | Satisfactory | `test/engine/assurance.test.ts`: 393216 combinations of all conditions, and 18750 of the operation controls. A status other than `verified` never increases the level, for each of the 13 capabilities |
 | RFC 8785, money, schema versions | Satisfactory | `test/formats/` |
 | Tests with generated inputs | Satisfactory | State machine, replay, canonical form, reservations, and expiry use generated inputs. The assurance test is exhaustive instead |
 | Architecture and import check | Satisfactory | `docs/architecture.md`, `pnpm check:boundaries` |
 | Threat model with a control and an ID for each threat | Satisfactory with a limit | 29 threats. T12 is open: its ID is only a partial control (R1) |
-| Trace of each implemented ID | Satisfactory | `docs/trace.md`: 90 IDs |
+| Trace of each implemented ID | Satisfactory | `docs/trace.md`: 92 IDs |
 
 ## Checks
 
@@ -26,7 +26,7 @@ Date: 2026-12-27. Branch: `m0-contracts`. **Result: complete, locally and in CI.
 | Built entry points `.` and `./testing` | Import correctly. The storage suite passes on the built files. The main entry point contains no fake |
 | `pnpm audit --audit-level high` | No known vulnerabilities |
 | Secret scan with gitleaks | Pass in CI, for the full history. The tool is not on the local computer |
-| Validation of the CI file with actionlint | **Not done.** The tool is not on the local computer. GitHub accepted the file and ran the two jobs |
+| Validation of the CI file with actionlint | Pass: actionlint 1.7.12, no errors. Its optional shellcheck rule did not operate, because shellcheck is not on the local computer |
 | Tests on the pinned Node 26.15.1 | Pass in CI. The local version is 26.10.0, which the package permits |
 
 ## What M0 contains
@@ -43,12 +43,26 @@ M0 does not contain an engine, an adapter, a policy evaluator, a repo command, a
 
 ## Deviations
 
-1. The first event of a run also has the field `repository`. RUN-35 does not list it, but the mandatory exclusions and the chain rules need it.
+1. The first event of a run also has the field `repository`. RUN-35 lists it since the review.
 2. The canonical form refuses integers outside the safe range. RFC 8785 accepts them. This is DAT-1.
 3. The reader has only version 1 of each real schema. The test for an earlier version uses a sample schema with two versions.
 4. `org.yaml` has no schema. SPEC.md does not define its fields.
 5. One lint-configuration test exceeded its time limit of 5 seconds while the computer had a high load. The limit is now 30 seconds.
 6. `main` started with the specification commit `bcb4893` only, after the work of M0 was complete. The pull request contains all other work.
+
+## Corrections after the review
+
+The review of M0 found that the replay accepted some histories that are not possible. These are corrected and have regression tests.
+
+| Finding | Correction |
+| --- | --- |
+| `budget.reconciled` could name a settlement that does not exist | It must name an uncertain settlement of the same run, one time, and the cost cannot be below zero (GW-9) |
+| `pr_open` was possible with no check and no publication | The order is checks, `publication.completed`, `pr_open`, for one commit (RUN-36) |
+| Found during the correction: the candidate commit could change after the checks | A candidate is possible only in `running` and `repairing` |
+| Found during the correction: a commit that a person denied could be published | The denial blocks this commit |
+| Found during the correction: event IDs and reservation IDs could have a second use | One use in a run (EVT-12) |
+
+[ADR 0013](adr/0013-replay-invariants.md) gives the invariants of the replay and the invariants that M2 must examine.
 
 ## Risks that are not resolved
 
