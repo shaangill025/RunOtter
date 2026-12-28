@@ -32,14 +32,15 @@ S2 changes `.github/workflows/`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lo
 | Event | Change | Replay rule | Source |
 | --- | --- | --- | --- |
 | `policy.recorded` (new) | The policy snapshot and its hash | One time, in `preparing`, before `config.recorded`. The hash in `config.recorded` and in each `action.decision` must be the same | G1, POL-15 |
-| `secrets.scanned` (new) | `target`: `worktree` or `candidate`. The version of the scanner. `result`: `clean`, `finding`, or `error`. For each finding: rule, path, line, fingerprint, and if it is permitted. Never the value | The cause `prepared` needs a scan of the worktree with the result `clean`, or with only permitted findings. If the person approves X9, `publication.completed` needs the same for the candidate commit | SEC-6 |
+| `secret.scan` (new) | `phase`: `start` or `publication`. `commit_sha`. Name, version, and hash of the scanner. `result`: `clean`, `found`, or `error`. `findings`: rule, path, line, fingerprint, and `permitted`. Never the value. `clean` means that each finding is permitted, or that there is none | The cause `prepared` needs the result `clean` for the start commit. If the person approves X9, `publication.completed` needs `clean` for the candidate commit | SEC-6 |
 | `plan.approved` | Optional `waiver`: rule name, owner, expiry date | – | G3, ORG-6 |
-| `check.result` | For the source `check`: `end` (`exited`, `timed-out`, `memory-limit`, `container-lost`), `duration_ms`, and `exit_code` only if `end` is `exited` | `passed` needs `exited` | X4, VER-12 |
-| `check.result` for a proof | No new field. The ID is `proof-<n>`, and `n` is the same number as `criterion` in the evidence item. A failed proof is thus a failed check, and the run can repair it | For each criterion with a proof that is not `human-review`, the publication needs a result `passed`. The task is in the log, so the replay can examine this | RUN-9, RUN-14 |
-| `model.call` | Counts for `input`, `cache_write`, `cache_read`, `output`, and `reasoning` in the place of the two counts of today, and `price_list_version` | – | GW-11 |
+| `check.result`, source `check` | `end` (`exited`, `timed-out`, `memory-limit`, `container-lost`, `not-started`), `duration_ms`, `output_hash`, and `exit_code` only if `end` is `exited` | `passed` needs `exited` | X4, VER-12, VER-18 |
+| `check.result`, source `proof` (new) | The ID is `proof-<n>`. `criterion` is `n`, the same number as in the evidence item. `proof_type`: `red-green` or `test`. `candidate_end`, and `target_end` only for `red-green`, are values of `TestEnd`. `output_hash`. A failed proof is a failed check, so the run can repair it | `passed` agrees with `redGreenProves`, or for `test` with the end `passed`. The publication needs a satisfactory result for each criterion of the task: `proof-<n>` for these two types, and `verify-<script>` for the type `verify`. `human-review` has no result and stays open in the PR (X10) | RUN-9, RUN-14 |
+| `model.call` | `usage` in the place of the two counts of today: input as `fresh`, `cache-write`, `cache-read`, and output as `text`, `reasoning`. The kinds do not overlap. No `usage` if it is not known. Also `price_list_version`, `max_input_tokens`, and `max_output_tokens` | – | GW-3, GW-11 |
+| `run.state` with the cause `pr_merged` or `pr_closed` | `pr_end`: the login and the kind of the person who ended the PR, and the head commit | Exactly these two causes contain it | GIT-1, GIT-3 |
 
 - **Reserved check IDs:** `proof-`, `setup-`, and `verify-` are prefixes of the harness for a run. `setup-<id>` and `verify-<id>` record the other commands of `checks.yaml` (VER-18). S3 adds the rule that a check in version 2 of `checks.yaml` cannot start with one of them.
-- **No new event for the end of a PR.** The event is `run.state` with the cause `pr_merged` or `pr_closed`. `detail` contains the name of the person on the Git host.
+- **No new event for the end of a PR.** The event is `run.state` with the field `pr_end`. If its head commit is not the candidate commit, the status shows that a person added a commit.
 - **No new event for a revocation.** `revocation.added` exists, with organization or team scope.
 - `AppendRefusal` gets `secret` (G5, EVT-4).
 
@@ -53,6 +54,7 @@ S2 changes `.github/workflows/`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lo
 | `decision.resolved`, and `plan.invalidated` if there is one | The next state |
 | `plan.invalidated` in `checking` | `planning` |
 | `engine.session` (`ended`, in `running` or `repairing`, with the result `completed`) and `candidate.created` | `checking`. The end of a session because of a stop, an error, or a crash is a separate event |
+| The end of the PR for a run in `pr_open`, and `run.finalized` | `merged` or `closed`. No reservation is open in `pr_open` |
 | `publication.completed` | `pr_open`. A crash between the push and this append stays possible (RUN-36) |
 
 `RunWriter` refuses such an event alone. The replay still accepts a history that stops between the two, because SPEC.md says that a crash can occur there.
@@ -63,18 +65,20 @@ S2 changes `.github/workflows/`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lo
 | --- | --- | --- |
 | `sandbox.image` | Name with a digest (X8, SBX-7) | **Only the organization layer can contain it.** A different layer with this field is not valid, so a repository cannot select its own image |
 | `sandbox.cpus`, `memory_mb`, `processes`, `disk_mb` | Limits (SBX-4, X16) | The smallest value |
-| `check_hosts` | Hosts that a check can use after `setup` (X6) | A host is permitted if one layer names it and it is also in the network list below |
-| `server_tools` | Tools on the server side of a provider, by name (GW-5) | Only a name that each layer with this list contains. No list: none |
+| `network.hosts` | Hosts for the implementation container and for `setup` of the verification (SBX-3). No list: no network | Only a name that each layer with this list contains |
+| `network.check_hosts` | Hosts that a check can use after `setup` (X6). No list: no network | The same |
+| `server_tools` | Tools on the server side of a provider, each with the provider format and the name (GW-5) | Only a name that each layer with this list contains. No list: none |
 
 The rules for the fields of version 1 are in G2.
 
-**Network list.** The proxy cannot ask a person, and it accepts only full names. The compilation makes the list from the rules for `net.fetch`:
+**Network lists.** They are separate from the rules for `net.fetch`, because the proxy cannot ask a person and accepts only full names. A pattern in a list is not valid. The compilation then makes the lists more strict:
 
-1. Take each full host name with `allow` in a layer.
-2. Remove each name that a `deny` or `ask` rule of a layer matches. A deny or ask rule can be `*.example.com`. **An allow rule for `net.fetch` must be a full name.** A pattern is not valid.
-3. If the person approves I5 and X3, remove the hosts of Git services.
+1. Remove each name that a `deny` or `ask` rule for `net.fetch` matches in one of the layers. A person who forbids a host thus does it in one place.
+2. If the person approves I5 and X3, remove the hosts of Git services, **for all containers**.
 
-The snapshot contains the result as `network_hosts` and `check_hosts`. The gate still gives the decision for a typed `net.fetch`. A revocation of `net.fetch` removes the host from the list too.
+An `allow` rule for `net.fetch` gives a permission only for the typed action. It does not open the proxy. `harness policy test` shows a warning for such a host that is not in `network.hosts`.
+
+The snapshot contains the two results. The gate still gives the decision for a typed `net.fetch`. A revocation of `net.fetch` removes the host from the list too.
 
 **Snapshot.** All values after the compilation: tier, minimum level, engines, model aliases, limits, waiting times, `keep_days`, the new fields, the lists above, the layers, and the hash. Money is a decimal string. It contains no prices and no credentials. `CompiledPolicy` is the type in the code for the same data.
 
@@ -86,7 +90,7 @@ The files are in `~/.harness/`. An agent has no access to them.
 | --- | --- | --- |
 | `org.yaml` | Teams, roles, exceptions, knowledge, profile (SPEC.md section 4), and `repositories` (below) | Policy owner |
 | `policy/organization.yaml`, `policy/teams/<team>.yaml` | Layers in the format of `policy.yaml` | Policy owner |
-| `models.yaml` | The price list with its version. For each alias: `format`, `base_url`, `region`, `snapshot`, `context_window`, `input_addition`, `data_label`, a price for each kind of token, and the **name** of the credential | Budget owner |
+| `models.yaml` | The price list with its version. For each alias: `format`, `base_url`, `region`, `snapshot`, `context_window`, `input_addition`, `max_output_tokens`, `data_label`, a price for each kind of token, the size from which a long input has a different price, and the **name** of the credential | Budget owner |
 | `keys/signing.pem` | F3 | `harness init` |
 | `credentials/<name>` | Provider keys and the git token (I16). No other file contains a value | Person |
 
@@ -119,6 +123,7 @@ Each interface has a contract suite and one fake. The names can change in S4. Th
 | `PublicationPort` | `publish`, `readPullRequest` | PB | D |
 | `BudgetJournal` | `read(run)`, `append(event)` | B | GA |
 | `GatewayPort` (extended) | `start`, `stop`, `openRun`, `closeRun` | GA | D |
+| `ToolPort` | The four tools in the container. `SessionEnvironment` gives it, and `RunContext.tools` contains it | SB, OL | OL |
 | `EngineAdapter` | Provisional. `RunContext` gets `tools` and `ask` | OL | D |
 
 ```ts
@@ -184,6 +189,7 @@ export type AskPerson = (question: { text: string; blocking: boolean }, signal: 
 **Corrections for the sandbox port**
 
 - `remove` deletes the empty places that the driver made for protected paths that did not exist. The file list of SBX-10 has no exception for them. After a crash, the driver must still know them, for example from a label.
+- M2 has the purposes `implementation` and `verification`, and no `driver`.
 - `remove` returns only when the host sees the last write of the container.
 - `list` gives each container of the installation with its run and purpose.
 
@@ -192,13 +198,13 @@ export type AskPerson = (question: { text: string; blocking: boolean }, signal: 
 The gateway owns the ledger `budget.db`. The log is the history. Both can stop at different points, and `harness stop` operates in a different process. The rules are:
 
 1. The gateway reserves in the ledger, and then appends `budget.reserved`. If the append is `refused`, it releases the reservation in the ledger and sends nothing.
-2. Immediately before it sends, it changes the reservation in the ledger from `open` to `sending`, in one transaction. If the reservation is closed already, it sends nothing.
+2. Immediately before it sends, it changes the reservation in the ledger from `reserved` to `sending`, in one transaction. If the reservation is closed already, it sends nothing.
 3. `closeRun` reads the journal for each reservation that is not closed:
 
 | Ledger | Log | Action of `closeRun` |
 | --- | --- | --- |
-| `open` | No `budget.reserved` | Releases in the ledger only. Nothing was sent, and **no event is written** |
-| `open` | `budget.reserved` | Releases in the ledger, then appends `budget.released` |
+| `reserved` | No `budget.reserved` | Releases in the ledger only. Nothing was sent, and **no event is written** |
+| `reserved` | `budget.reserved` | Releases in the ledger, then appends `budget.released` |
 | `sending` | `budget.reserved` | Settles in full, not certain, then appends `budget.settled` |
 | Closed | `budget.reserved` with no end | Appends the end that the ledger contains, with the same key |
 
@@ -252,7 +258,7 @@ Streams of the foundation plan: A git, B log, C control plane, D gate and run co
 | Work item | IDs | Owner |
 | --- | --- | --- |
 | Start of a run: task, repository entry, ID, first event, target commit, **permitted engine and model alias**, tier, scan, snapshot | RUN-1, RUN-2, RUN-35, POL-4, POL-8, POL-15 | D, foundation 11 |
-| **Configuration identity** and `config.recorded`. The first manifest comes from `ContextPort`, the versions from each part | EVT-11, EVAL-9, ENG-6 | D, foundation 11. Real values in 15 |
+| **Configuration identity** and `config.recorded`. The first manifest comes from `ContextPort`. OL gives the prompt hash and the tool versions, GA the model snapshot, SB the image digest, and C the policy hash | EVT-11, EVAL-9, ENG-6 | D, foundation 11. Real values in 15 |
 | Order of the states, limits, repair, recovery | RUN-12, RUN-17 to RUN-19, POL-7, RUN-36 | D, foundation 11 |
 | **`harness run` and `--continue`**: the connection of all real parts | RUN-5, RUN-12 | **D, foundation 15**, after all streams. No other session |
 | `harness policy revoke`: the command and the event | POL-17 | D, foundation 12. C gives the role examination and the evaluation |
@@ -283,7 +289,7 @@ SPEC.md disagrees with itself. The M3 row delivers “the assurance level of eac
 
 | | Contents | Result |
 | --- | --- | --- |
-| **Recommendation** | The level stays in M3, as in the M3 row. In M2, `RunContext.assurance` is “not confirmed”. The status, the replay, and the PR say this. The minimum level of the policy is recorded, but M2 does not apply it, and `harness run` prints this each time. Proposed text for ASR-2: “This requirement applies from M3. In M2, each run must record that its level is not confirmed, and must not state a level.” | Less work and no false statement. A repository that needs a minimum level must not use M2 |
+| **Recommendation** | The level stays in M3, as in the M3 row. In M2, `RunContext.assurance` is “not calculated”. The status, the replay, and the PR say this. The minimum level of the policy is recorded, but M2 does not apply it, and `harness run` prints this each time. Proposed text for ASR-2: “This requirement applies from M3. In M2, each run must record that its level was not calculated, and must not state a level.” | Less work and no false statement. A repository that needs a minimum level must not use M2 |
 | Alternative | Move the calculation into M2. The function `assuranceLevel` exists. The capability tests of the own loop and the status of the five controls of ASR-10 must then be complete in M2 | The policy minimum has an effect immediately, but M2 gets work of M3 before its acceptance test |
 
 In both cases, a setting of the repository on the Git host is not the control “PR checks” of ASR-10. This control depends on the contract suite of its implementation.
