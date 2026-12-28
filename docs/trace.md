@@ -6,10 +6,18 @@ An ID in this table has its **contract part** in the code: a type, a validator, 
 that the contract suite examines on a fake. It does not state that the runtime behaviour exists.
 Production behaviour starts at the milestone that SPEC.md gives.
 
-Implemented IDs: 6
+Implemented IDs: 14
 
 | ID | Code | Tests |
 | --- | --- | --- |
+| DAT-1 | `packages/contracts/src/formats/canonical.ts` | `packages/contracts/test/formats/canonical.test.ts: DAT-1 RFC 8785 conformance: %s`<br>`packages/contracts/test/formats/canonical.test.ts: DAT-1 canonical hash` |
+| DAT-2 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-2 data with no version is refused` |
+| DAT-3 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-3 a writer writes only the newest version and refuses an unknown field` |
+| DAT-4 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-4 a reader reads each earlier version and does not change the stored data`<br>`packages/contracts/test/formats/version.test.ts: DAT-4 a format cannot exist without a reader for each earlier version` |
+| DAT-5 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-5 a reader refuses the version %s and names it` |
+| DAT-6 | `packages/contracts/src/formats/money.ts` | `packages/contracts/test/formats/money.test.ts: DAT-6 stored money` |
+| DAT-7 | `packages/contracts/src/formats/money.ts` | `packages/contracts/test/formats/money.test.ts: DAT-7 cost of a call` |
+| DAT-8 | `packages/contracts/src/formats/money.ts` | `packages/contracts/test/formats/money.test.ts: DAT-8 range of money` |
 | QLT-1 | `eslint.config.js` | `scripts/checks.test.ts: QLT-1 strict mode is on and the lint rules refuse the type any` |
 | QLT-2 | `scripts/trace.ts` | `scripts/checks.test.ts: QLT-2 trace check` |
 | QLT-3 | `.github/workflows/ci.yml` | `scripts/checks.test.ts: QLT-3 CI runs lint, types, and tests` |

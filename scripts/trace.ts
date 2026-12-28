@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { tsFiles } from "./files.ts";
 
-const ID = /\b[A-Z]{2,4}-\d+\b/g;
+// Only the prefixes of SPEC.md: a title can also contain names such as UTF-8.
+const ID = /\b(?:ORG|POL|RUN|VER|ENG|ASR|CTX|ACB|GW|SBX|EVT|REPO|EVAL|QLT|SEC|GIT|IDN|DAT)-\d+\b/g;
 
 export interface Source {
   path: string;
@@ -100,7 +101,7 @@ if (import.meta.main) {
   // @req QLT-6
   // The threat model must name only requirements that exist (QLT-6).
   const known = specIds(spec);
-  for (const id of new Set(readFileSync(join(root, "docs/threat-model.md"), "utf8").match(/\b(?:ORG|POL|RUN|VER|ENG|ASR|CTX|ACB|GW|SBX|EVT|REPO|EVAL|QLT|SEC|GIT|IDN|DAT)-\d+\b/g) ?? []))
+  for (const id of new Set(readFileSync(join(root, "docs/threat-model.md"), "utf8").match(ID) ?? []))
     if (!known.has(id)) errors.push(`docs/threat-model.md names ${id}, which is not in SPEC.md`);
   for (const e of errors) console.error(`trace: ${e}`);
   if (errors.length > 0) process.exitCode = 1;
