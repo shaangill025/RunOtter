@@ -17,6 +17,7 @@ import { SidecarLink } from "./link.ts";
 import {
   AGENT_UID, LABEL, type Labels, VOLUME_PLACE, agentContainer, externalNetwork, internalNetwork, keeperContainer, readerContainer, meterContainer, sidecarContainer, MIN_FREE_BYTES,
 } from "./settings.ts";
+import { readMeterLine } from "./meter.ts";
 import { type TarFile, readTar, writeTar } from "./tar.ts";
 import { Patience, Refusal, checkedFiles, noFiles, placeFiles, readWorkspace } from "./workspace.ts";
 
@@ -35,8 +36,8 @@ export interface DockerSandboxOptions {
 type No = { readonly ok: false; readonly reason: SandboxRefusal };
 const no = (reason: SandboxRefusal): No => ({ ok: false, reason });
 const OK = { ok: true as const };
-/** The meter measures each second. A silent meter is a failure. */
-const MEASURE_MS = 120_000;
+/** The first measurement can wait for the start of the container. After it, a meter with no size or no free space for this time is a failure. */
+const FIRST_MEASURE_MS = 120_000, SILENT_METER_MS = 20_000;
 /** After a crash, Docker can still execute the last requests. A recovery waits until no new object came for this time. */
 const QUIET_MS = 4000, SETTLE_MS = 120_000;
 /** A longer timer of Node ends immediately. The first process of the container still has the full limit. */
@@ -97,7 +98,7 @@ interface Box {
 }
 
 interface Summary { readonly Id: string; readonly Labels: Labels; readonly State: string }
-interface Inspection { readonly State: { readonly Running: boolean; readonly Pid: number; readonly OOMKilled: boolean } }
+interface Inspection { readonly State: { readonly Running: boolean; readonly Paused: boolean; readonly Pid: number; readonly OOMKilled: boolean } }
 
 /** Local Docker (I1). The design is in docs/m2/plan-isolation.md, and the README in packages/runtime/images has its limits. */
 export class DockerSandbox implements SandboxPort {
@@ -423,21 +424,35 @@ export class DockerSandbox implements SandboxPort {
     box.meter = socket;
     await new Promise<void>((done) => {
       let rest = "";
+      const timers: { free?: NodeJS.Timeout; size?: NodeJS.Timeout } = {};
       // A size that is not known is not a small size.
-      const lost = (cause: string) => { if (box.meter === socket) void this.#lose(box, cause); done(); };
+      const lost = (cause: string) => {
+        clearTimeout(timers.free);
+        clearTimeout(timers.size);
+        if (box.meter === socket) void this.#lose(box, cause);
+        done();
+      };
+      const wait = (what: "free" | "size", ms: number) => {
+        clearTimeout(timers[what]);
+        timers[what] = setTimeout(() => { lost(`the meter gave no line "${what}"`); }, ms);
+      };
       const streams = new Demultiplexer((_s, part) => {
         const lines = (rest + part.toString("latin1")).split("\n");
         rest = lines.pop() ?? "";
         for (const line of lines) {
-          const m = /^(\d+) (\d+) (\d+) (\d+)$/.exec(line);
-          socket.setTimeout(MEASURE_MS);
-          // A file with no content also uses space.
-          if (m === null || Math.max(Number(m[1]), Number(m[2])) + 512 * Number(m[3]) > limit || Number(m[4]) < MIN_FREE_BYTES) lost(`the disk: ${JSON.stringify(line.slice(0, 200))}, limit ${limit}`);
-          else done();
+          if (box.meter !== socket) return;
+          const m = readMeterLine(line);
+          if (m === undefined || ("free" in m ? m.free < MIN_FREE_BYTES : m.size > limit)) {
+            lost(`the disk: ${JSON.stringify(line.slice(0, 200))}, limit ${limit}`);
+            return;
+          }
+          wait("free" in m ? "free" : "size", SILENT_METER_MS);
+          if ("size" in m) done();
         }
       });
-      socket.on("data", (b) => { streams.add(b); }).on("error", (e) => { lost(`the meter: ${e.message}`); }).on("close", () => { lost("the meter ended"); }).on("timeout", () => { lost("the meter gave no size"); });
-      socket.setTimeout(MEASURE_MS);
+      wait("free", FIRST_MEASURE_MS);
+      wait("size", FIRST_MEASURE_MS);
+      socket.on("data", (b) => { streams.add(b); }).on("error", (e) => { lost(`the meter: ${e.message}`); }).on("close", () => { lost("the meter ended"); });
       this.#docker.json("POST", `/containers/${meter}/start`).catch((e: unknown) => { lost(`the meter: ${String(e)}`); });
     });
   }
@@ -560,31 +575,42 @@ export class DockerSandbox implements SandboxPort {
   }
 
   /**
-   * The threads of the agent, as the daemon sees them from outside. The first process has a different user. Not only the
-   * processes: if the first thread of a process ended, the process looks dead (Z) and its other threads still operate.
+   * The number of threads of the agent, as the daemon sees them from outside, while the container is frozen. A list of a
+   * container that operates proves nothing: in a chain of forks, each process can end before the list comes to it. In a
+   * frozen container, no process starts or ends, so the list is exact.
+   * Not only the processes: if the first thread of a process ended, the process looks dead (Z) and its other threads operate.
    */
   async #agentThreads(container: string): Promise<number> {
-    const [inspection, top] = await Promise.all([
-      this.#inspect(container), this.#docker.json<{ Processes: string[][] | null }>("GET", `/containers/${container}/top`, { query: { ps_args: "-eLo pid,uid,stat" } }),
-    ]);
-    const all = (top.Processes ?? []).map(([pid = "", uid = "", stat = ""]) => ({ pid, uid, stat }));
-    const first = all.find((p) => p.pid === String(inspection?.State.Pid));
-    if (first === undefined) throw new Error("the first process of the container is not known");
-    // A process of which each thread ended waits only for its parent. It cannot write.
-    return all.filter((p) => p.uid !== first.uid && !p.stat.startsWith("Z")).length;
+    await this.#docker.json("POST", `/containers/${container}/pause`);
+    try {
+      const [inspection, top] = await Promise.all([
+        this.#inspect(container), this.#docker.json<{ Processes: string[][] | null }>("GET", `/containers/${container}/top`, { query: { ps_args: "-eLo pid,uid,stat" } }),
+      ]);
+      const all = (top.Processes ?? []).map(([pid = "", uid = "", stat = ""]) => ({ pid, uid, stat }));
+      // The first process has a different user than the agent.
+      const first = all.find((p) => p.pid === String(inspection?.State.Pid));
+      if (inspection?.State.Paused !== true || first === undefined) throw new Error("the processes of the container are not known");
+      // A process of which each thread ended waits only for its parent. It cannot write.
+      return all.filter((p) => p.uid !== first.uid && !p.stat.startsWith("Z")).length;
+    } finally {
+      await this.#docker.json("POST", `/containers/${container}/unpause`);
+    }
   }
 
+  /**
+   * Ends each process of the agent. One `kill` of the kernel reaches all processes of the user at the same time, also a
+   * fork that is in progress. But the agent can stop the program that calls it, so only the count is the proof.
+   */
   async #endAll(box: Box): Promise<void> {
     const container = box.agent;
     if (container === undefined || box.ended !== false) return;
     try {
       for (let n = 0; n < 3; n++) {
-        if ((await this.#agentThreads(container)) === 0) return;
         await runInContainer(this.#docker, {
           container, command: ["sh", "-c", "kill -9 -1"], folder: "/", timeout_ms: 2000, max_output_bytes: 0, interrupted: new Promise(() => undefined), isPaused: () => false,
         });
+        if ((await this.#agentThreads(container)) === 0) return;
       }
-      if ((await this.#agentThreads(container)) === 0) return;
       // One stayed, for example because it makes new processes faster than they end. The meter ends too.
       const meter = box.meter;
       box.meter = undefined;

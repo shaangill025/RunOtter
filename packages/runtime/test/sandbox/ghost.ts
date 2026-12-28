@@ -1,19 +1,27 @@
 /**
- * A program whose first thread ended, for the tests of N1. The image has no compiler, so its machine code is here:
+ * A program whose first thread ended, for the tests of the meter and of the end of the processes. The image has no
+ * compiler, so its machine code is here:
  *
  *     fd = open("hidden", O_RDWR | O_CREAT, 0600); unlink("hidden");
  *     memory = mmap(NULL, 0x110000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+ *     // For each argument, one thread that only sleeps. Its flags come from the field `e_flags` of this file.
+ *     while (--argc > 0) clone(flags, memory + 0x110000);
  *     clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM, memory + 0x110000);
  *     // The first thread: the system call `exit`, which ends only this thread.
- *     // The second thread: 40 times write(fd, memory, 1 MiB), and then nanosleep(100 s) for ever.
+ *     // The last thread: 40 times write(fd, memory, 1 MiB), and then nanosleep(100 s) for ever.
  */
 const CODE = {
-  arm64: { machine: 183, code: "YAyAkuEFABBCCIDSAzCA0ggHgNIBAADU8wMAqmAMgJIBBQAQAgCA0mgEgNIBAADUAACA0iECoNJiAIDSQwSA0gQAgJIFAIDSyBuA0gEAANT0AwCqAOCB0qAAoPKBQkSRAgCA0gMAgNIEAIDSiBuA0gEAANSAAAC0AACA0qgLgNIBAADUFQWA0uADE6rhAxSqAgKg0ggIgNIBAADUtQYA8UH//1SJDIDS6X+/qeADAJEBAIDSqAyA0gEAANT6//8XaGlkZGVuAA==" },
-  x64: { machine: 62, code: "SMfHnP///0iNNakAAAC6QgAAAEG6gAEAALgBAQAADwVJicRIx8ec////SI01hgAAADHSuAcBAAAPBTH/vgAAEQC6AwAAAEG6IgAAAEnHwP////9FMcm4CQAAAA8FSYnFvwAPBQBJjbUAABEAMdJFMdJFMcC4OAAAAA8FhcB0CTH/uDwAAAAPBUG+KAAAAEyJ50yJ7roAABAAuAEAAAAPBUH/znXpagBqZEiJ5zH2uCMAAAAPBevuaGlkZGVuAA==" },
+  arm64: { machine: 183, code: "YAyAkmEHABBCCIDSAzCA0ggHgNIBAADU8wMAqmAMgJKBBgAQAgCA0mgEgNIBAADUAACA0iECoNJiAIDSQwSA0gQAgJIFAIDSyBuA0gEAANT0AwCqiQyA0pYCRJHJfgCp9wNA+RgIoNIYM0C59wYA8aAAAFTgAxiqFwAAlCACALT7//8XAOCB0qAAoPISAACUgAAAtAAAgNKoC4DSAQAA1BUFgNLgAxOq4QMUqgICoNIICIDSAQAA1LUGAPFB//9U4AMWqgEAgNKoDIDSAQAA1Pz//xeBQkSRAgCA0gMAgNIEAIDSiBuA0gEAANTAA1/WaGlkZGVuAA==" },
+  x64: { machine: 62, code: "SMfHnP///0iNNeMAAAC6QgAAAEG6gAEAALgBAQAADwVJicRIx8ec////SI01wAAAADHSuAcBAAAPBTH/vgAAEQC6AwAAAEG6IgAAAEnHwP////9FMcm4CQAAAA8FSYnFSceFAAAQAGQAAABIixwkiywlMABAAEj/y3QfSInvSY21AAARADHSRTHSRTHAuDgAAAAPBYXAdEfr3L8ADwUASY21AAARADHSRTHSRTHAuDgAAAAPBYXAdAkx/7g8AAAADwVBvigAAABMiedMie66AAAQALgBAAAADwVB/8516UmNvQAAEAAx9rgjAAAADwXr7mhpZGRlbgA=" },
 };
 
-/** A shell command that writes the program to `./ghost`. The computer of the test has the processor of the container. */
-export function makeGhost(): string {
+const THREAD = 0x5_0f00, CLONE_FILES = 0x400;
+
+/**
+ * A shell command that writes the program to `./ghost`. The computer of the test has the processor of the container.
+ * `own_files`: each thread that sleeps has its own list of open files.
+ */
+export function makeGhost({ own_files = false } = {}): string {
   const { machine, code } = process.arch === "arm64" ? CODE.arm64 : CODE.x64, text = Buffer.from(code, "base64");
   const h = Buffer.alloc(120), at = 0x40_0000n;
   h.write("\x7fELF\x02\x01\x01", "latin1");
@@ -22,6 +30,7 @@ export function makeGhost(): string {
   h.writeUInt32LE(1, 20);
   h.writeBigUInt64LE(at + 120n, 24);
   h.writeBigUInt64LE(64n, 32);
+  h.writeUInt32LE(own_files ? THREAD - CLONE_FILES : THREAD, 48);
   h.writeUInt16LE(64, 52);
   h.writeUInt16LE(56, 54);
   h.writeUInt16LE(1, 56);

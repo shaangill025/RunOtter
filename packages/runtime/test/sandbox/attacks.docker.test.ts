@@ -9,7 +9,7 @@ import { type ArchiveEntry, type ExecResult, type SandboxSpec, PROTECTED_PATHS, 
 import { archiveOf, file, filesOf, link, readArchive } from "@harness/contracts/testing";
 import type { ConnectionRecord } from "@harness/runtime/sandbox";
 import { makeGhost } from "./ghost.ts";
-import { type Installation, docker, imageWith, inspect, installation, never } from "./docker.ts";
+import { type Installation, docker, imageWith, inside, inspect, installation, never } from "./docker.ts";
 
 const LONG = { timeout: 180_000 };
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -46,8 +46,9 @@ async function finished(i: Installation, id: string) {
   const own = Object.fromEntries(Object.entries(files).filter(([p]) => !r.placeholder_paths.includes(p)));
   return { files, own, masked: r.masked_paths, places: r.placeholder_paths };
 }
-/** The Docker ID of the container of the agent, for facts from outside. */
-const agentOf = async (id: string) => (await inspect<{ Id: string }[]>("/containers/json", { all: "true", filters: JSON.stringify({ label: [`runotter.sandbox=${id}`, "runotter.role=agent"] }) }))[0]?.Id ?? "";
+/** The Docker ID of a container, for facts from outside. */
+const containerOf = async (id: string, role: string) => (await inspect<{ Id: string }[]>("/containers/json", { all: "true", filters: JSON.stringify({ label: [`runotter.sandbox=${id}`, `runotter.role=${role}`] }) }))[0]?.Id ?? "";
+const agentOf = (id: string) => containerOf(id, "agent");
 
 describe.concurrent("attacks on the files (DT-1, DT-2, SBX-2)", () => {
   it("SBX-2 POL-5 no command changes a protected file, and the diff guard finds each new name", LONG, () => use(async (i) => {
@@ -283,6 +284,7 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
     // The fork of `sleep` keeps the file open. A program that operates is mapped, and no process has it open.
     ["files with no name that are open", "for n in 3 4 5 6 7 8; do eval \"exec $n>f$n\"; rm f$n; head -c 20M /dev/zero >&$n; done"],
     ["a file with no name in a process whose first thread ended", `${makeGhost()}; ./ghost & sleep 1; head -c 30M /dev/zero > seen`],
+    ["a file with no name in a chain of forks", `perl -e 'open my $f, "+>", "h"; unlink "h"; print $f "x" x 1e6 for 1 .. 40; while (1) { exit if fork }' & sleep 1; head -c 30M /dev/zero > seen`],
     ["programs with no name that operate", "for n in 1 2 3 4 5 6; do cp /bin/sleep p$n; head -c 20M /dev/zero >> p$n; ./p$n 50 & sleep 0.3; rm p$n; done"],
     ["sparse files", "for n in 1 2 3; do truncate -s 50M s$n; done"],
     ["many names for one file", "head -c 5M /dev/zero > a; for n in $(seq 1 20); do ln a l$n; done"],
@@ -292,6 +294,52 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
     // The control: the container operates with less than the limit.
     expect((await sh("head -c 30M /dev/zero > ok; sleep 3; rm ok")).end).toBe("exited");
     expect((await sh(`${script}; echo ready; sleep 60`, 70_000)).end).toBe("container-lost");
+  }));
+
+  /** 4,000 open files and 1,000 or more threads. */
+  const many = (threads: number, own_files: boolean) => `${makeGhost({ own_files })}; perl -e '$^F = 5000; for (1 .. 4000) { open my $f, "<", "/dev/null" or die; push @f, $f } exec "./ghost", 1 .. ${threads}' & sleep 1; head -c 30M /dev/zero > seen; sleep 60`;
+  const crowd = (i: Installation) => started(i, [], { limits: { ...i.spec().limits, disk_mb: 64, processes: 2500 } });
+
+  it("SBX-4 X16 a list of open files that 1,000 threads share does not delay the stop", LONG, () => use(async (i) => {
+    const { sh } = await crowd(i), r = await sh(many(1000, false), 70_000);
+    expect([r.end, i.lost]).toEqual(["container-lost", [expect.stringMatching(/^the disk: "size \d{8} /)]]);
+    expect(r.duration_ms).toBeLessThan(6000);
+  }));
+
+  it("SBX-4 X16 a measurement that needs too much time stops the container, and does not delay the control of the free space", LONG, () => use(async (i) => {
+    const { id, sh } = await crowd(i);
+    await sh("true");
+    const command = sh(many(2400, true), 70_000);
+    const meter = await containerOf(id, "meter");
+    const { Path, Args } = await inspect<{ Path: string; Args: string[] }>(`/containers/${meter}/json`);
+    await new Promise((done) => setTimeout(done, 1500));
+    // A second meter in the same place, because the first one has only one reader.
+    const lines = await inside(meter, "timeout", "2", Path, ...Args);
+    expect(lines.split("\n").filter((l) => l.startsWith("free ")).length).toBeGreaterThan(4);
+    expect(lines).not.toContain("size");
+    const r = await command;
+    expect([r.end, i.lost]).toEqual(["container-lost", ['the disk: "error: no size in 5 seconds", limit 67108864']]);
+    expect(r.duration_ms).toBeLessThan(15_000);
+  }));
+
+  it("SBX-4 X16 an error of the measurement stops the container", LONG, () => use(async (i) => {
+    const { sh } = await started(i, []);
+    // The control: folders that come and go are no error.
+    expect((await sh("for n in $(seq 1 4000); do mkdir -p t/a/b; rm -r t; done")).end).toBe("exited");
+    const r = await sh(`perl -e 'for (1 .. 30) { mkdir "d" x 200; chdir "d" x 200 or die } sleep 60'`, 70_000);
+    expect([r.end, i.lost]).toEqual(["container-lost", [expect.stringContaining("error: a file: File name too long")]]);
+  }));
+
+  it.each(["size", "free"])("SBX-4 X16 a meter with no line `%s` stops the container", LONG, (what) => use(async (i) => {
+    const { id, sh } = await started(i, []);
+    await sh("true");
+    const meter = await containerOf(id, "meter");
+    // The first process of the meter gives the size, and its child gives the free space.
+    const stop = String.raw`my @p = sort { $a <=> $b } grep { open my $f, "<", "/proc/$_/cmdline"; (<$f> // "") =~ /^perl/ && $_ != $$ } map { /(\d+)/ } glob "/proc/[0-9]*";
+      print "@p"; kill "STOP", $p[${what === "size" ? "0" : "1"}]`;
+    expect(await inside(meter, "perl", "-e", stop)).toMatch(/^\d+ \d+$/);
+    expect((await sh("sleep 60", 70_000)).end).toBe("container-lost");
+    expect(i.lost).toEqual([`the meter gave no line "${what}"`]);
   }));
 
   it("SBX-4 SBX-10 after a stop for the disk limit, the files are available only if they are below the limit", LONG, () => use(async (i) => {

@@ -32,6 +32,9 @@ export async function imageWith(line: string): Promise<string> {
 }
 
 export const docker = new DockerEngine();
+/** What a program in a container printed, also if it ended with an error. For our own containers. */
+export const inside = (container: string, ...command: string[]): Promise<string> =>
+  run("docker", ["exec", container, ...command]).then((r) => r.stdout, (e: unknown) => (e as { stdout: string }).stdout);
 /** `docker` with a raw query, for facts that the port does not give. */
 export const inspect = <T>(path: string, query: Record<string, string> = {}) => docker.json<T>("GET", path, { query });
 

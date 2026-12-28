@@ -1,4 +1,5 @@
 // @req SBX-1, SBX-2, SBX-4, SBX-6, SBX-7, POL-16
+import { meterCommand } from "./meter.ts";
 import type { SandboxSpec } from "@harness/contracts";
 import { PROXY_PORT, SIDECAR_HOST } from "../sidecar/questions.ts";
 import { type Mount, TREE } from "./layout.ts";
@@ -76,26 +77,12 @@ export const keeperContainer = (image: string, source: string, labels: Labels, v
 export const MIN_FREE_BYTES = 1024 * MB;
 
 /**
- * The meter gives one line each second: the size of the files by their length, the size by their blocks, the number of
- * names, and the free space of the disk. A hard link counts for each name, because the archive has its content each time.
- * A file that has no name uses space while a process has it open or mapped, so the meter sees the processes of the agent.
- * It reads each thread: after the end of the first thread, the folder of the process itself is empty, and a thread can
- * have its own list of open files.
- * It has a different user than the agent, which can see it and cannot stop it. It prints no text of the agent.
+ * The meter measures the disk (`meter.ts`). It sees the processes of the agent, because an open file with no name also
+ * uses space. It has a different user than the agent, which can see it and cannot stop it.
  */
-export function meterContainer(image: string, source: string, labels: Labels, agent: string, seconds: number): object {
-  const threads = "for t in /proc/[0-9]*/task/[0-9]*; do echo /proc/${t##*/}/fd /proc/${t##*/}/map_files; done";
-  const open = "find -L $(threads) -mindepth 1 -maxdepth 1 -type f -links 0 -printf '%s %b %D %i\\n'";
-  const add = "NF == 2 { s += $1; b += $2; n++ } NF == 4 && $3 == dev && !seen[$4]++ { s += $1; b += $2; n++ } END { printf \"%.0f %.0f %d %.0f\\n\", s, b * 512, n, free * unit }";
-  const measure = `dev=$(stat -c %d ${VOLUME_PLACE}); end=$(($(date +%s)+${seconds}))
-    threads() { ${threads}; }
-    while [ "$(date +%s)" -lt "$end" ]; do
-      set -- $(stat -f -c '%a %S' ${VOLUME_PLACE})
-      { find ${VOLUME_PLACE} -printf '%s %b\\n'; ${open}; } 2>/dev/null | awk -v dev="$dev" -v free="$1" -v unit="$2" '${add}'
-      sleep 1
-    done`;
-  return ownContainer(image, source, labels, {}, ["sh", "-c", measure], { PidMode: `container:${agent}`, CapAdd: ["DAC_READ_SEARCH", "SYS_PTRACE", "CHECKPOINT_RESTORE"] }, true);
-}
+export const meterContainer = (image: string, source: string, labels: Labels, agent: string, seconds: number): object =>
+  ownContainer(image, source, labels, {}, meterCommand(VOLUME_PLACE, seconds), { PidMode: `container:${agent}`, CapAdd: ["DAC_READ_SEARCH", "SYS_PTRACE", "CHECKPOINT_RESTORE"] }, true);
+
 /** The names of all sockets, each with a zero at its end. After it, the container is only a way to the files. */
 export const readerContainer = (image: string, source: string, labels: Labels): object =>
   ownContainer(image, source, labels, labels, ["find", `${VOLUME_PLACE}/${TREE}`, "-type", "s", "-print0"]);

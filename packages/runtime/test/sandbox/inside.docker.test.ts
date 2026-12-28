@@ -75,6 +75,27 @@ describe.concurrent("the tools in the container (RUN-5, POL-22)", () => {
     expect(await bash("cat /proc/[0-9]*/comm 2>/dev/null | grep -x ghost")).toMatchObject({ ok: true, exit_code: 1, text: "" });
   }));
 
+  // Each process has a short life, so a list of a container that operates can miss all of them.
+  it.each([
+    ["a chain of forks", "while (1) { exit if fork; beat() }"],
+    ["a chain with two children, one of them in its own session", "while (1) { if (fork) { if (fork) { exit } POSIX::setsid() } beat() }"],
+    ["a chain that ignores each signal", "$SIG{$_} = 'IGNORE' for grep { !/^(?:KILL|STOP|CHLD|CLD|__.*)$/ } keys %SIG; while (1) { exit if fork; beat() }"],
+    ["a chain that stops the program of the harness that ends it", "while (1) { exit if fork; beat(); for (glob '/proc/[0-9]*') { open my $c, '<', $_ . '/comm' or next; kill 9, m{(\\d+)} if <$c> eq qq(sh\\n) } }"],
+  ])("RUN-5 VER-12 %s does not stay after `bash`", LONG, (_name, code) => use(async (i) => {
+    const { tools } = await session(i, {}, [file("beat", "")]);
+    const read = async () => { const r = await tools.read({ path: "beat" }, never()); if (!r.ok) throw new Error([r.text, ...i.lost].join("; ")); return r.text; };
+    const program = `use POSIX (); my $n = 0; sub beat { open my $f, '+<', 'beat'; printf $f '%09d %09d', $$, $n++; close $f } ${code}`;
+    for (let n = 0; n < 12; n++) {
+      const start = await read();
+      await tools.bash({ command: `(setsid perl -e "$(echo ${Buffer.from(program).toString("base64")} | base64 -d)" >/dev/null 2>&1 &); sleep 0.3`, timeout_ms: 10_000 }, never());
+      const end = await read();
+      // The control: the chain operated.
+      expect(end).not.toBe(start);
+      await new Promise((done) => setTimeout(done, 150));
+      expect(await read(), `try ${n}`).toBe(end);
+    }
+  }));
+
   it("RUN-5 VER-12 no process stays after `bash`, also after its time limit", LONG, () => use(async (i) => {
     const s = await session(i, {}, [file("a", "1")]);
     const late = (more: string) => `(setsid sh -c 'while [ ! -e go ]; do sleep 0.1; done; echo late > a' >/dev/null 2>&1 &); ${more}`;
