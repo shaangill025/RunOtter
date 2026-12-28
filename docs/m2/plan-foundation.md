@@ -113,14 +113,15 @@ Two pure functions of `contracts` are used by both halves: `exclusionOf(resoluti
 6. Open each file with `O_NOFOLLOW`, compare its device and file number with step 1, and give the bytes to `hash-object --stdin --no-filters`. A link is stored as the text of its target. The mode is `100755` if the owner can execute the file, or else `100644`.
 7. Keep each submodule entry of the start commit as it is (G8).
 8. Build a new index from the list. **Compare the index with the list.** A difference is an error of the harness and fails the run.
-9. Make the commit with a fixed author (F8) and the time of the `engine.session` event, so a repeated commit gets the same SHA. If the files did not change, use the current commit (RUN-36).
+9. Make the commit with a fixed author (F8) and the time of the `engine.session` event `started` of this session. The event `ended` is not in the log yet and gets a new time at each attempt. A repeated commit for the same session thus gets the same SHA. If the files did not change, use the current commit (RUN-36).
 10. Move the reference with its expected old value. Then append `engine.session` (`ended`), `candidate.created` with the changed paths from `changes(start, candidate)`, and the change to `checking`, in one append.
 
 The list has no exception for empty places of the sandbox: `remove` deletes them first.
 
-**Push.** `push(address, branch, sha, expected, credential)` sends one commit from the private folder. The publication calls it.
+**Push.** `push({ address, branch, sha, expected, credential, ca_file })` sends one commit from the private folder. The publication calls it.
 
 - The address must be `https`, and comes from the caller. The private configuration contains no remote.
+- `ca_file` is optional, and only the calling code sets it (plan-shared.md). It names the certificate authority for this one push. Plain `http` is refused also with this file, and the examination of the certificate is never off.
 - The credential goes to git through the environment of this one process, not through an argument, the address, or a file. Its value is a known secret for the messages.
 - git follows no redirection to a different host and asks no question.
 - The expected SHA must be an ancestor of the new commit. The push also gives the expected SHA to the server, so a change at the last moment stops it. It never replaces a commit that is not an ancestor.
@@ -154,11 +155,11 @@ CREATE UNIQUE INDEX one_key ON events (org_id, ifnull(run_id, ''), idempotency_k
 | State in the log | What the runtime does |
 | --- | --- |
 | Each state | Removes containers of the run. Calls `closeRun` of the gateway, which compares its ledger with the log. Writes `engine.session` with `ended` and `error` for an open session, and `action.failed` for an action with a decision `allow` and no result |
-| `created`, `preparing` | Removes the folder of the run and makes it again from the target commit in the log. Uses the stored policy snapshot, if there is one (G1) |
-| `planning`, `running`, `repairing` | If the reference of the private folder moved after the last event, compares it with the log (RUN-12). Then a new session with the reason `recovery` (ENG-11). The worktree stays as it is |
-| `planning` with a stored plan, or a state with a stored decision, but no transition | Not possible with `RunWriter`. If a log contains it, the run fails with this cause |
+| `created`, `preparing` | The log contains no `config.recorded`, because this event and the change to `planning` are one append. Removes the folder of the run and makes it again from the target commit in the log. Uses the stored policy snapshot, if there is one (G1); it never writes a second one. Does the scan again, makes the first manifest and the configuration identity again, and appends `config.recorded` with the change |
+| `planning`, `running`, `repairing` | Compares the reference of the private folder with the log (RUN-12). If it names a commit that the log does not contain, moves it back to the newest candidate commit of the log, or to the start commit. Then a new session with the reason `recovery` (ENG-11). The worktree stays as it is |
+| `preparing` with `config.recorded`, `planning` with a stored plan, a state with a stored decision but no transition, or a denied verification with no failed check | Not possible with `RunWriter`. If a log contains it, the run fails with this cause |
 | `awaiting_plan_approval`, `awaiting_decision` | Writes the expiry if the time is over. Waits for the person |
-| `checking` with no `publication.completed` | Starts the verification of the same commit again, only for checks with no result. Reads the remote branch and the PR before a push |
+| `checking` with no `publication.completed` | If a check failed because a person denied the commit, starts no verification, and RUN-17 applies. If not, starts the verification of the same commit again, only for checks with no result. Reads the remote branch and the PR before a push |
 | `checking` with `publication.completed` | Reads the PR, then goes to `pr_open` (RUN-36) |
 | `pr_open` | No executor. `refreshPullRequests` changes it: see section 4 |
 | End states with no `run.finalized` | Removes the containers, calls `closeRun`, and appends `run.finalized`. `harness stop` does the same |
@@ -197,7 +198,7 @@ The last line is made in the runtime, because the control plane did not answer. 
 
 **Publication.** `decidePublication` is a separate operation with the token of the person. It uses lines 4 to 6 of the table and accepts only `git.push` and `pr.open`. `decide` with these two kinds is for a request of the agent, and gives the same rules.
 
-**Revocation (POL-17).** `harness policy revoke` needs the role policy owner. The control plane examines it, and `runtime/control` writes `revocation.added` with the scope of the organization or the team. The gate reads the revocations before each decision. A removed engine gives deny for each action of its runs. The gateway refuses a call with a removed model or provider key, and the sandbox removes a host. The snapshot stays the same.
+**Revocation (POL-17).** `harness policy revoke` needs the role policy owner. The control plane examines it, and `runtime/control` writes `revocation.added` with the scope of the organization or the team. The gate reads the revocations before each decision. A removed engine gives deny for each action of its runs. The gateway refuses a call with a removed model or provider key, and the sandbox removes a host through `setNetwork` (plan-shared.md). The snapshot stays the same.
 
 **Order for each action:** resolve the path, append `action.requested`, decide, append `action.decision`, and only then permit. If an append fails, the action is refused. For “ask”, the runtime also appends `decision.requested` and goes to `awaiting_decision`. A run has one pending decision at most. If a second action gets “ask” at the same time, its request and its decision are in the log, but its `decision.requested` waits until the first is resolved (G9).
 
@@ -213,11 +214,11 @@ A command does not talk to the process of the run. It appends an event, and the 
 
 | Command | Role | Effect | IDs |
 | --- | --- | --- | --- |
-| `harness init` | – | Makes the organization, the key, and the policy of the organization with limits. Changes no file that exists | ORG-7 |
+| `harness init` | – | Makes the organization, the key, and the policy of the organization with limits and with empty lists for the network and the server tools. Changes no file that exists | ORG-7 |
 | `harness plan <run>` | Each person of the team | Shows the newest plan | RUN-31 |
 | `harness approve <plan>` | Approver, and not the requester unless a waiver applies | `plan.approved` and the transition, in one append | RUN-4, RUN-32, ORG-5 |
 | `harness revise`, `harness refuse` | Approver | The same. A revision above the limit makes the run fail | RUN-4, RUN-32, POL-7 |
-| `harness decide` | Approver. For `allow`, the rule of ORG-5 applies too | `decision.resolved` and the transition | RUN-6, RUN-29, RUN-30 |
+| `harness decide` | Approver. For `allow`, the rule of ORG-5 applies too | `decision.resolved` and the transition. For `deny` of a verification, also the failed `check.result` with the reason, in the same append | RUN-6, RUN-29, RUN-30 |
 | `harness answer` | Requester of the run, or approver | The same. With `--task`, also `plan.invalidated` | RUN-23, RUN-24, RUN-30 |
 | `harness inbox` | Each person of the team | First `refreshPullRequests`. Plans, pending decisions with the expiry time, and runs that failed at the limit of repair cycles | RUN-15, RUN-17, GIT-3 |
 | `harness status [run]` | Each person of the team | First `refreshPullRequests`. State, level (open question in plan-shared.md), cost, last events, frequent denials and comments | RUN-16 |
@@ -334,8 +335,9 @@ RUN-3 has two parts: the gate refuses (commit 10), and the engine has no tool th
 | A submodule in the start commit | Its entry does not change |
 | `SRC/a` and `src/b` in the start commit | The run does not start |
 | The developer changes or cleans the repository during a run | No effect |
-| A stop between the new reference and `candidate.created` | The second attempt gives the same SHA |
-| Push: a remote branch with a different commit, a change at the last moment, a redirection to a different host, an address that is not `https`, and a harmful configuration of the developer | Refused, or no effect. The credential is in no argument, message, or file |
+| Two attempts to make the commit of the same session, with a different time between them | The same SHA |
+| A stop between the new reference and `candidate.created` | The recovery moves the reference back. The log contains one candidate commit for the next session, and the reference agrees with it. No change of the worktree is lost |
+| Push: a remote branch with a different commit, a change at the last moment, a redirection to a different host, an address that is not `https` (also with a CA file), a certificate that the CA file does not cover, and a harmful configuration of the developer | Refused, or no effect. With the correct CA file, a push to a local `https` host is satisfactory. The credential is in no argument, message, or file |
 | The private folder and the worktree | No git data in the worktree. No token, address of a remote, or setting of the developer in the private configuration (SBX-5) |
 
 Generated folder trees compare the list of files with a second, simple implementation.
@@ -375,6 +377,10 @@ Generated folder trees compare the list of files with a second, simple implement
 
 - The gate does not answer, throws, answers late, answers with a value that is not valid, and answers with the hash of a different policy: deny, with `gate.unavailable` in the log. A late answer has no effect.
 - A revocation of an engine, a model, a key, and a host: it applies to the next decision or call of a run that operates now, and to no recorded decision. A person with no role policy owner gets a refusal.
+- A stop before and after the append of `config.recorded`: the run continues, and the log contains the event one time.
+- A denied verification: a stop before and after its append. The run goes to `repairing`, or fails at the limit, and no check of this commit operates again.
+- The start with a check named `verify-x` in a `checks.yaml` of version 1 and 2: refused with the ID.
+- A revocation of a host during a session, during a verification, and before a new container: the host is closed in each one, and a check with a result does not operate again.
 - The start: an engine or an alias that the policy does not contain, a different tier, a repository with no entry, and a finding of the scan. No session starts. `config.recorded` occurs one time, and its hashes agree with the snapshot and the first manifest.
 - The append of `action.decision` fails: the action does not occur.
 - Path resolution: `..`, a link out of the worktree, a loop of links, a link to the private git folder, a link to a different run, a file that does not exist yet, and capital letters.
