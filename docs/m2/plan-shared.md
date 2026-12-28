@@ -133,7 +133,7 @@ Each interface has a contract suite and one fake. The names can change in S4. Th
 | Interface | Operations | Implemented by | Called by |
 | --- | --- | --- | --- |
 | `ControlPlaneClient` | `compilePolicy`, `decide`, `decidePublication`, `authorize`, `issueAgentToken` | C | C, D |
-| `SessionEnvironment` | `open(input, signal)` with the run, the phase, the worktree, the policy snapshot, the revocations, and the paths with a permitted finding (to mask) gives `tools`, a stream of questions, and `setNetwork(hosts)`. `close` returns only after no process of the container can write | SB | D |
+| `SessionEnvironment` | `open(input, signal)` with the run, the phase, the worktree, the policy snapshot, the revocations, and the paths with a permitted finding (to mask) gives `tools`, `resolve(path)`, a stream of questions, and `setNetwork(hosts)`. `close` returns only after no process of the container can write, and gives the archive and the two lists | SB | D |
 | `SandboxPort` (extended) | The table in `plan-isolation.md`, with the corrections below | SB | SB, VC |
 | `SecretScanPort` | `scan(input, signal)`. The input has the folder, the exceptions, and the target: the full worktree, or only the changed files of a candidate commit. The result has the fields of `secret.scan` | PB | D |
 | `ContextPort` | `build(input)` gives the manifest and the texts, and reads the organization repository | OL | D |
@@ -261,6 +261,8 @@ export type AskPerson = (question: { text: string; blocking: boolean }, signal: 
 
 - The driver gives two lists after `copyOut`: the empty places that it made for absent protected paths, and the masked paths. The file list of SBX-10 leaves out the first and keeps the entry of the start commit for the second. After a crash, the lists come from a label of the volume.
 - `SessionEnvironment.close` gives the archive and the two lists, not a folder.
+- `SessionEnvironment.resolve(path)` finds the real path in the container for the gate (POL-22). SB implements it, D calls it, and S4 has its type and its fake.
+- `SandboxPort` lists and removes the volumes of a run by label. SB implements it, and D calls it.
 - `end` of `check.result` uses the rules for DT-7 in [docker-test.md](docker-test.md).
 - M2 has the purposes `implementation` and `verification`, and no `driver`.
 - `copyOut` starts only after the stop, so the archive contains the last write.
@@ -343,6 +345,7 @@ Streams of the foundation plan: A git, B log, C control plane, D gate and run co
 | `harness policy revoke`: the command and the event | POL-17 | D, foundation 12. C gives the role examination and the evaluation |
 | Effect of a revocation on the network list; on models and provider keys | POL-17 | SB; GA |
 | Private git folder, candidate commit, and the **push** with an expected SHA | SBX-5, SBX-9, SBX-10, RUN-7 | A, foundation 4 and 5 |
+| Archive of the volume, and the two lists (empty places, masked paths) | SBX-10 | S4 has the types, a fake, and a contract suite in `contracts`. SB gives the archive and the lists. A, foundation 5, reads the archive as data |
 | Host controls of a candidate commit (`inspect`) | RUN-8, RUN-18, VER-6 | VC, isolation 11. D writes the events and the change of the state |
 | Verification, proofs as `check.result`, completion rule | VER-1, VER-3, VER-12, VER-13, RUN-9, RUN-14 | VC |
 | Secret scan | SEC-6 | PB |
@@ -374,7 +377,7 @@ F and G are in plan-foundation.md, and I and X are in `plan-isolation.md`. S1 ch
 | P3: is an answer with no decision a failure? | Accept it, but it makes ASR-8 a little weaker. It has no effect on M2, so it can also wait until M3 |
 | P6 and P8: the rules of the gateway for a used budget, and the empty mount | Accept them. The output limit of P6 was in the plan before. Its status 429 is new in M2. Only M3 needs P8 |
 | P4: the gateway supplies the model snapshot | Do not decide now. M3 |
-| I3: a volume in the place of the bind mount, because a masked secret was readable on macOS | Yes. New text for SBX-2: “The container must mount only the worktree, or a volume that contains only a copy of its files.” |
+| I3: a volume in the place of the bind mount, because a masked secret was readable on macOS | Yes. New text for SBX-2: “The container must mount only the worktree, or a volume that contains only a copy of its files and the empty places of the harness.” And for RUN-2: “If the agent works on a copy of the worktree, the rules for the worktree apply to the copy.” |
 | I1: container runtime | Local Docker, behind `SandboxPort` |
 | Assurance level (ASR-2, next section) | It stays in M3. M2 records `not-calculated` |
 | F2: control plane as a separate process | No. The same API, in the process of the command |
@@ -439,6 +442,8 @@ SPEC.md disagrees with itself. The M3 row delivers “the assurance level of eac
 In both cases, a setting of the repository on the Git host is not the control “PR checks” of ASR-10. This control depends on the contract suite of its implementation.
 
 ## Docker test before the contracts
+
+The table shows the questions as they were before the test.
 
 This test started containers, so it had its own permission of the person. It uses only temporary folders and an image with a locked digest. It is not production code. The limit is 2 hours. **The test is complete, and [docker-test.md](docker-test.md) has the answers.** S3 and S4 waited for it, because an alternative of I3 (a volume in the place of a mount) also changes how stream A reads the worktree.
 

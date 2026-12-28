@@ -159,12 +159,12 @@ Requirements: SBX-1 to SBX-8, POL-16, RUN-5.
 
 **M-1, protected paths.** The [Docker test](docker-test.md) changed this part. The driver makes one volume for each run and gives it the files as an archive before the first start. Rules:
 
-- **Names.** The volume respects capital letters, so `.HARNESS` is a different folder and has no effect on `.harness`. If the agent makes such a folder, the candidate commit has a name collision, and the run fails.
-- **Read-only parts.** Each protected path is a read-only mount of the same part of the volume. The folders above them, `.github` and `.gitlab`, are also mounts, with write access. If not, the agent can rename `.github` and make a new one.
-- **A path that does not exist,** for example `Jenkinsfile`. The driver puts an empty file or folder in the volume and mounts it read-only. It keeps the list of these places in a label of the volume. The agent cannot change them, so the file list of SBX-10 leaves out exactly the paths of this list.
-- **Links.** Docker refuses a part of the volume that is a link to the outside. The driver also refuses to start if a protected path, a masked path, or a folder above them is a link in the archive or in the last file list.
+- **Names.** The volume respects capital letters, so `.HARNESS` is a different folder and has no effect on `.harness`. If the repository has `.harness` and the agent makes `.HARNESS`, the candidate commit has a name collision, and the run fails. If a new name differs from a protected path only by capital letters, the diff guard fails the run (POL-5).
+- **Read-only parts.** Each protected path is a read-only mount of the same part of the volume. Each folder above a protected or masked path is also a mount, with write access: for example `.github`, or `config` for `config/.env`. If not, the agent can rename this folder and make a new one. The agent cannot rename or delete such a folder. A program that moves a file between two such folders must copy it, as `mv` does.
+- **A path that does not exist,** for example `Jenkinsfile`. The driver puts an empty file or folder in the volume and mounts it read-only. It keeps the list of these places in a label of the volume. The agent cannot change them, so the file list of SBX-10 leaves out exactly the paths of this list. If the driver also made a folder above such a place, only this place is left out, and a file that the agent adds to the folder stays in the list.
+- **Links.** Docker refuses a part of the volume that is a link to the outside, but it follows a link inside the volume. Thus the driver examines links itself and refuses to start if a protected path, a masked path, or a folder above them is a link in the archive or in the last file list.
 - **No folder of the host** is mounted in the container.
-- **Life of the volume.** It stays for a repair and for a recovery, with the labels of the run. The runtime removes it when the run ends.
+- **Life of the volume.** It stays for a repair and for a recovery, with the labels of the run. The runtime removes it after `publication.completed` is in the log, or in an end state. `harness stop` does the same. A verification never uses this volume.
 
 **M-2, second control.** The diff guard fails each candidate commit that changes a protected path (RUN-8). The checks come from the target commit. Thus a write that goes around the mount cannot change the checks of the run.
 
@@ -194,7 +194,7 @@ Requirements: VER-1, VER-3, VER-6, VER-10, VER-12, VER-13, RUN-7, RUN-8, RUN-9, 
 
 1. The engine stops. The runtime stops the implementation container, reads the archive (`copyOut`), and removes the container (`remove`). A repair starts with a new container on the same volume. Then the foundation part makes the candidate commit (RUN-7, SBX-10).
 2. The host controls operate with no code of the commit, in this order. (a) A protected path (RUN-8, X11) or a name collision fails the run. (b) A path outside the affected modules writes `plan.invalidated`, and the run goes to `planning` (RUN-18). (c) A deleted or empty test (RUN-8) or an item of the list of VER-6 makes a `verification` decision for a person. The first condition that applies gives the result, so a change to `.github/workflows` outside the plan fails the run and does not go to `planning`. The function `inspect` of `guard.ts` finds (a) and (c) already. `VerificationPort.inspect` gives the result, and the run control writes the event. No container starts before these controls are complete.
-3. The runtime makes a **new** container for this commit (VER-1). It copies in the clean checkout, with each link stored as a link. The verify scripts of the target commit go to a separate folder outside the checkout, so a link in the checkout cannot change their place.
+3. The runtime makes a **new** container for this commit (VER-1). It copies the clean checkout into a new volume for this container, never into the volume of the implementation. Each link is stored as a link. The verify scripts of the target commit go to a separate folder outside the checkout, so a link in the checkout cannot change their place.
    **Masks:** each file that `BASELINE_READ_EXCLUSIONS` excludes is an empty file in the copy, and `.harness/tasks/` is empty. If not, a test of the candidate could print `.env` or a verifier, and the repair input would give it to the agent. A check that needs such a file fails. This includes `.npmrc`, so `setup` sees an empty one. The report names each masked path (X17).
    **One exception:** a file that is excluded only because of a finding that a person permitted (I14) is not masked here. It is usually a test file, and an empty one would make the checks fail. It stays masked for the agent. If a pattern also excludes the file, it is masked in both.
    It mounts no folder of the host. It has a different network and a different sidecar than the agent.
@@ -363,7 +363,7 @@ Each commit has its tests. A commit with the mark **D** needs Docker. Rows 0 to 
 
 | # | Stream | Contents | Main requirement IDs |
 | --- | --- | --- | --- |
-| 0 | SB | **Before the contracts:** the Docker test DT-1 to DT-8 of `plan-shared.md`. Its code is temporary and is not merged. **D** | – |
+| 0 | – | **Complete:** the [Docker test](docker-test.md). Its code is not in the repository. SB makes permanent tests in commit 3 | – |
 | 1 | S | Shared commit S1: the approved changes of SPEC.md and of the architecture document, and the ADRs for the decisions | – |
 | 2 | S | Shared commits S2 to S4: root files, support for `packages/engines/*`, schemas, ports, contract suites, fakes, and the scripted provider | SBX-1, VER-12, GW-3, RUN-14 |
 | 3 | SB | The tests of step 0 as permanent tests, and the check of links, places, and masks in the volume. **D** | SBX-2, SBX-3 |
@@ -420,7 +420,7 @@ The contract suites operate on the fake and on the real implementation. Tests th
 
 - **A link at a protected or masked path:** `.github`, `.github/workflows`, `.harness`, `Jenkinsfile`, and `.env` are each a link to the outside, with an absolute and a relative target. The link comes from the target commit, from the agent before a repair, and from the agent before a recovery. No container starts. A link that comes between `create` and `start` also stops the start.
 - **Empty places:** for a repository with no protected files, the candidate commit contains no added path. The same applies after a crash of the harness, and after an attempt to rename the folder above. A masked file is the same in the start commit and the candidate commit.
-- **Capital letters:** the agent makes `.HARNESS/policy.yaml`, `JENKINSFILE`, and `.ENV`, and reads `.ENV`. No protected file changes, no secret is visible, and the candidate commit fails with a name collision. The test operates on macOS and Linux.
+- **Capital letters:** the agent makes `.HARNESS/policy.yaml`, `JENKINSFILE`, and `.ENV`, and reads `.ENV`. No protected file changes, no secret is visible, and the candidate commit fails with a name collision if the start commit has the same name in small letters. The test operates on macOS and Linux.
 - **Files:** a write to each protected path, through a link, a hard link, a rename of the folder above, a path that does not exist, and different letters. The sandbox prevents it, or the diff guard fails the commit. The test records which one.
 - **Contents:** no home folder, Docker socket, key, token, git data, or host variable is in the container. A marker value in each place on the host is not found.
 - **Limits:** too many processes, too much memory, too much disk space, endless output, and a process that ignores the stop signal. The host stays available, and the container is removed.
@@ -441,7 +441,8 @@ The contract suites operate on the fake and on the real implementation. Tests th
 - **Network list:** `setNetwork` refuses a name that is not in the list of now, also a name that was removed before. An open connection to a removed host closes.
 - **Record of a proof:** a failed proof with all other checks passed goes to `repairing`. A crash after the proof does not lose it, and it does not operate a second time.
 - **Git host in `setup`:** code of the candidate tries a push from `setup`, with the Git host in the policy. The proxy refuses it.
-- **Copy:** `copyOut` before the stop is refused. An archive with links, `..`, an absolute path, a device, a very large file, or a million files is refused and writes nothing outside its folder.
+- **Copy, archive of the worktree:** `copyOut` before the stop is refused. Links and hard links are data, and the reader never follows one. A path with `..`, an absolute path, or a device fails the run. Limits for the size and the number of files apply, and nothing is written to the host.
+- **Copy, output files of a verification:** an archive with links, `..`, an absolute path, a device, a very large file, or a million files is refused and writes nothing outside its folder.
 - **New container:** two commits have two container IDs. A file of the first is not in the second.
 - **Network:** `setup` can reach the permitted registry. The first check cannot, also through a process that started in `setup`.
 - **Red-green:** each value of `TestEnd` on each side. Only `assertion-failed` and then `passed` is a proof. A test that always fails, a test with a different hash, and a report with invalid data give no proof.

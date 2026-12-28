@@ -11,7 +11,7 @@
 | DT-1 | **No.** The mount blocks each direct change. But `mv .github old`, and then a new `.github/workflows`, went around it | If the folder above is also a mount, this is blocked |
 | DT-2 | **Folders: protected. Files: not.** `.HARNESS/policy.yaml` was blocked. `JENKINSFILE` wrote to the protected `Jenkinsfile`, and **`cat .ENV` printed the masked `.env`** | I3: use the volume |
 | DT-3 | With a source outside the worktree, Docker makes an empty file or folder. It belongs to the user of the Mac. After the stop, the deletion of a folder can fail for a short time | See below |
-| DT-4 | **Yes, Docker follows the link**, also if the link comes after `create` and before `start` | A check before `create` is not sufficient. The volume refuses a link itself |
+| DT-4 | **Yes, Docker follows the link**, also if the link comes after `create` and before `start` | A check before `create` is not sufficient. The volume refuses a link that points out of it, but **follows a link inside it**. The driver must examine links itself |
 | DT-5 | After the stop or the removal, nothing changed, and no confirmed write was lost | None |
 | DT-6 | **Yes.** The agent container reached only the sidecar | I4 stays |
 | DT-7 | Yes, but not from the exit code alone | Rules below |
@@ -27,7 +27,7 @@
 | Image | The local image of the engine experiment, `sha256:aba5086c914146bef1633cea7b1b2d1dc9f0e5053198f27be02bacf158f4b1b8`. Only its Linux tools, Node.js, and Python were used |
 | Container | The settings of the plan: read-only system, no capabilities, `no-new-privileges`, user 1500, an init process, and limits for memory, processes, and CPU |
 
-Each case had 3 equal results, if the text does not say a different number. The exception is the first round of DT-1, with one result for each case. Its important cases were repeated 3 times. Attacks on files had a control with no protection, where each attack except `chmod` changed the protected place. For `chmod`, the test did not examine the file mode, so only the error message shows that it was blocked.
+Each case had 3 equal results, if the text does not say a different number. In the first test of DT-3, the 3 runs were not equal, because of the delay below. The table uses the later tests. The attacks on the volume were made one after the other in one container, and the test examined the protected files at the end. The exception is the first round of DT-1, with one result for each case. Its important cases were repeated 3 times. Attacks on files had a control with no protection, where each attack except `chmod` changed the protected place. For `chmod`, the test did not examine the file mode, so only the error message shows that it was blocked.
 
 ## DT-1 and DT-2: protected and masked paths
 
@@ -39,6 +39,7 @@ Each case had 3 equal results, if the text does not say a different number. The 
 | Other letters, protected folder | blocked | blocked | blocked: a different name is a different file |
 | Other letters, protected file, present or absent | not tested alone | **goes around it** | blocked: a different name is a different file |
 | Other letters, masked file such as `.env` | **the secret is readable** | the same mount type | the secret is not in the volume |
+| Masked file in a subfolder: rename the folder above | not tested | not tested | **goes around it**, and blocked if each folder above is also a mount |
 | Normal work in other folders | operates | operates | operates |
 
 - The result was the same with a protected source inside the worktree and with a clean copy outside it.
@@ -57,11 +58,11 @@ A second container on the same volume had the work of the first one, and all pro
 - The container cannot delete a place that is a mount. A container that was made but not started leaves no place.
 - After a stop, Docker Desktop keeps the rule “deny delete” on such a folder for a short time. In 5 stopped containers, the deletion was possible after 0.1 to 0.6 seconds. After the removal of the container it was possible immediately (3 containers). This is not necessary with the volume.
 - With a bind mount, a link as the source, or as a folder above the source, made an outside folder readable in the container.
-- With a volume, Docker refused a part of the volume that is a link to the outside. A different container changed `.harness` to a link after `create`, and `start` failed.
+- With a volume, Docker refused a part of the volume that is a link to the outside (absolute, or with `..`). It followed a link to a different folder of the same volume. A different container changed `.harness` to a link after `create`, and `start` failed.
 
 ## DT-5: last writes
 
-Four programs wrote without a pause, and three of them were in their own session. After `rm -f` (11 containers), `kill` (5), and `stop` (5), no file changed. No write was lost that the program confirmed before the end (16 containers with confirmation). A program that was stopped between the deletion of the old content and the new write left an empty file. This is normal and is not a loss.
+Four programs wrote without a pause, each in its own session. After `rm -f` (11 containers), `kill` (5), and `stop` (5), no file changed. No write was lost that the program confirmed before the end (16 containers with confirmation). A program that was stopped between the deletion of the old content and the new write left an empty file. This is normal and is not a loss.
 
 This test used the bind mount. With the volume, one test showed that the last write is in the archive.
 
@@ -85,9 +86,9 @@ Thus `internal` alone is not sufficient, as I4 says. The sidecar reached the int
 | Normal end | 0 or 3, correct | – |
 | Program not found, or not executable | 127, 126 | A program can also give these codes |
 | The program returns 137, or stops itself | 137 | Nothing more. It is a normal failure |
-| Memory limit | 137 | The counter `oom_kill` of the container increased. `OOMKilled` is true, but it stays true for the next command |
+| Memory limit | 137 | The counter `oom_kill` of the container increased. `OOMKilled` is true, and it stayed true after a next command that was good |
 | Memory limit in a child process | **0** | The counter increased |
-| Container stopped or removed | 137 | Immediately after the end, Docker can still say “running”. After 2.5 seconds it said `exited`, or 404 |
+| Container killed or removed | 137 | Immediately after the end, Docker can still say “running”. After 2.5 seconds it said `exited`, or 404 |
 | The harness stops to wait | none | **The command continues in the container** |
 
 **Rules for `end` in `check.result`.** The values of the plan can stay:
