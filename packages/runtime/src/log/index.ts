@@ -1,2 +1,2 @@
-// Empty until its stream of M2 is approved (docs/m2/plan-shared.md).
-export {};
+export { LogFileError } from "./database.ts";
+export { SqliteStorage, openStorage } from "./storage.ts";
