@@ -185,7 +185,7 @@ The policy gate gives a decision in code for each action before the action occur
 | POL-2 | The typed actions are `fs.read`, `fs.write`, `fs.delete`, `shell.exec`, `git.commit`, `git.push`, `net.fetch`, `mcp.call`, and `pr.open`. |
 | POL-3 | The layers are organization, team, repository, and run. Deny has priority. A lower layer can only make the rules more strict. |
 | POL-4 | The harness must read the repository policy from the base commit of the target branch. It must not read the policy from the worktree. |
-| POL-5 | A write to the policy paths, the check files, or the CI workflow files must always get the decision deny for an agent. The sandbox must also make these paths read-only (SBX-2). |
+| POL-5 | A write to the policy paths, the check files, or the CI workflow files must always get the decision deny for an agent. The sandbox must also make these paths read-only (SBX-2). A comparison with a protected path must include the folder itself, hidden files, and links, and it must ignore the difference between capital and small letters. |
 | POL-6 | Text in a tool result must not change the mode, the tier, or the rules. |
 | POL-7 | The policy must set limits for each run: steps, cost, time, repair cycles, plan revisions, questions, and the depth of child runs. It must also set a time limit for each tool call and a daily cost limit for each person. The runtime must stop the run at a limit. |
 | POL-8 | The policy must list the permitted model aliases, the permitted engines, and the minimum assurance level for each repository (section 7.1). |
@@ -394,7 +394,7 @@ The agent does the work in the sandbox. A different container shows that the wor
 | --- | --- |
 | VER-1 | The verification environment must be a new container for each candidate commit. The agent and the engine must have no access to it. |
 | VER-2 | The inputs are a clean checkout of the candidate commit, the check definitions and the verify scripts from the base commit, the acceptance criteria, and the locked versions of the verifiers. |
-| VER-3 | The network must be off during verification. A check can use a host only if the policy allowlist names it. |
+| VER-3 | The network must be off during verification. A check can use a host only if the policy allowlist names it. Only a container can apply this. Before M2, the report of `harness repo verify` must state that the network was on. |
 | VER-4 | Each evidence item must contain the SHA of the candidate commit, a hash of its content, its `origin` (VER-13), and its `environment`: `container` or `host` (VER-14). If the commit changes, the evidence is stale, and the runtime must do the verification again. |
 | VER-5 | The verification must calculate the list of changed paths from the candidate commit. It must not use the report of the agent. The diff guard (RUN-8) and the PR use this list. |
 | VER-6 | If the candidate commit changes a lock file, a script in a package manifest, or a test configuration file, the run must stop for a decision from a person before the PR opens. |
@@ -402,10 +402,13 @@ The agent does the work in the sandbox. A different container shows that the wor
 | VER-8 | The command `harness repo verify` must do the checks and the verify scripts for a commit and must write the evidence. Before M2, VER-14 also applies. It must operate without the control plane (M1). |
 | VER-9 | On the Git host, the harness check must be a required status check, and a new commit must remove an earlier approval. The command `harness repo audit` must report if these settings are missing (M3). |
 | VER-10 | For a repair, the runtime must give the agent only the output of the failed checks and the failed verify scripts of the repository, for the current candidate commit, and the reason of a person who denied a decision for the verification (RUN-29). It must not give the output of an evaluation verifier, a reference solution, or a holdout task. |
-| VER-11 | Before the evidence store keeps a file, the runtime must hide the secrets in it (EVT-4). Access to an evidence file must obey the scope of its run (ORG-1). The policy must set the time that the store keeps evidence. |
+| VER-11 | Before the evidence store keeps a file, the runtime must hide the secrets in it (EVT-4). In M1, the harness hides the values that match a list of known secret patterns, and the report must state that this list is not complete. Access to an evidence file must obey the scope of its run (ORG-1). The policy must set the time that the store keeps evidence. |
 | VER-12 | The code of a candidate commit can change each file and each exit code of the process and the container in which it operates. Thus the runtime must record each exit code, each time, and the hash of each output file from outside the container. The container must not be able to write to the evidence store, the event log, or the result of a check. The runtime must copy files out of the container only after the container stops, and must use them as data (SEC-3). |
 | VER-13 | Each evidence item must have an `origin`. The value is `harness` only if no code of the candidate commit operated in the process and the container that made the result, for example a driver that sends requests to the application from a different container. In all other cases, the value is `candidate`, for example for a unit test that imports the changed code. The PR and the approval view must show the origin of each proof. An origin of `candidate` does not block a run. The policy can require `harness` for the proofs of a tier or a path. |
 | VER-14 | Before the container of VER-1 exists (M2), `harness repo verify` executes the code of the commit on the computer that starts it. It must first do the controls that execute no code of the commit: the diff guard (RUN-8) and the list of VER-6. It must then stop, unless the command contains `--execute-on-host=<full SHA>` with the SHA of this commit. No file, environment variable, or default value can replace this argument. The message must state that the code gets all permissions of the user. The evidence must have the value `host` in `environment`, and such evidence does not satisfy the control “verification environment” of ASR-10. The runtime must never use this argument (M1). |
+| VER-15 | In `harness repo verify`, these conditions need a decision from a person: a change to a path that POL-5 protects, a change in the list of VER-6, and a deleted or empty test (RUN-8). The command must then execute no code of the commit and must stop with code 2. A person can start it again with `--accept=<full SHA>`, with the SHA of this commit. The rules of VER-14 for the argument also apply to `--accept`. The report must list each accepted condition. The checks still come from the base commit (VER-2). Only if the base commit has no `checks.yaml` and the person accepted the commit, the command uses the file of the commit, and the report must state this. For a run, `--accept` does not exist: RUN-8 and VER-6 apply (M1). |
+| VER-16 | The command `harness repo verify` operates without a run. Its evidence must have the organization `local`, the team `local`, and the run ID `verify-<first 12 digits of the SHA>-<start time>`. The evidence store must be outside the repository, in the state folder of the user. The option `--evidence <folder>` can give a different folder, but not a folder in the checkout of the commit. The option `--base <commit>` gives the base commit. Without it, the base is the merge base of the commit and `main`, and the command must show its SHA. If there is no such commit, or if it is the commit itself, the command must stop with code 64 (M1). |
+| VER-17 | The command `harness repo verify` must write a report with these items: the SHA of the commit and of the base, the changed paths, each condition of VER-15, the result, the exit code, and the time of each command, the ID and the origin of each evidence item, and the limits of VER-3, VER-11, and VER-14. Its exit codes are: 0, all checks passed; 1, a check failed; 2, a person must decide; 3, the first controls passed, but the code was not executed (VER-14); 64, an argument or a configuration file is not correct (M1). |
 
 ## 7. Engine adapter
 
@@ -743,35 +746,60 @@ The repo harness is in each repository and goes with the code. It gives the same
 .harness/
   policy.yaml      # section 5
   checks.yaml      # commands for types, lint, and tests
-  eval.yaml        # pass threshold and severity classes
+  eval.yaml        # pass threshold and severity classes (M4)
   context.yaml     # selection settings of the context builder (M6)
   verify/          # scripts of the verify CLI
   skills/          # procedures for recurring tasks
   tasks/           # the open task set for evaluations; the holdout set is not here
-  map/             # generated map of the repository
+  map/             # generated map of the repository (M4)
 AGENTS.md          # short rules for agents; a module can have its own file
 ```
 
 | ID | Requirement |
 | --- | --- |
-| REPO-1 | The command `harness repo init` must make these files with safe defaults. The default tier is 0. It must operate without the control plane (M1). |
-| REPO-2 | The file `checks.yaml` must list each check as a command with an expected exit code. |
+| REPO-1 | The command `harness repo init` must make `policy.yaml`, `checks.yaml`, `AGENTS.md`, the pointer files of REPO-11, and the folders `verify/`, `skills/`, and `tasks/`, with safe defaults. The default tier is 0. Each other file comes with the milestone that defines its format: `eval.yaml` and `map/` in M4, and `context.yaml` in M6. The command must not change a file that exists. It must operate without the control plane (M1). |
+| REPO-2 | The file `checks.yaml` must list each check as a command with an expected exit code and a time limit. A command is a list of words. The harness must start it without a shell. The file must also list the patterns of the test files (RUN-8). |
 | REPO-3 | A verify script must start the application, go to the changed feature, and write evidence files. It must exit with 0 only on success. |
 | REPO-4 | The file `AGENTS.md` must contain only rules that a check cannot apply. |
 | REPO-5 | Each task in `tasks/` must have an instruction, an environment, and a verifier that gives a result from 0 to 1. During an evaluation run, the sandbox must not mount the verifier or the reference solution of a task. |
-| REPO-6 | The command `harness repo audit` must give a score for four items: documented domain rules, build and test commands that an agent can find, the same conventions in each module, and procedures for recurring tasks. It must operate without the control plane (M1). |
-| REPO-7 | A module can have its own `AGENTS.md` and its own checks. The rules of a module apply only to the files of that module. |
+| REPO-6 | The command `harness repo audit` must give a score for four items: documented domain rules, build and test commands that an agent can find, the same conventions in each module, and procedures for recurring tasks. Each item gets one point for each satisfied rule of REPO-13. The report must name each rule that is not satisfied and must not show a total. The scores show that the content exists. They do not show that it is good. The command must operate without the control plane and must not call a model (M1). |
+| REPO-7 | A module can have its own `AGENTS.md` and its own checks. The rules of a module apply only to the files of that module. The checks of a module must be in the root `checks.yaml`, with the paths of the module, so that POL-5 protects them. The harness does the checks of a module only if the commit changes one of its paths. It always does the root checks. |
 | REPO-8 | The folder `.harness/skills/` must contain one procedure for each recurring task, for example a new endpoint or a migration. |
 | REPO-9 | The command `harness repo map` must write a map of the modules, the dependencies, and the domain terms to `.harness/map/` (M4). |
 | REPO-10 | A team must be able to use the repo commands (init, audit, verify) alone, for example in CI, without the runtime and without the control plane (M1). |
 | REPO-11 | The file `AGENTS.md` is the one canonical rules file of a repository. For each permitted engine that reads a file with a different name, the command `harness repo init` must make that file with one line that points to `AGENTS.md`. The command `harness repo audit` must report a second file that contains its own rules (M1). |
+| REPO-12 | The file `checks.yaml` can list `setup` commands, for example to install the dependencies in the clean checkout. They operate in the given order before the checks. If one fails, the verification fails, and no check operates. The setup commands are code for VER-14. A command gets only the environment variables `PATH` and `HOME` and the variables that `env` names. The report must list the names, not the values (M1). |
+| REPO-13 | The rules of the audit are in the table below. If a repository names no modules in `checks.yaml`, the full repository is one module (M1). |
+
+| Item of the audit (REPO-13) | Rule 1 | Rule 2 | Rule 3 |
+| --- | --- | --- | --- |
+| Domain rules | The root `AGENTS.md` exists and contains more than a pointer | Its section “Domain rules” contains one rule or more | Each module has its own `AGENTS.md`, or the root file names it |
+| Build and test commands | `checks.yaml` is valid and contains one check or more | `checks.yaml` contains one setup command or more | `AGENTS.md` or `README.md` contains each check command |
+| Same conventions | Each folder with its own package manifest is in a module of `checks.yaml` | Each module has test files | No second file contains its own rules (REPO-11) |
+| Procedures | `.harness/skills/` contains one procedure or more | Each procedure has the sections “When to use” and “Steps” | `AGENTS.md` names each procedure |
+
+```yaml
+# .harness/checks.yaml
+schema_version: 1
+env: [CI]                      # added to PATH and HOME (REPO-12)
+test_files: ["**/*.test.ts"]
+setup:
+  - { id: install, run: [pnpm, install, --frozen-lockfile], seconds: 300 }
+checks:
+  - { id: types, run: [pnpm, typecheck], exit: 0, seconds: 300 }
+modules:
+  - name: billing
+    paths: ["src/billing/**"]
+    checks:
+      - { id: billing-tests, run: [pnpm, test, billing], exit: 0, seconds: 120 }
+```
 
 | Command | Function |
 | --- | --- |
 | `harness init` | Makes the one-person company (ORG-7) |
 | `harness repo init` | Makes the repo harness in the current repository |
 | `harness repo audit` | Gives a score for the agent readiness of the repository (REPO-6) |
-| `harness repo verify <commit>` | Does the checks and the verify scripts for a commit and writes the evidence (VER-8) |
+| `harness repo verify <commit>` | Does the checks and the verify scripts for a commit and writes the evidence (VER-8). Options: `--base`, `--execute-on-host` (VER-14), `--accept` (VER-15), `--evidence` (VER-16) |
 | `harness repo map` | Writes the map of the repository (REPO-9) |
 | `harness run <task> --engine <id>` | Starts a run |
 | `harness run --parent <run>` | Starts a child run for the review comments of a PR (RUN-20) |
@@ -838,7 +866,7 @@ Each milestone ends with an acceptance test that a person can run with one comma
 | Milestone | Deliverable | Acceptance test |
 | --- | --- | --- |
 | M0 Contracts | The monorepo, the schemas (event, policy, task, plan, evidence, context manifest, configuration identity), the run state machine, the adapter interface, the assurance levels, the six ports, the data formats of section 8.6, the contract test runner, the architecture document, and the threat model | CI is satisfactory. The contract test runner runs the storage suite against two independent fake implementations. The state machine refuses each transition that is not in its table. |
-| M1 Repo harness | The commands for repo init, repo audit, and repo verify, the check runner, the verify scripts, the diff guard, and the evidence store on the file system | In a sample repository, `harness repo verify` writes evidence for a commit with no control plane. The diff guard fails a commit that changes a protected path. Without `--execute-on-host`, the command executes no code of the commit (VER-14). The audit command gives the four scores. |
+| M1 Repo harness | The commands for repo init, repo audit, and repo verify, the check runner, the verify scripts, the diff guard, and the evidence store on the file system | In a sample repository, `harness repo verify` writes evidence for a commit with no control plane. The diff guard fails a commit that changes a protected path. Without `--execute-on-host`, the command executes no code of the commit (VER-14). A commit that changes a protected path gets code 2, and it can pass only with `--accept` (VER-15). The audit command gives the four scores. |
 | M2 Local runtime | The control plane, the policy gate, the sandbox, the verification environment, the SQLite event log, the Git host port with its first implementation, the gateway with budget reservation, the own loop with four tools (read, write, edit, bash), the secret scan before a run, and the CLI with the inbox, ask, stop, and agents commands | A run repairs a known bug in a sample repository with a red-green proof and opens a PR with evidence. A push to `main` gets the decision deny in the event log. A worktree with a replaced `.git` folder or a nested repository starts no command on the host (SBX-10). A candidate commit that writes its own proof and stops with code 0 gets no evidence with the origin `harness` (VER-12, VER-13). A run with a failed check does one repair cycle. A run continues from the event log after its process stops. `harness policy test` is satisfactory. |
 | M3 Engines | The adapters for Claude Code and Codex, the assurance level of each run, child runs for review comments, the limit for open agent PRs, and the audit of the Git host settings | The M2 task is satisfactory with each engine, in a sample repository with a minimum assurance level that the confirmed level of the engine permits. Each adapter is satisfactory in the contract suite, and a test confirms each stated capability. The runtime rejects a run below the minimum assurance level. |
 | M4 Evaluations | The task runner, the three suites, the holdout set outside the repository, the severity classes, the configuration identity in each report, the comparison report with context variants, the repo map, and the regression gate in CI | `harness eval` runs 20 tasks three times with one configuration and reports the success rate, the error limit, and the cost. CI blocks a prompt change that fails the suite. A comparison shows the results of the three context variants of CTX-6. |
