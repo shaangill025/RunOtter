@@ -75,7 +75,7 @@ export const SENSITIVE_FILES: Readonly<Record<SensitiveFileKind, readonly string
   "lock-file": [
     "**/package-lock.json", "**/npm-shrinkwrap.json", "**/pnpm-lock.yaml", "**/yarn.lock", "**/bun.lock", "**/bun.lockb",
     "**/deno.lock", "**/Cargo.lock", "**/poetry.lock", "**/uv.lock", "**/Pipfile.lock", "**/Gemfile.lock", "**/go.sum",
-    "**/composer.lock", "**/gradle.lockfile", "**/packages.lock.json",
+    "**/composer.lock", "**/Podfile.lock", "**/pubspec.lock", "**/mix.lock", "**/Package.resolved", "**/flake.lock", "**/gradle.lockfile", "**/packages.lock.json",
   ],
   "package-manager-config": [
     "**/.npmrc", "**/.pnpmfile.*", "**/pnpm-workspace.yaml", "**/.yarnrc", "**/.yarnrc.yml", "**/.yarn/**", "**/bunfig.toml",

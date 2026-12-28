@@ -1,5 +1,5 @@
 // @req VER-2, VER-3, VER-8, VER-13, VER-14, VER-15, VER-16, VER-17, VER-18, VER-19, VER-23, REPO-3, REPO-7, REPO-10, REPO-12
-import { constants, chmodSync, closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { constants, chmodSync, closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
@@ -55,7 +55,7 @@ export function checkArguments(a: VerifyArguments): { base: BaseOption; basis: E
 const LIMITS = {
   always: [
     "The list of secret patterns is not complete. The evidence can contain a secret (VER-11).",
-    "A simple check finds empty tests. It does not find a weaker assertion (RUN-8).",
+    "The harness counts the tests in each test file. It does not find a weaker assertion or a test that a helper removes (RUN-8).",
   ],
   accepted: "The harness did not examine who made the decision. A full SHA does not show that a person gave a permission (VER-15).",
   host: [
@@ -176,7 +176,7 @@ async function execute(x: Execution): Promise<{ commands: CommandResult[]; varia
 
 /** Setup, root checks, and checks of the changed modules, then the scripts. No option can remove one. */
 function plan(checks: ChecksFile, changed: readonly { path: string }[], scripts: string, evidence: string): Planned[] {
-  const modules = checks.modules.filter((m) => changed.some((c) => m.paths.some((p) => matchesPath(p, c.path))));
+  const modules = checks.modules.filter((m) => changed.some((c) => m.paths.some((p) => matchesPath(p, c.path) || matchesPath(`${p}/**`, c.path))));
   const script = (s: ChecksFile["verify"][number], n: number, module?: string): Planned => ({
     id: s.id, type: "verify", run: [...s.run, join(scripts, s.script)], exit: 0, seconds: s.seconds,
     evidenceFolder: join(evidence, String(n)), ...(module === undefined ? {} : { module }),
@@ -204,12 +204,13 @@ async function runPlanned(p: Planned, cwd: string, environment: CommandEnvironme
   const evidence = [await x.keep({ type: "text/plain", ...from, name: `output of ${p.id}` }, hideSecrets(r.output, environment.secrets))];
   const details = r.detail === undefined ? [] : [r.detail];
   if (r.truncated) details.push("the output is cut");
-  if (p.evidenceFolder !== undefined) {
-    const { files, omitted } = collect(p.evidenceFolder);
-    for (const f of files) evidence.push(await x.keep({ type: "application/octet-stream", ...from, name: `${p.id}: ${f.name}` }, hideSecrets(f.content, environment.secrets)));
-    if (omitted.length > 0) details.push(`not kept, because it is not a file or is above the limit: ${omitted.slice(0, 20).join(", ")}`);
+  const kept = p.evidenceFolder === undefined ? { files: [], omitted: [] } : collect(p.evidenceFolder);
+  if (kept === undefined) details.push("the command removed its evidence folder");
+  else {
+    for (const f of kept.files) evidence.push(await x.keep({ type: "application/octet-stream", ...from, name: `${p.id}: ${f.name}` }, hideSecrets(f.content, environment.secrets)));
+    if (kept.omitted.length > 0) details.push(`not kept, because it is not a file or is above the limit: ${kept.omitted.slice(0, 20).join(", ")}`);
   }
-  const status = r.ended === "exit" ? (r.exit === p.exit ? "passed" : "failed") : r.ended === "signal" ? "failed" : r.ended;
+  const status = r.ended === "exit" ? (r.exit === p.exit && kept !== undefined ? "passed" : "failed") : r.ended === "signal" ? "failed" : r.ended;
   return {
     ...describeCommand(p), status, duration_ms: r.durationMs, evidence,
     ...(r.exit === undefined ? {} : { exit: r.exit }), ...(details.length === 0 ? {} : { detail: details.join("; ") }),
@@ -219,24 +220,38 @@ async function runPlanned(p: Planned, cwd: string, environment: CommandEnvironme
 const MAX_FILES = 200;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
-/** The normal files of a folder. It follows no link, so a script cannot store a file of the user as evidence by accident. */
-function collect(folder: string): { files: { name: string; content: Buffer }[]; omitted: string[] } {
+/**
+ * The normal files of a folder. It opens no link and enters no link, so a script cannot store a file of the user as
+ * evidence by accident. Undefined if the script removed the folder.
+ */
+function collect(folder: string): { files: { name: string; content: Buffer }[]; omitted: string[] } | undefined {
   const files: { name: string; content: Buffer }[] = [];
   const omitted: string[] = [];
-  const entries = readdirSync(folder, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory());
-  for (const file of entries.map((e) => join(e.parentPath, e.name)).sort()) {
-    const name = relative(folder, file);
-    let fd: number | undefined;
-    try {
-      fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const s = fstatSync(fd);
-      if (s.isFile() && s.size <= MAX_FILE_BYTES && files.length < MAX_FILES) files.push({ name, content: readFileSync(fd) });
-      else omitted.push(name);
-    } catch {
-      omitted.push(name);
-    } finally {
-      if (fd !== undefined) closeSync(fd);
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const path = join(dir, e.name);
+      let fd: number | undefined;
+      try {
+        if (e.isDirectory()) {
+          walk(path);
+          continue;
+        }
+        fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const s = fstatSync(fd);
+        if (s.isFile() && s.size <= MAX_FILE_BYTES && files.length < MAX_FILES) files.push({ name: relative(folder, path), content: readFileSync(fd) });
+        else omitted.push(relative(folder, path));
+      } catch {
+        omitted.push(relative(folder, path));
+      } finally {
+        if (fd !== undefined) closeSync(fd);
+      }
     }
+  };
+  try {
+    if (!lstatSync(folder).isDirectory()) return undefined;
+    walk(folder);
+  } catch {
+    return undefined;
   }
   return { files, omitted };
 }

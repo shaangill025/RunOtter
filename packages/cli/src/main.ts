@@ -27,12 +27,13 @@ Exit codes: 0 passed, 1 failed, 2 a person must decide, 3 not executed, 4 only t
 const OPTIONS = {
   base: { type: "string" }, target: { type: "string" }, accept: { type: "string" }, "decision-ref": { type: "string" },
   "execute-on-host": { type: "string" }, basis: { type: "string" }, evidence: { type: "string" },
-  "tool-path": { type: "string", multiple: true }, help: { type: "boolean" },
+  "tool-path": { type: "string", multiple: true },
 } as const;
 
 function readArguments(args: string[]): VerifyArguments | "help" {
   const [area, command, ...rest] = args;
-  if (args.includes("--help")) return "help";
+  // Only alone: with a commit, code 0 would look like a successful verification.
+  if (args.at(-1) === "--help" && ["", "repo", "repo verify"].includes(args.slice(0, -1).join(" "))) return "help";
   if (area !== "repo" || command !== "verify") throw new IncorrectInputError(USAGE);
   let parsed;
   try {

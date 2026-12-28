@@ -31,6 +31,7 @@ describe("checks.yaml", () => {
   it("REPO-2 a command is a list of words with an exit code and a time limit", () => {
     for (const bad of [{ run: "pnpm test" }, { run: [] }, { run: ["a\0b"] }, { run: [""] }, { exit: 256 }, { exit: -1 }, { seconds: 0 }, { seconds: undefined }, { exit: undefined }])
       expect(accepts({ ...minimal, checks: [{ ...check, ...bad }] }), JSON.stringify(bad)).toBe(false);
+    expect(accepts({ ...minimal, checks: [{ ...check, run: ["tool", ""] }] })).toBe(true);
   });
 
   it("REPO-3 a verify script is a file in the folder verify", () => {

@@ -58,7 +58,9 @@ describe("harness repo verify", () => {
     ["no command", () => []], ["an unknown command", () => ["repo", "destroy"]], ["no commit", () => ["repo", "verify"]],
     ["two commits", (s) => ["repo", "verify", s, s]], ["an unknown option", (s) => ["repo", "verify", s, "--skip-checks"]],
     ["an option with no value", (s) => ["repo", "verify", s, "--accept"]], ["the same option two times", (s) => ["repo", "verify", s, "--target=x", "--target=develop"]],
-    ["a short SHA", (s) => ["repo", "verify", s.slice(0, 12)]], ["execute with no basis", (s) => ["repo", "verify", s, `--execute-on-host=${s}`]],
+    ["a commit and --help", (s) => ["repo", "verify", s, "--help"]], ["a short SHA", (s) => ["repo", "verify", s.slice(0, 12)]], ["an evidence folder that is a file", (s) => ["repo", "verify", s, "--evidence", "/etc/hosts"]],
+    ["an evidence folder below a file", (s) => ["repo", "verify", s, "--evidence", "/etc/hosts/x"]],
+    ["execute with no basis", (s) => ["repo", "verify", s, `--execute-on-host=${s}`]],
   ])("VER-23 %s gives code 64", (_, args) => {
     const { repo, sha } = sample({ a: "2" });
     expect(harness(repo, ...args(sha)).code).toBe(64);

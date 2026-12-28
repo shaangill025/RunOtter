@@ -1,13 +1,15 @@
 // @req REPO-2, REPO-3, REPO-7, REPO-12
 import { z } from "zod";
 import { VersionedSchema } from "../formats/version.ts";
-import { zId, zPathPattern, zRepoPath, zText, zVersion1 } from "./common.ts";
+import { zId, zPathPattern, zRepoPath, zVersion1 } from "./common.ts";
 
 /** The harness sets these variables. A file cannot name them (REPO-12). */
 export const RESERVED_VARIABLES: readonly string[] = ["PATH", "HOME", "TMPDIR", "HARNESS_EVIDENCE_DIR"];
 
 /** The first word is the program. No shell reads the words. */
-const zCommand = z.array(zText.refine((w) => !w.includes("\0"), "a word cannot contain NUL")).min(1);
+const zCommand = z
+  .array(z.string().refine((w) => !w.includes("\0"), "a word cannot contain NUL"))
+  .refine((words) => words[0] !== undefined && words[0] !== "", "the first word must name a program");
 const zSeconds = z.int().positive().max(86_400);
 const zVariable = z
   .string()

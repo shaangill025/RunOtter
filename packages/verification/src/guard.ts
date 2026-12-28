@@ -2,13 +2,10 @@
 import { type Condition, foldPath, isProtectedPath, matchesPath, sensitiveFileKind } from "@harness/contracts";
 import { type Change, type GitReader, isFile } from "./git.ts";
 
-/** The fields of package.json that select a program or change how a package manager or a test tool operates. */
-const MANIFEST_FIELDS = [
-  "scripts", "packageManager", "devEngines", "workspaces", "bin", "imports", "pnpm", "yarn", "resolutions", "overrides",
-  "jest", "vitest", "mocha", "ava", "nyc", "c8", "tap", "babel",
-];
-/** Manifests that the harness does not read. Each change to one needs a decision. */
-const OPAQUE_MANIFESTS = ["pyproject.toml", "setup.py", "cargo.toml", "build.rs", "composer.json", "gemfile", "rakefile", "makefile", "gnumakefile", "deno.json", "deno.jsonc", "build.gradle", "build.gradle.kts", "pom.xml"];
+/** The fields of package.json that contain scripts, or the configuration of a package manager or a test tool (VER-6). */
+const MANIFEST_FIELDS = ["scripts", "packageManager", "devEngines", "pnpm", "yarn", "jest", "vitest", "mocha", "ava", "nyc", "c8", "tap"];
+/** Manifests that can contain scripts, but that the harness does not read. Each change to one needs a decision (VER-6). */
+const OPAQUE_MANIFESTS = ["pyproject.toml", "setup.py", "build.rs", "composer.json", "rakefile", "makefile", "gnumakefile", "deno.json", "deno.jsonc", "build.gradle", "build.gradle.kts", "pom.xml"];
 
 /** Finds each condition that needs a decision from a person. It reads the commits and executes nothing. */
 export async function inspect(git: GitReader, changes: readonly Change[], testFiles: readonly string[]): Promise<Condition[]> {
@@ -23,7 +20,11 @@ export async function inspect(git: GitReader, changes: readonly Change[], testFi
     if (testFiles.some((p) => matchesPath(p, c.path)) && isFile(c.before)) {
       if (c.after === undefined) add("deleted-test", "the test file is deleted");
       else if (!isFile(c.after)) add("deleted-test", "the test file is not a file now");
-      else if (await isEmptied(git, c.before.sha, c.after.sha)) add("empty-test", "the file contains no test now");
+      else {
+        const [before, now] = [await countTests(git, c.before.sha), await countTests(git, c.after.sha)];
+        if (now === 0 && (before > 0 || c.before.sha !== c.after.sha)) add("empty-test", `the file contains no active test now; before: ${before}`);
+        else if (now < before) add("deleted-test", `the file contains fewer active tests: ${before} before, ${now} now`);
+      }
     }
   }
   return found;
@@ -49,14 +50,18 @@ async function manifestChange(git: GitReader, c: Change): Promise<string | undef
   return fields.length === 0 ? undefined : `changed fields: ${fields.join(", ")}`;
 }
 
-/** A call or a declaration of a test in the usual tools for JavaScript, Python, Go, Rust, Java, Ruby, and Swift. */
-const TEST = /\b(?:it|test|describe|suite|scenario|specify|context)\b\s*[.("'`]|\bdef\s+test|\bclass\s+Test|\bfunc\s+[Tt]est|#\[(?:\w+::)*test|@(?:Parameterized)?Test\b|\bDeno\.test\b|\bfc\.assert\b/;
+/**
+ * A call or a declaration of a test in the usual tools for JavaScript, Python, Go, Rust, Java, Ruby, and Swift.
+ * A method with the name `test`, for example of a regular expression, is not a test.
+ */
+const TEST = /(?<![.\w$])(?:(?:Deno|t)\.)?(?:it|test|describe|suite|scenario|specify|context)\b\s*[.("'`]|\bdef\s+test|\bclass\s+Test|\bfunc\s+[Tt]est|#\[(?:\w+::)*test|@(?:Parameterized)?Test\b|\bfc\.assert\b/g;
+/** A test that does not operate. */
+const INACTIVE = /(?<![\w$])(?:it|test|describe|suite|context|specify)\.(?:skip|todo)\b|@(?:pytest\.mark\.skip|unittest\.skip|Disabled|Ignore)\b|#\[ignore\b/g;
+/** A text, or a comment. The order of the characters decides which one starts first. */
+const TEXT_OR_COMMENT = /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/.*$|^[ \t]*#(?!\[).*$/gm;
 
-const withoutComments = (text: string) => text.replaceAll(/\/\*[\s\S]*?\*\//g, "").replaceAll(/^\s*(?:\/\/|#(?!\[)).*$/gm, "");
-
-/** Only simple conditions: no contents, or no test call where there was one. A weaker assertion is not found. */
-async function isEmptied(git: GitReader, before: string, after: string): Promise<boolean> {
-  if (before === after) return false;
-  const now = withoutComments((await git.blob(after)).toString("utf8"));
-  return now.trim() === "" || (!TEST.test(now) && TEST.test(withoutComments((await git.blob(before)).toString("utf8"))));
+/** The number of tests that can operate. It is an estimate: a renamed helper or a weaker assertion is not found. */
+async function countTests(git: GitReader, sha: string): Promise<number> {
+  const code = (await git.blob(sha)).toString("utf8").replace(TEXT_OR_COMMENT, (_, text: string | undefined) => (text === undefined ? "" : '""'));
+  return Math.max(0, (code.match(TEST) ?? []).length - (code.match(INACTIVE) ?? []).length);
 }

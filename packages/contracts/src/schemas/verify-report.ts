@@ -28,7 +28,7 @@ const zCommandResult = z
     id: zId,
     type: z.enum(["setup", "check", "verify"]),
     module: zId.optional(),
-    run: z.array(zText).min(1),
+    run: z.array(z.string()).min(1),
     status: z.enum(["passed", "failed", "timed-out", "not-started", "not-run"]),
     expected_exit: zCount,
     /** Absent if a signal stopped the command or if it did not start. */

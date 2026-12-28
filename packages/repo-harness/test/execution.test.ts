@@ -102,6 +102,31 @@ describe("the verify scripts", () => {
     expect(r.execution?.variables).toContain("HARNESS_EVIDENCE_DIR");
   });
 
+  it("REPO-3 a linked folder does not become evidence, and a script that removes its folder fails with a full report", async () => {
+    const outside = tempFolder();
+    writeFileSync(join(outside, "private.txt"), "private");
+    const s = sample({ verify: [script("link", "link.sh"), script("gone", "gone.sh")] }, undefined, { ".harness/verify/link.sh": `ln -s '${outside}' $HARNESS_EVIDENCE_DIR/d\n`, ".harness/verify/gone.sh": "rm -rf $HARNESS_EVIDENCE_DIR\n" });
+    const r = await verify(onHost(s));
+    expect([r.exit_code, statusOf(r)]).toEqual([1, [["root", "passed"], ["link", "passed"], ["gone", "failed"]]]);
+    expect(r.evidence.map((e) => e.name).filter((n) => n?.includes("private"))).toEqual([]);
+    expect(r.commands[1]?.detail).toContain("not kept");
+  });
+
+  it("REPO-7 the scripts of a changed module operate, and a path with no star means the full folder", async () => {
+    const start = { ".harness/verify/m.sh": "exit 1\n" };
+    const modules = [{ name: "billing", paths: ["src/billing"], verify: [script("m", "m.sh")] }];
+    expect((await verify(onHost(sample({ modules }, undefined, start)))).exit_code).toBe(0);
+    const r = await verify(onHost(sample({ modules }, { "src/billing/deep/x.ts": "1" }, start)));
+    expect([r.exit_code, r.commands.map((c) => [c.id, c.module])]).toEqual([1, [["root", undefined], ["m", "billing"]]]);
+  });
+
+  it("VER-19 with no file in the rules commit, the scripts and the test patterns come from the commit itself", async () => {
+    const own = { ".harness/checks.yaml": checksYaml({ test_files: ["**/*.spec"], verify: [script("own", "own.sh")] }), ".harness/verify/own.sh": "exit 0\n", "a.spec": null };
+    const s = sample(null, own, { "a.spec": "it('x', f)", ".harness/verify/own.sh": "exit 1\n" });
+    const r = await verify(onHost(s, accept(s)));
+    expect([r.exit_code, r.conditions.map((c) => c.kind)]).toEqual([4, expect.arrayContaining(["deleted-test", "no-independent-checks"])]);
+  });
+
   it("REPO-3 a script that fails makes the verification fail, and each script gets its own empty folder", async () => {
     const s = sample({ verify: [script("one", "one.sh"), script("two", "two.sh")] }, undefined, { ".harness/verify/one.sh": "echo x > $HARNESS_EVIDENCE_DIR/x\n", ".harness/verify/two.sh": "ls -A $HARNESS_EVIDENCE_DIR | grep x || exit 9\n" });
     const r = await verify(onHost(s));
@@ -140,7 +165,10 @@ describe("the report and the evidence folder", () => {
     s.repo.git("worktree", "add", "-q", linked, "-b", "x");
     for (const evidence of [join(s.repo.dir, "new/e"), join(s.repo.dir, ".git/e"), join(link, "e"), s.repo.dir])
       for (const repository of [s.repo.dir, linked]) await expect(verify(args(s, { evidence, repository })), evidence).rejects.toThrow("is in the repository");
-    await expect(verify(args(s, { evidence: join(linked, "e"), repository: linked }))).rejects.toThrow("is in the repository");
+    for (const repository of [s.repo.dir, linked]) {
+      await expect(verify(args(s, { evidence: join(linked, "e"), repository }))).rejects.toThrow("is in the repository");
+      await expect(verify(args(s, { toolPaths: [linked], repository }))).rejects.toThrow("is in the repository");
+    }
     expect(existsSync(join(s.repo.dir, "new"))).toBe(false);
   });
 
