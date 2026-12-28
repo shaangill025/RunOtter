@@ -276,7 +276,7 @@ This table lists all permitted transitions (RUN-22).
 | `awaiting_plan_approval` | `running` | The person approved the plan, and the tier is 1 |
 | `awaiting_plan_approval` | `planned` | The person approved the plan, and the tier is 0 (POL-21) |
 | `running` | `checking` | The engine session ended |
-| `checking` | `pr_open` | The checks are satisfactory |
+| `checking` | `pr_open` | The checks are satisfactory and the PR is open (RUN-36) |
 | `checking` | `repairing` | The checks failed (RUN-17) |
 | `checking` | `planning` | The approval is not valid (RUN-18) |
 | `repairing` | `checking` | The engine session ended |
@@ -345,6 +345,7 @@ A run can go to `awaiting_decision` from `planning`, `running`, `checking`, and 
 | RUN-33 | The parent of a new child run must be the newest run of the chain that is in `pr_open`. If a child run ends in `failed` or `cancelled`, its parent stays in `pr_open` unless the PR ended, and the runtime must set the local branch back to the start commit of the child run. A person can then start a new child run from the same parent. |
 | RUN-34 | When a run goes to `planned`, the runtime must keep the plan in the event log and must remove the worktree and the local branch of the run. A run in `planned` cannot continue and cannot be a parent. To do the work, a person starts a new run with tier 1. The new run makes its own plan and needs its own approval. |
 | RUN-35 | The first event of a run must be `run.state` with the state `created`. Its payload must contain the task and its hash, the engine, the tier, `workflow`, `parent_run_id` if there is a parent, the target commit, and the start commit. For a run with no parent, the start commit is the target commit. If the policy snapshot of POL-15 gives a different tier, the run must go to `failed`. |
+| RUN-36 | Each engine session of `running` or `repairing` must end with a `candidate.created` event, also if the commit did not change. In `checking`, the order is: one `check.result` for each check of the current candidate commit, then `publication.completed` for the same commit, then the change to `pr_open`. A publication needs an approved plan, one satisfactory check or more, no failed check, and no denial of this commit by a person. A failed check blocks the publication, and a later result of the same check in the same cycle is not permitted. The run goes to `repairing` only if a check failed. A new session starts a new cycle with no results. After the publication, the run can go only to `pr_open`, `failed`, or `cancelled`. If a crash occurs between the publication and `pr_open`, the runtime must read the state of the PR (RUN-12) before it continues. |
 
 The proof types are `red-green`, `test`, `verify`, and `human-review`. The list can get more types later, for example `contract`, `visual`, `performance`, and `migration`.
 

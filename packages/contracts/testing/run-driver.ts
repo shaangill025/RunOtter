@@ -2,7 +2,7 @@ import {
   type Cause, type Payload, type PendingDecision, type RunInit, type RunState, type Tier, TRANSITIONS, causeAfter, planHash,
   taskHash,
 } from "../src/index.ts";
-import { CHANGED_TASK, CONFIG_HASH, IDENTITY, RunLog, TASK, at, commit, makeDecision, makePlan, makeQuestion, makeVerification } from "./samples.ts";
+import { CHANGED_TASK, CONFIG_HASH, IDENTITY, RunLog, TASK, at, commit, hash, makeDecision, makePlan, makeQuestion, makeVerification } from "./samples.ts";
 
 type StatePayload = Extract<Payload<"run.state">, { from: unknown }>;
 
@@ -18,6 +18,9 @@ export class RunDriver {
   task = TASK;
   approved = false;
   origin: PendingDecision["from_state"] | undefined;
+  /** The commit of the current session, and the decision of a person who denied it. */
+  candidate = "";
+  denied: string | undefined;
   #decisions = 0;
 
   constructor(init: Partial<RunInit> = {}, runId = "0042", orgId = "my-co") {
@@ -27,7 +30,8 @@ export class RunDriver {
 
   /** The causes that the table permits now. */
   causes(): Cause[] {
-    return [...new Set(TRANSITIONS.filter((t) => t.from === this.state && (t.tier === undefined || t.tier === this.tier)).map((t) => t.cause))];
+    return [...new Set(TRANSITIONS.filter((t) => t.from === this.state && (t.tier === undefined || t.tier === this.tier)).map((t) => t.cause))]
+      .filter((c) => c !== "checks_passed" || this.denied === undefined);
   }
 
   #move(to: RunState, cause: Cause): this {
@@ -59,8 +63,23 @@ export class RunDriver {
     }
     if (cause === "plan_refused") log.add("plan.refused", ref());
     if (cause === "plan_revision_requested") log.add("plan.revision_requested", { ...ref(), comment: "Add a test." });
-    if (cause === "session_ended")
-      log.add("candidate.created", { candidate_sha: commit(`candidate-${log.events.length}`), changed_paths: ["src/billing/total.ts"] });
+    if (cause === "session_ended") {
+      this.candidate = commit(`candidate-${log.events.length}`);
+      this.denied = undefined;
+      log.add("candidate.created", { candidate_sha: this.candidate, changed_paths: ["src/billing/total.ts"] });
+    }
+    if (cause === "checks_passed") {
+      this.check("passed").check("passed", "tests");
+      log.add("publication.completed", { pr_id: "17", branch: `agent/${log.runId}`, candidate_sha: this.candidate });
+    }
+    if (cause === "checks_failed") {
+      if (this.denied === undefined) this.check("passed").check("failed", "tests");
+      else
+        log.add("check.result", {
+          check_id: "person", candidate_sha: this.candidate, result: "failed",
+          source: { type: "person", decision_id: this.denied, reason: "The test does not show the bug." },
+        });
+    }
     if (this.state === "checking" && cause === "approval_invalid") {
       log.add("plan.invalidated", { ...ref(), cause: "path_outside_modules", paths: ["src/other.ts"] });
       this.approved = false;
@@ -71,6 +90,13 @@ export class RunDriver {
     if (this.state === "awaiting_decision" && cause === "decision_expired") return this.answer("expire");
     if (row.to === "origin") throw new Error("the driver has no rule for this cause");
     return this.#move(row.to, cause);
+  }
+
+  check(result: "passed" | "failed", check_id = "types"): this {
+    this.log.add("check.result", {
+      check_id, candidate_sha: this.candidate, result, source: { type: "check", exit_code: result === "passed" ? 0 : 1, output_hash: hash(check_id) },
+    });
+    return this;
   }
 
   #pending: PendingDecision | undefined;
@@ -103,6 +129,7 @@ export class RunDriver {
           }
         : { decision_id, kind: decision.kind, result: how === "deny" ? "deny" : "allow" };
     this.log.add("decision.resolved", resolution);
+    if (decision.kind === "verification" && how === "deny") this.denied = decision_id;
     const cause = causeAfter(decision, resolution);
     if (cause === "approval_invalid" && this.approved) {
       const plan = this.#planBeforeChange();
