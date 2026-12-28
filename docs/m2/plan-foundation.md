@@ -63,7 +63,7 @@ $XDG_STATE_HOME/runotter/         # or ~/.local/state/runotter, as in M1
   log.db                          # events of all runs
   runs/<org>/<run>/lock.db        # one executor
   runs/<org>/<run>/git/           # private git data; no container mounts it (SBX-9)
-  runs/<org>/<run>/worktree/      # the only folder that the container mounts (SBX-2)
+  runs/<org>/<run>/worktree/      # the clean files; the container gets a copy in a volume (I3)
 ```
 
 IDs become folder names with the function `nameOf` of the evidence store, because macOS does not see the difference between capital and small letters.
@@ -103,20 +103,22 @@ Two pure functions of `contracts` are used by both halves: `exclusionOf(resoluti
 4. Refuse the start commit if two of its paths can be the same file (`GitReader.collisions`).
 5. Write the files to `worktree/` with `checkout-index`. The folder contains no `.git` entry.
 
-**Candidate commit** (after `SandboxPort.remove`)
+**Candidate commit** (after `copyOut`)
+
+Because of the [Docker test](docker-test.md), the source is the archive of the volume, not a folder of the host. A small interface gives the names as bytes, the kind of each entry, the text of a link, the execute bit, and the content. The steps below use it in the place of `lstat` and `O_NOFOLLOW`. It never unpacks the archive. The reader accepts links, hard links, long names, and names as bytes. Stream A owns the reader of the archive. Each hostile case of this plan operates with it, and also with an implementation for a folder.
 
 1. Walk through the worktree with file operations, one folder at a time. Use `lstat`, read names as bytes, and never follow a link.
 2. In each folder: if a name can be `.git` for a file system or git, keep the path as an error. If `.gitignore` is a normal file, copy it to the ignore folder. If it is a link, do not use it (SBX-10).
 3. Ask git about the names of this folder, in the ignore folder. Do not enter a folder that is left out. An error of step 2 in a folder that is left out has no effect.
 4. Add each path of the target commit and of the start commit that exists and that was left out. Examine each part of the path: if a parent is a link, the path does not exist.
 5. Fail the run with the path as the reason for: a name like `.git`, a pipe, a socket, a device, a name that is not UTF-8, a name with `\`, or a file above 100 MB (G8).
-6. Open each file with `O_NOFOLLOW`, compare its device and file number with step 1, and give the bytes to `hash-object --stdin --no-filters`. A link is stored as the text of its target. The mode is `100755` if the owner can execute the file, or else `100644`.
+6. For a folder, open each file with `O_NOFOLLOW` and compare its device and file number with step 1. The archive needs neither. Give the bytes to `hash-object --stdin --no-filters`. A link is stored as the text of its target. The mode is `100755` if the owner can execute the file, or else `100644`.
 7. Keep each submodule entry of the start commit as it is (G8).
 8. Build a new index from the list. **Compare the index with the list.** A difference is an error of the harness and fails the run.
 9. Make the commit with a fixed author (F8) and the time of the `engine.session` event `started` of this session. The event `ended` is not in the log yet and gets a new time at each attempt. A repeated commit for the same session thus gets the same SHA. If the files did not change, use the current commit (RUN-36).
 10. Move the reference with its expected old value. Then append `engine.session` (`ended`), `candidate.created` with the changed paths from `changes(start, candidate)`, and the change to `checking`, in one append.
 
-The list has no exception for empty places of the sandbox: `remove` deletes them first.
+The driver gives two lists with the archive (plan-shared.md). The empty places that it made for absent protected paths are left out. A masked path keeps the entry of the start commit.
 
 **Push.** `push({ address, branch, sha, expected, credential, ca_file })` sends one commit from the private folder. The publication calls it.
 
@@ -156,13 +158,13 @@ CREATE UNIQUE INDEX one_key ON events (org_id, ifnull(run_id, ''), idempotency_k
 | --- | --- |
 | Each state | Removes containers of the run. Calls `closeRun` of the gateway, which compares its ledger with the log. Writes `engine.session` with `ended` and `error` for an open session, and `action.failed` for an action with a decision `allow` and no result |
 | `created`, `preparing` | The log contains no `config.recorded`, because this event and the change to `planning` are one append. Removes the folder of the run and makes it again from the target commit in the log. Uses the stored policy snapshot, if there is one (G1); it never writes a second one. Does the scan again, makes the first manifest and the configuration identity again, and appends `config.recorded` with the change |
-| `planning`, `running`, `repairing` | Compares the reference of the private folder with the log (RUN-12). If it names a commit that the log does not contain, moves it back to the newest candidate commit of the log, or to the start commit. Then a new session with the reason `recovery` (ENG-11). The worktree stays as it is |
+| `planning`, `running`, `repairing` | Compares the reference of the private folder with the log (RUN-12). If it names a commit that the log does not contain, moves it back to the newest candidate commit of the log, or to the start commit. Then a new session with the reason `recovery` (ENG-11). The volume stays as it is, and no file is copied into it again. If the volume is absent, the driver makes a new one from the newest candidate commit, or from the start commit, and the `engine.session` event `started` of the recovery has `volume: "remade"` |
 | `preparing` with `config.recorded`, `planning` with a stored plan, a state with a stored decision but no transition, or a denied verification with no failed check | Not possible with `RunWriter`. If a log contains it, the run fails with this cause |
 | `awaiting_plan_approval`, `awaiting_decision` | Writes the expiry if the time is over. Waits for the person |
 | `checking` with no `publication.completed` | If a check failed because a person denied the commit, starts no verification, and RUN-17 applies. If not, starts the verification of the same commit again, only for checks with no result. Reads the remote branch and the PR before a push |
 | `checking` with `publication.completed` | Reads the PR, then goes to `pr_open` (RUN-36) |
 | `pr_open` | No executor. `refreshPullRequests` changes it: see section 4 |
-| End states with no `run.finalized` | Removes the containers, calls `closeRun`, and appends `run.finalized`. `harness stop` does the same |
+| End states with no `run.finalized` | Removes the containers and then the volumes, calls `closeRun`, and appends `run.finalized`. `harness stop` does the same |
 
 A result that was not stored did not occur for the harness. The runtime never supposes that an action was successful.
 
@@ -202,6 +204,8 @@ The last line is made in the runtime, because the control plane did not answer. 
 
 **Order for each action:** resolve the path, append `action.requested`, decide, append `action.decision`, and only then permit. If an append fails, the action is refused. For “ask”, the runtime also appends `decision.requested` and goes to `awaiting_decision`. A run has one pending decision at most. If a second action gets “ask” at the same time, its request and its decision are in the log, but its `decision.requested` waits until the first is resolved (G9).
 
+**Where a path is resolved (POL-22).** In the container, not in the folder `worktree/` of the host: only the volume has the files and the links of the agent. `SessionEnvironment.resolve(path)` gives the real path, or `unresolved`, which gets the decision deny. The tool then operates on this real path and refuses a link in it. The agent user cannot change the program that resolves the path. A process of the agent can still change a folder between the decision and the action. Then the mounts and the masks of the sandbox are the limit, as for `shell.exec` (POL-16).
+
 **Waivers.** The control plane reads `org.yaml` again for each `authorize`. A waiver is not a part of the policy snapshot, so POL-15 does not freeze it. A waiver is valid to the end of its date in UTC. It is examined at the time of the command, not at the start of the run. If the waiver ended, the plan stays in the inbox, and the message names the waiver and its date. The event `plan.approved` records a waiver that was used.
 
 **`harness policy test`.** Reads `.harness/policy.yaml` and `.harness/policy-tests.yaml` and shows each case with the expected decision, the result, and the rule ID. The cases of `READ_EXCLUSION_CASES` always operate too. It needs no control plane process and no token, because it gives no permission. Code 0 only if each case agrees.
@@ -231,7 +235,7 @@ A command does not talk to the process of the run. It appends an event, and the 
 **Stop.** It acts on three groups: runs that are not in an end state and not in `pr_open`, **runs in an end state with no `run.finalized`**, and **each container of `SandboxPort.list`**, also if its run is unknown or ended. A second `stop --all` after a crash thus completes the first one.
 
 1. Append `cancelled`. From now on, the log refuses each new action, reservation, and session of the run.
-2. Remove the containers of the run. Read the list again, until it is empty.
+2. Remove the containers of the run, and then its volumes. Read both lists again, until they are empty.
 3. Call `closeRun`. Its rules are in plan-shared.md. A reservation that the log does not contain is only released in the ledger.
 4. Append `run.finalized`.
 
@@ -383,7 +387,7 @@ Generated folder trees compare the list of files with a second, simple implement
 - A revocation of a host during a session, during a verification, and before a new container: the host is closed in each one, and a check with a result does not operate again.
 - The start: an engine or an alias that the policy does not contain, a different tier, a repository with no entry, and a finding of the scan. No session starts. `config.recorded` occurs one time, and its hashes agree with the snapshot and the first manifest.
 - The append of `action.decision` fails: the action does not occur.
-- Path resolution: `..`, a link out of the worktree, a loop of links, a link to the private git folder, a link to a different run, a file that does not exist yet, and capital letters.
+- Path resolution, with links that a program makes **in the container** after the start: `..`, a link out of the worktree, a loop of links, a link to the private git folder, a link to a different run, a file that does not exist yet, and capital letters.
 - Phase `planning`: each kind that is not `fs.read` is refused.
 - A permission for a different digest, person, or run, or one second too late, has no effect.
 - An approval by the run ID, for an old plan, a second time, in a different state, and at the same time as a stop. One effect or a clear refusal.

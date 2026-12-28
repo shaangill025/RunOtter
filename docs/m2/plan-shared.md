@@ -8,8 +8,8 @@ IDs: F and G are decisions and gaps of the foundation plan. I and X are those of
 
 | Step | Contents | Owner |
 | --- | --- | --- |
-| 0 | The permission for the Docker test, and the answers to P1, P2, and P7 of the [engine experiment](../engine-experiment.md). Part A is complete | Person |
-| 1 | The Docker test (last section). Its result can change I3 and I4 and the port of the sandbox | Session SB |
+| 0 | The answers to I3 and to P1, P2, and P7 of the [engine experiment](../engine-experiment.md). Part A is complete | Person |
+| 1 | The Docker test. **Complete:** [docker-test.md](docker-test.md). It changes I3. I4 stays | – |
 | – | **The approval of M2.** Nothing below starts before it | Person |
 | S1 | The approved changes of SPEC.md, `docs/architecture.md`, the ADRs, and the threat model | Shared session |
 | S2 | Root files, empty packages, and the move of the reader of `checks.yaml` | Shared session |
@@ -36,6 +36,7 @@ S2 changes `.github/workflows/`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lo
 | `policy.recorded` (new) | The policy snapshot and its hash | One time, in `preparing`, before `config.recorded`. After a crash, the stored one applies and no second one is written. The hash in `config.recorded` and in each `action.decision` must be the same | G1, POL-15 |
 | `secret.scan` (new) | `phase`: `start` or `publication`. `commit_sha`. Name, version, and hash of the scanner. `result`: `clean`, `found`, or `error`. `findings`: rule, path, line, fingerprint, and `permitted`. Never the value. `clean` means that each finding is permitted, or that there is none | The cause `prepared` needs the result `clean` for the start commit. A second scan after a crash is permitted, and the newest result applies. If the person approves X9, `publication.completed` needs `clean` for the candidate commit | SEC-6 |
 | `config.recorded` | `assurance`, next to `identity` and not in its hash. **Conditional on the open question.** With the recommendation: `{ status: "not-calculated" }`, and no other value exists in M2. With the alternative: `{ status: "confirmed", level, capabilities }` (ASR-3) | Always present | ASR-2, ASR-3 |
+| `engine.session` (`started`) | Optional `volume: "remade"`: the volume was absent at a recovery, so work after the last candidate commit is lost | Only with a recovery | RUN-12 |
 | `plan.approved` | Optional `waiver`: rule name, owner, expiry date | – | G3, ORG-6 |
 | `check.result`, source `check` | `end` (`exited`, `timed-out`, `memory-limit`, `container-lost`, `not-started`), `duration_ms`, `output_hash`, and `exit_code` only if `end` is `exited` | `passed` needs `exited` | X4, VER-12, VER-18 |
 | `check.result`, source `proof` (new) | The ID is `proof-<n>`. `criterion` is `n`, the same number as in the evidence item. `proof_type`: `red-green` or `test`. `candidate_end`, and `target_end` only for `red-green`, are values of `TestEnd`. `output_hash`. A failed proof is a failed check, so the run can repair it | `passed` agrees with `redGreenProves`, or for `test` with the end `passed`. The publication needs a satisfactory result for each criterion of the task: `proof-<n>` for these two types, and `verify-<script>` for the type `verify`. `human-review` has no result and stays open in the PR (X10) | RUN-9, RUN-14 |
@@ -133,7 +134,7 @@ Each interface has a contract suite and one fake. The names can change in S4. Th
 | Interface | Operations | Implemented by | Called by |
 | --- | --- | --- | --- |
 | `ControlPlaneClient` | `compilePolicy`, `decide`, `decidePublication`, `authorize`, `issueAgentToken` | C | C, D |
-| `SessionEnvironment` | `open(input, signal)` with the run, the phase, the worktree, the policy snapshot, the revocations, and the paths with a permitted finding (to mask) gives `tools`, a stream of questions, and `setNetwork(hosts)`. `close` returns only after no process of the container can write | SB | D |
+| `SessionEnvironment` | `open(input, signal)` with the run, the phase, the worktree, the policy snapshot, the revocations, and the paths with a permitted finding (to mask) gives `tools`, `resolve(path)`, a stream of questions, and `setNetwork(hosts)`. `close` returns only after no process of the container can write, and gives the archive and the two lists | SB | D |
 | `SandboxPort` (extended) | The table in `plan-isolation.md`, with the corrections below | SB | SB, VC |
 | `SecretScanPort` | `scan(input, signal)`. The input has the folder, the exceptions, and the target: the full worktree, or only the changed files of a candidate commit. The result has the fields of `secret.scan` | PB | D |
 | `ContextPort` | `build(input)` gives the manifest and the texts, and reads the organization repository | OL | D |
@@ -259,9 +260,13 @@ export type AskPerson = (question: { text: string; blocking: boolean }, signal: 
 
 **Corrections for the sandbox port**
 
-- `remove` deletes the empty places that the driver made for protected paths that did not exist. The file list of SBX-10 has no exception for them. After a crash, the driver must still know them, for example from a label.
+- The driver gives two lists after `copyOut`: the empty places that it made for absent protected paths, and the masked paths. The file list of SBX-10 leaves out the first and keeps the entry of the start commit for the second. After a crash, the lists come from a label of the volume.
+- `SessionEnvironment.close` gives the archive and the two lists, not a folder.
+- `SessionEnvironment.resolve(path)` finds the real path in the container for the gate (POL-22). SB implements it, D calls it, and S4 has its type and its fake.
+- `SandboxPort` lists and removes the volumes of a run by label. SB implements it, and D calls it.
+- `end` of `check.result` uses the rules for DT-7 in [docker-test.md](docker-test.md).
 - M2 has the purposes `implementation` and `verification`, and no `driver`.
-- `remove` returns only when the host sees the last write of the container.
+- `copyOut` starts only after the stop, so the archive contains the last write.
 - `list` gives each container of the installation with its run and purpose.
 - **Masks (POL-22) apply to both purposes.** If the verification container shows `.env`, a candidate test can print it, and the repair input then gives it to the agent. The two containers of a red-green proof have the same masks. Two results of this rule:
   - `**/.npmrc` is in the exclusions, so `setup` and the checks see an empty file. This repository has such a file. A check that needs a masked file fails, and the report names the masked paths.
@@ -341,6 +346,7 @@ Streams of the foundation plan: A git, B log, C control plane, D gate and run co
 | `harness policy revoke`: the command and the event | POL-17 | D, foundation 12. C gives the role examination and the evaluation |
 | Effect of a revocation on the network list; on models and provider keys | POL-17 | SB; GA |
 | Private git folder, candidate commit, and the **push** with an expected SHA | SBX-5, SBX-9, SBX-10, RUN-7 | A, foundation 4 and 5 |
+| Archive of the volume, and the two lists (empty places, masked paths) | SBX-10 | S4 has the types, a fake, and a contract suite in `contracts`. SB gives the archive and the lists. A, foundation 5, reads the archive as data |
 | Host controls of a candidate commit (`inspect`) | RUN-8, RUN-18, VER-6 | VC, isolation 11. D writes the events and the change of the state |
 | Verification, proofs as `check.result`, completion rule | VER-1, VER-3, VER-12, VER-13, RUN-9, RUN-14 | VC |
 | Secret scan | SEC-6 | PB |
@@ -372,8 +378,8 @@ F and G are in plan-foundation.md, and I and X are in `plan-isolation.md`. S1 ch
 | P3: is an answer with no decision a failure? | Accept it, but it makes ASR-8 a little weaker. It has no effect on M2, so it can also wait until M3 |
 | P6 and P8: the rules of the gateway for a used budget, and the empty mount | Accept them. The output limit of P6 was in the plan before. Its status 429 is new in M2. Only M3 needs P8 |
 | P4: the gateway supplies the model snapshot | Do not decide now. M3 |
-| Docker test (2 hours, local containers) | Permit it before the approval of M2: its result can change I3 and I4 |
-| I1: container runtime. Necessary before the Docker test | Local Docker, behind `SandboxPort` |
+| I3: a volume in the place of the bind mount, because a masked secret was readable on macOS | Yes. New text for SBX-2: “The container must mount only the worktree, or a volume that contains only a copy of its files and the empty places of the harness.” And for RUN-2: “If the agent works on a copy of the worktree, the rules for the worktree apply to the copy.” |
+| I1: container runtime | Local Docker, behind `SandboxPort` |
 | Assurance level (ASR-2, next section) | It stays in M3. M2 records `not-calculated` |
 | F2: control plane as a separate process | No. The same API, in the process of the command |
 | F3: signing key of the local token issuer | An Ed25519 key in a file with mode 0600 |
@@ -438,7 +444,9 @@ In both cases, a setting of the repository on the Git host is not the control �
 
 ## Docker test before the contracts
 
-This test starts containers, so it needs its own permission of the person (step 0). It uses only temporary folders and an image with a locked digest. It is not production code. The limit is 2 hours. **S3 and S4 wait for its result**, because an alternative of I3 (a volume in the place of a mount) also changes how stream A reads the worktree.
+The table shows the questions as they were before the test.
+
+This test started containers, so it had its own permission of the person. It uses only temporary folders and an image with a locked digest. It is not production code. The limit is 2 hours. **The test is complete, and [docker-test.md](docker-test.md) has the answers.** S3 and S4 waited for it, because an alternative of I3 (a volume in the place of a mount) also changes how stream A reads the worktree.
 
 | # | Question | If the result is bad |
 | --- | --- | --- |
@@ -451,4 +459,4 @@ This test starts containers, so it needs its own permission of the person (step 
 | DT-7 | Does the Engine API give the exit code, the memory limit, and a lost container as different results? | Change the values of `end` in `check.result` |
 | DT-8 | Can the same container lose its network after `setup`, also for a process that operates already? | Two containers and a copy between them |
 
-The result is one table with the versions of Docker, the file system, and the operating system. It goes into the ADR for I3 and I4 in S1. Linux results come from the CI job later, and a different result there needs a new decision.
+The result goes into the ADR for I3 and I4 in S1. Linux results come from the CI job later, and a different result there needs a new decision.
