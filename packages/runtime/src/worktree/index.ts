@@ -84,8 +84,6 @@ export class RunWorktree {
       if (collision !== undefined) throw new IncorrectInputError(`the paths ${collision.path} and ${collision.with} of the start commit can be the same file`);
       const run = new RunWorktree(folder, runId, reader.git);
       await run.git.moveRef(run.#ref, start, undefined);
-      // A byte that git changes here would be a change of the agent in the candidate commit.
-      run.git.keepBytes();
       await run.git.checkout(start, run.files);
       return run;
     } catch (e) {
