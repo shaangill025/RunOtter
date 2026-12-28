@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,9 +8,11 @@ import { stringify } from "yaml";
 import { parseModels, readCredential, readModels } from "../src/index.ts";
 import { Ledger } from "../src/ledger.ts";
 import { doNotWaitForDisk } from "./tools/disk.ts";
+import { guardNetwork } from "./tools/guard.ts";
 import { PROVIDER_KEY, temporaryFolder } from "./tools/setup.ts";
 
 doNotWaitForDisk();
+guardNetwork();
 
 describe("models.yaml", () => {
   it("GW-6 GW-8 GW-11 reads the aliases with their snapshot, data label, and price list version", () => {
@@ -72,5 +75,18 @@ describe("the file of the ledger", () => {
     const before = readFileSync(file);
     expect(() => new Ledger(file)).toThrow(/newer version/);
     expect(readFileSync(file).equals(before)).toBe(true);
+  });
+  it("GW-10 a second opening in one process keeps the lock of the first one, so a different process cannot use the file alone", () => {
+    const file = join(temporaryFolder(), "budget.db");
+    const first = new Ledger(file);
+    const second = new Ledger(file);
+    // This change is possible only if no other connection has the file open.
+    const script = `const d = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
+      try { d.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT"); console.log("changed"); } catch (e) { console.log(e.message); }`;
+    const change = () => execFileSync(process.execPath, ["-e", script, file], { encoding: "utf8", env: {} }).trim();
+    expect(change()).toBe("database is locked");
+    second.close();
+    first.close();
+    expect(change()).toBe("changed");
   });
 });

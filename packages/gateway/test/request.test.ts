@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 import { CallRefused } from "../src/errors.ts";
 import { type CheckedRequest, bytesOf, checkRequest } from "../src/request/check.ts";
 import { InputLimit } from "../src/request/input-limit.ts";
+import { guardNetwork } from "./tools/guard.ts";
 import { ALIAS, FORBIDDEN, FORMATS, bodyFor, user } from "./tools/requests.ts";
+
+guardNetwork();
 
 const check = (format: ModelFormat, over: Record<string, unknown> = {}, models = SAMPLE_MODELS) => checkRequest(models, format, bodyFor(format, over), []);
 const codeOf = (f: () => unknown): string => {

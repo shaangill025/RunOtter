@@ -3,17 +3,18 @@ import { request as httpRequest } from "node:http";
 import { type AddressInfo, Server } from "node:net";
 import { dirname, join } from "node:path";
 import { type BudgetEvent, type ModelFormat, actualCost, maximumCost, microUsd, modelPrice } from "@harness/contracts";
-import { FakeBudgetJournal, SAMPLE_MODELS, makeAccess, samplePrice } from "@harness/contracts/testing";
+import { FakeBudgetJournal, SAMPLE_MODELS, makeAccess, makeGatewayConfig, samplePrice, streamEvents } from "@harness/contracts/testing";
 import { describe, expect, it } from "vitest";
+import { LocalGateway } from "../src/index.ts";
 import { doNotWaitForDisk } from "./tools/disk.ts";
-import { guardNetwork } from "./tools/guard.ts";
+import { guardNetwork, refused } from "./tools/guard.ts";
 import { FORBIDDEN } from "./tools/requests.ts";
 import {
-  ALIAS, type Env, FORMATS, PROVIDER_KEY, RICH, SNAPSHOT, USE, bodyFor, contextHeader, disagreements, makeEnv, modelsAt, post, stream,
+  ALIAS, type Env, FORMATS, PROVIDER_KEY, RICH, SNAPSHOT, USE, bodyFor, contextHeader, disagreements, makeEnv, modelsAt, post, reply, stream,
 } from "./tools/setup.ts";
 
 doNotWaitForDisk();
-const guard = guardNetwork();
+guardNetwork();
 
 const types = (events: readonly BudgetEvent[]) => events.map((e) => e.type);
 const settled = (events: readonly BudgetEvent[]) => events.flatMap((e) => (e.type === "budget.settled" ? [e.payload] : []));
@@ -119,13 +120,71 @@ describe("the table of outcomes", () => {
   it.each(FORMATS)("GW-8 a different model gives the highest price, blocks the alias, and the engine gets no complete answer (%s)", async (format) => {
     const env = await makeEnv([stream(format, { model: "sample-model-9" })]);
     const answer = await env.call(format);
-    expect(answer.broken).toBe(true);
-    expect(answer.text).not.toMatch(/message_stop|response\.completed/);
+    expect([answer.broken, answer.text]).toEqual([true, ""]);
     const highest = Object.values(SAMPLE_MODELS.aliases).map((a) => actualCost(modelPrice(a), USE)).reduce((a, b) => (a > b ? a : b));
     expect(settled(await env.events())[0]).toMatchObject({ certain: true, amount_microusd: highest.toString() });
     expect(env.notices).toEqual([{ type: "model-blocked", run_id: "0042", model_alias: ALIAS[format], cause: "different-model" }]);
     expect((await env.call(format)).status).toBe(403);
     expect(env.provider.requests).toHaveLength(1);
+  });
+
+  const other = { model: "sample-model-9" };
+  const firstEvent = (format: ModelFormat) => Buffer.byteLength(streamEvents(format, reply(format, other))[0] ?? "");
+  /** The money is not certain, and the block is. */
+  async function expectBlocked(env: Env, format: ModelFormat): Promise<void> {
+    expect(settled(await env.events())).toMatchObject([{ certain: false, released_microusd: "0" }]);
+    expect(env.notices).toEqual([{ type: "model-blocked", run_id: "0042", model_alias: ALIAS[format], cause: "different-model" }]);
+    expect((await env.call(format)).status).toBe(403);
+    expect(env.provider.requests).toHaveLength(1);
+    expect(env.notices).toHaveLength(1);
+  }
+
+  it.each(FORMATS.flatMap((f) => (["no use", "an error event", "a cut stream", "a cut after the first event"] as const).map((n) => [n, f] as const)))("GW-8 a different model blocks the alias also with %s (%s)", async (name, format) => {
+    const env = await makeEnv([{
+      "no use": stream(format, { ...other, use: undefined }), "an error event": stream(format, { ...other, error: "overloaded" }),
+      "a cut stream": stream(format, other, { stop_at_byte: firstEvent(format) + 40 }), "a cut after the first event": stream(format, other, { stop_at_byte: firstEvent(format) }),
+    }[name]]);
+    const answer = await env.call(format);
+    expect([answer.broken, answer.text]).toEqual([true, ""]);
+    await expectBlocked(env, format);
+  });
+
+  it.each(FORMATS)("GW-8 a different model blocks the alias also if the client stops during the stream (%s)", async (format) => {
+    const env = await makeEnv([stream(format, other, { packet_bytes: firstEvent(format), delay_ms: 50 })]);
+    const stop = new AbortController();
+    const call = post(env.base_url, format, env.run_key, bodyFor(format), {}, stop.signal).catch(() => undefined);
+    await until(() => env.notices.length === 1);
+    stop.abort();
+    await call;
+    await until(async () => (await env.events()).length === 3);
+    await expectBlocked(env, format);
+  });
+
+  it.each(FORMATS)("GW-8 the engine gets nothing before the provider reports the correct model, and nothing if it reports none (%s)", async (format) => {
+    const env = await makeEnv([stream(format, other, { packet_bytes: 60, delay_ms: 15 })]);
+    const first = await env.call(format);
+    expect([first.broken, first.text]).toEqual([true, ""]);
+    const second = await makeEnv([stream(format, { model: "" })]);
+    const none = await second.call(format);
+    expect([none.broken, none.text]).toEqual([true, ""]);
+    expect(settled(await second.events())).toMatchObject([{ certain: false }]);
+    expect(second.notices).toEqual([]);
+  });
+
+  it("GW-8 a later run and a new process learn why the alias is blocked, one time", async () => {
+    const env = await makeEnv([stream("anthropic-messages", other)]);
+    await env.call("anthropic-messages");
+    const call = { call_id: "c", model_alias: "default", max_input_tokens: 10, max_output_tokens: 10 };
+    const notice = { type: "model-blocked", model_alias: "default", cause: "different-model" };
+    const notices: unknown[] = [];
+    const next = new LocalGateway({ ...makeGatewayConfig(env.journal), models: env.models, notify: (n) => { notices.push(n); } }, { ledger_file: env.ledger_file, credential: () => PROVIDER_KEY });
+    for (const [gateway, run_id] of [[env.gateway, "b"], [next, "c"]] as const) {
+      await gateway.openRun({ ...RICH, run_id });
+      for (let i = 0; i < 2; i++) expect(await gateway.reserve({ ...call, run_id })).toEqual({ ok: false, reason: "model-blocked" });
+    }
+    expect(env.notices.slice(1)).toEqual([{ ...notice, run_id: "b" }]);
+    expect(notices).toEqual([{ ...notice, run_id: "c" }]);
+    await next.dispose();
   });
 
   it("GW-9 a cost above the reservation is in the log in full, and blocks the alias until its configuration changes", async () => {
@@ -219,6 +278,20 @@ describe("a refused call", () => {
     expect((await env.call("anthropic-messages")).status).toBe(200);
     await env.gateway.revoke("0042", { revocation_id: "r", effect: { type: "remove-key", key_id: "sample-provider" } });
     expect((await env.call("anthropic-messages")).status).toBe(403);
+  });
+
+  it("POL-17 a revocation that comes while openRun operates applies to the first call", async () => {
+    const journal = new FakeBudgetJournal();
+    const hook: { during?: () => Promise<void> } = {};
+    const read = async (id: string) => { await hook.during?.(); return journal.read(id); };
+    const env = await makeEnv([stream("anthropic-messages")], { config: { journal: { read, append: (...a) => journal.append(...a) } } });
+    await env.call("anthropic-messages");
+    let count = 0;
+    hook.during = () => { count++; return env.gateway.revoke("0042", { revocation_id: "r", effect: { type: "remove-model", model: "default" } }); };
+    const { run_key } = await env.gateway.openRun(RICH);
+    expect(count).toBe(1);
+    expect((await post(env.base_url, "anthropic-messages", run_key, bodyFor("anthropic-messages"))).status).toBe(403);
+    expect(env.provider.requests).toHaveLength(1);
   });
 
   it("GW-1 only POST on the two paths, and only on the local address", async () => {
@@ -345,9 +418,16 @@ describe("the network", () => {
     for (const base_url of ["https://sample.invalid", "http://localhost:1"]) {
       const env = await makeEnv([], { models: () => modelsAt(base_url) });
       expect((await env.call("anthropic-messages")).status).toBe(502);
-      expect(guard.refused.splice(0)).toEqual([new URL(base_url).hostname]);
+      expect(refused.splice(0)).toEqual([new URL(base_url).hostname]);
       expect(types(await env.events())).toEqual(RELEASED);
     }
+  });
+
+  it("GW-1 each test file of the gateway has the guard", () => {
+    const folder = new URL(".", import.meta.url).pathname;
+    const files = readdirSync(folder).filter((f) => f.endsWith(".test.ts"));
+    expect(files.length).toBeGreaterThan(5);
+    expect(files.filter((f) => !/^guardNetwork\(\);$/m.test(readFileSync(join(folder, f), "utf8")))).toEqual([]);
   });
 
   it("GW-1 the server listens only on 127.0.0.1, so a different computer cannot reach it", async () => {
@@ -376,7 +456,13 @@ describe("the network", () => {
 
 describe("parallel calls in one process", () => {
   it("GW-3 100 calls start together with money for 10: 10 are sent", async () => {
-    const env = await makeEnv(Array.from({ length: 10 }, () => stream("anthropic-messages", {}, { packet_bytes: 200, delay_ms: 60 })), { access: makeAccess(9, 9) });
+    // All calls wait here for the last one, so no answer can end and give its money back before each call asked for it.
+    let arrived = 0;
+    let go = (): void => undefined;
+    const all = new Promise<void>((done) => { go = done; });
+    const env = await makeEnv(Array.from({ length: 10 }, () => stream("anthropic-messages", {}, { packet_bytes: 200, delay_ms: 60 })), {
+      access: makeAccess(9, 9), config: { redact: async (r) => { if (++arrived === 100) go(); await all; return r; } },
+    });
     const size = Buffer.byteLength(JSON.stringify({ ...bodyFor("anthropic-messages"), service_tier: "standard_only", inference_geo: "sample", model: SNAPSHOT["anthropic-messages"] }));
     const cost = maximumCost(samplePrice(), size, 100);
     const { run_key } = await env.gateway.openRun({ ...RICH, run_limit: microUsd(cost * 11n - 1n) });

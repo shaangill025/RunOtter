@@ -1,5 +1,5 @@
 // @req GW-2, GW-3, GW-9, GW-10
-import { closeSync, constants, fstatSync, openSync } from "node:fs";
+import { closeSync, constants, lstatSync, openSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { type BudgetEvent, type MicroUsd, type ModelAlias, microUsd } from "@harness/contracts";
 import { GatewayFileError } from "./errors.ts";
@@ -66,16 +66,22 @@ function read(row: Row): Reservation {
   } as unknown as Reservation;
 }
 
-/** The folder must exist. A new file has no permission for other users. */
+/**
+ * The folder must exist. A new file has no permission for other users. A file that exists is never opened here: to close
+ * it would release the locks that a different connection of this process has on it, and SQLite could then damage the file.
+ */
 function open(file: string): DatabaseSync {
-  const f = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
-  try {
-    const stat = fstatSync(f);
-    if (!stat.isFile()) throw new GatewayFileError(`${file} is not a file`);
-    assertPrivate(file, stat);
-  } finally {
-    closeSync(f);
+  if (lstatSync(file, { throwIfNoEntry: false }) === undefined) {
+    try {
+      closeSync(openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_EXCL, 0o600));
+    } catch (e) {
+      // A different process made the file at the same time.
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
   }
+  const stat = lstatSync(file);
+  if (!stat.isFile()) throw new GatewayFileError(`${file} is not a file`);
+  assertPrivate(file, stat);
   return new DatabaseSync(file, { timeout: WAIT_MS });
 }
 
@@ -202,6 +208,19 @@ export class Ledger {
 
   #block(r: Reservation, cause: BlockCause | undefined): void {
     if (cause !== undefined) this.#run("INSERT OR IGNORE INTO blocked VALUES (?, ?, ?, ?)", r.model_alias, JSON.stringify(r.alias), cause, r.run_id);
+  }
+
+  /** Separate from the money: also for a reservation that has its end. Gives the reservation. */
+  block(id: string, cause: BlockCause): Reservation | undefined {
+    return this.#change(() => {
+      const r = this.get(id);
+      if (r !== undefined) this.#block(r, cause);
+      return r;
+    });
+  }
+
+  causeOfBlock(modelAlias: string, alias: ModelAlias): BlockCause | undefined {
+    return this.#one("SELECT cause FROM blocked WHERE model_alias = ? AND alias = ?", modelAlias, JSON.stringify(alias))?.["cause"] as BlockCause | undefined;
   }
 
   /** One end for each reservation: the first one stays. `undefined`: there is no open reservation with this ID. */

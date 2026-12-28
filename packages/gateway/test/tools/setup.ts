@@ -52,6 +52,7 @@ export interface Env {
   readonly notices: GatewayNotice[];
   readonly notes: string[];
   readonly ledger_file: string;
+  readonly models: ModelsFile;
   readonly base_url: string;
   readonly run_key: string;
   readonly clock: { now: number };
@@ -66,12 +67,13 @@ export async function makeEnv(script: readonly ProviderStep[], { access = RICH, 
   const ledger_file = join(temporaryFolder(), "budget.db");
   const provider = new ScriptedProvider(script);
   const { base_url: at } = await provider.start();
+  const file = models(at);
   const journal = new FakeBudgetJournal();
   const notices: GatewayNotice[] = [];
   const notes: string[] = [];
   const clock = { now: START };
   const gateway = new LocalGateway(
-    { ...makeGatewayConfig(journal, () => clock.now), models: models(at), notify: (n) => { notices.push(n); }, ...config },
+    { ...makeGatewayConfig(journal, () => clock.now), models: file, notify: (n) => { notices.push(n); }, ...config },
     { ledger_file, credential: () => PROVIDER_KEY, note: (t) => { notes.push(t); }, ...options },
   );
   const { base_url } = await gateway.start();
@@ -81,7 +83,7 @@ export async function makeEnv(script: readonly ProviderStep[], { access = RICH, 
     await provider.stop();
   });
   return {
-    gateway, journal, provider, notices, notes, ledger_file, base_url, run_key, clock, events: () => journal.read(access.run_id),
+    gateway, journal, provider, notices, notes, ledger_file, models: file, base_url, run_key, clock, events: () => journal.read(access.run_id),
     call: (format, body = bodyFor(format), headers = {}) => post(base_url, format, run_key, body, headers),
   };
 }

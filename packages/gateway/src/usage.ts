@@ -2,7 +2,7 @@
 import { type ModelFormat, type TokenUse, zTokenUse } from "@harness/contracts";
 import { type Fields, isFields } from "./request/shape.ts";
 
-/** A longer event is not read. The answer still goes to the client, and the use is then not known. */
+/** A longer event is not read. The gateway then stops the answer, and the use is not known. */
 const MAX_EVENT = 64 * 1024 * 1024;
 const LF = 0x0a;
 

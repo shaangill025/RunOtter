@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BudgetJournal, RunAccess } from "@harness/contracts";
 import { onTestFinished } from "vitest";
+import { refused } from "./guard.ts";
 import type { Order, WorkerSettings } from "./worker.ts";
 
 const at = (name: string) => new URL(name, import.meta.url).href;
@@ -17,8 +18,9 @@ export class Worker {
   constructor(process_: ChildProcess, journal: BudgetJournal) {
     this.#process = process_;
     this.exited = once(process_, "exit");
-    process_.on("message", (m: { journal?: "read" | "append"; args: never[]; n: number; answer?: number; result: unknown }) => {
-      if (m.answer !== undefined) this.#answers.get(m.answer)?.(m.result);
+    process_.on("message", (m: { refused?: string; journal?: "read" | "append"; args: never[]; n: number; answer?: number; result: unknown }) => {
+      if (m.refused !== undefined) refused.push(m.refused);
+      else if (m.answer !== undefined) this.#answers.get(m.answer)?.(m.result);
       else if (m.journal !== undefined) {
         void (journal[m.journal] as (...args: never[]) => Promise<unknown>)(...m.args).then((result) => {
           if (process_.connected) process_.send({ n: m.n, result }, () => undefined);

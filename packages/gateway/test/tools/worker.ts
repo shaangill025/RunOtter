@@ -5,6 +5,7 @@ import { emptyRedactionHook } from "@harness/contracts";
 import { LocalGateway } from "../../src/index.ts";
 import { Ledger, type NewReservation } from "../../src/ledger.ts";
 import { UsageReader } from "../../src/usage.ts";
+import { refuseOtherAddresses } from "./connect.ts";
 
 export interface WorkerSettings {
   readonly ledger_file: string;
@@ -18,6 +19,8 @@ export type Money = Omit<RunAccess, "run_limit" | "daily_limit"> & { readonly ru
 export type Order =
   | { readonly do: "open"; readonly access: Money }
   | { readonly do: "reserve"; readonly count: number; readonly amount: string; readonly limit: string; readonly template: Omit<NewReservation, "id" | "amount"> };
+
+refuseOtherAddresses((refused) => { process.send?.({ refused }); });
 
 const settings = JSON.parse(process.argv[2] ?? "") as WorkerSettings;
 const money = (s: string) => BigInt(s) as MicroUsd;

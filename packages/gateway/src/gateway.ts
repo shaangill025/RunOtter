@@ -30,7 +30,9 @@ export class JournalError extends Error {
   override readonly name = "JournalError";
 }
 
-interface LiveRun extends OpenRun { readonly access: RunAccess; readonly revocations: Revocation[]; readonly opening: string }
+interface LiveRun extends OpenRun { readonly access: RunAccess; readonly revocations: Revocation[]; readonly opening: string; /** The blocks that the run control knows. */ readonly told: Set<string> }
+/** `openRun` operates now. A revocation of this time is for the run that it makes. */
+interface Opening { readonly run_id: string; readonly revocations: Revocation[] }
 interface LiveCall { readonly stop: AbortController; readonly done: Promise<void> }
 
 const no = <R extends string>(reason: R) => ({ ok: false as const, reason });
@@ -45,6 +47,7 @@ export class LocalGateway implements GatewayPort {
   readonly #options: GatewayOptions;
   readonly #ledger: Ledger;
   readonly #runs = new Map<string, LiveRun>();
+  readonly #openings = new Set<Opening>();
   readonly #calls = new Set<LiveCall>();
   readonly #note: (text: string) => void;
   #server: Server | undefined;
@@ -61,6 +64,10 @@ export class LocalGateway implements GatewayPort {
       const services: CallServices = {
         config: this.#config, ledger: this, credential: this.#options.credential, note: this.#note, idle_ms: this.#options.idle_ms ?? HOUR / 6,
         runOfKey: (key) => this.#runOfKey(key),
+        blockModel: (id) => {
+          const r = this.#ledger.block(id, "different-model");
+          if (r !== undefined) this.#notifyBlock(r, "different-model");
+        },
         recordCall: async (runId, payload) => {
           const event: BudgetEvent = { type: "model.call", payload };
           if ((await this.#config.journal.append(runId, event, keyOf(payload.reservation_id, "call"))) !== "stored") this.#note(`the event log refused model.call for ${payload.call_id}`);
@@ -108,16 +115,28 @@ export class LocalGateway implements GatewayPort {
   }
 
   async openRun(access: RunAccess): Promise<{ run_key: string }> {
-    await this.closeRun(access.run_id);
+    const { run_id } = access;
+    const opening: Opening = { run_id, revocations: [] };
+    this.#openings.add(opening);
+    try {
+      await this.closeRun(run_id);
+      return this.#makeRun(access, opening.revocations);
+    } finally {
+      this.#openings.delete(opening);
+    }
+  }
+
+  #makeRun(access: RunAccess, late: readonly Revocation[]): { run_key: string } {
     const run_key = `run-${randomBytes(32).toString("base64url")}`;
     const opening = keyHash(run_key);
     this.#ledger.openRun(access.run_id, opening, this.#config.now() + (this.#options.key_life_ms ?? 12 * HOUR));
-    this.#runs.set(access.run_id, { run_id: access.run_id, server_tools: access.server_tools, input: new InputLimit(), access, revocations: [...access.revocations], opening });
+    this.#runs.set(access.run_id, { run_id: access.run_id, server_tools: access.server_tools, input: new InputLimit(), access, revocations: [...access.revocations, ...late], opening, told: new Set() });
     return { run_key };
   }
 
   revoke(runId: string, revocation: Revocation): Promise<void> {
     this.#runs.get(runId)?.revocations.push(revocation);
+    for (const o of this.#openings) if (o.run_id === runId) o.revocations.push(revocation);
     return Promise.resolve();
   }
 
@@ -154,16 +173,22 @@ export class LocalGateway implements GatewayPort {
     if ((await this.#config.journal.append(runId, event, key)) !== "stored") throw new JournalError(`the event log of the run ${runId} refused ${event.type}`);
   }
 
-  #notify(notice: GatewayNotice): void {
+  #notify(notice: GatewayNotice): boolean {
     try {
       this.#config.notify(notice);
+      return true;
     } catch {
       this.#note(`the run control did not accept the notice ${notice.type}`);
+      return false;
     }
   }
 
-  #notifyBlock(r: Reservation, cause: BlockCause | undefined): void {
-    if (cause !== undefined) this.#notify({ type: "model-blocked", run_id: r.run_id, model_alias: r.model_alias, cause });
+  /** One notice for each run, alias, and cause. A run that this process does not have open gets each one. */
+  #notifyBlock({ run_id, model_alias }: Pick<Reservation, "run_id" | "model_alias">, cause: BlockCause | undefined): void {
+    if (cause === undefined) return;
+    const told = this.#runs.get(run_id)?.told;
+    const key = `${cause} ${model_alias}`;
+    if (told?.has(key) !== true && this.#notify({ type: "model-blocked", run_id, model_alias, cause })) told?.add(key);
   }
 
   async reserve(request: ReserveRequest): ReturnType<GatewayPort["reserve"]> {
@@ -186,6 +211,8 @@ export class LocalGateway implements GatewayPort {
     const id = `res-${randomUUID()}`;
     const refused = this.#ledger.reserve({ id, run_id, opening: run.opening, person_id: run.access.person_id, call_id, model_alias, alias, price_list_version, amount }, run.access, this.#config.now);
     if (refused === "run-limit" || refused === "daily-limit") this.#notify({ type: "limit", run_id, limit: refused === "run-limit" ? "cost" : "daily_cost" });
+    // An earlier run or a different process can have the cause, and this run must also record it.
+    if (refused === "model-blocked") this.#notifyBlock(request, this.#ledger.causeOfBlock(model_alias, alias));
     if (refused !== undefined) return no(refused);
 
     const event = { reservation_id: id, call_id, amount_microusd: toStored(amount), price_list_version };

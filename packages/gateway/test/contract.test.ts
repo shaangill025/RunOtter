@@ -5,9 +5,11 @@ import { describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { LocalGateway } from "../src/index.ts";
 import { doNotWaitForDisk } from "./tools/disk.ts";
+import { guardNetwork } from "./tools/guard.ts";
 import { disagreements, temporaryFolder } from "./tools/setup.ts";
 
 doNotWaitForDisk();
+guardNetwork();
 
 /** The real gateway with its ledger in a file. Each process is a new gateway with the same file. */
 function subject(): GatewaySubject & { ledger_file: string } {

@@ -6,10 +6,12 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { LocalGateway } from "../src/index.ts";
 import { Ledger } from "../src/ledger.ts";
 import { doNotWaitForDisk } from "./tools/disk.ts";
-import { PROVIDER_KEY, RICH, bodyFor, disagreements, modelsAt, post, stream, temporaryFolder } from "./tools/setup.ts";
+import { guardNetwork, refused } from "./tools/guard.ts";
+import { PROVIDER_KEY, RICH, bodyFor, disagreements, makeEnv, modelsAt, post, stream, temporaryFolder } from "./tools/setup.ts";
 import { startWorker } from "./tools/worker-client.ts";
 
 doNotWaitForDisk();
+guardNetwork();
 
 const FORMAT = "anthropic-messages";
 const SENT_SIZE = Buffer.byteLength(JSON.stringify({ ...bodyFor(FORMAT), service_tier: "standard_only", inference_geo: "sample", model: "sample-model-1" }));
@@ -26,7 +28,7 @@ const stopProvider = (provider: ScriptedProvider) => provider.stop().catch((e: u
 describe("parallel calls from more than one process", () => {
   it("GW-3 four processes with one daily budget: 100 calls start together, and exactly 10 are sent", async () => {
     const ledger_file = join(temporaryFolder(), "budget.db");
-    const { provider, models } = await startProvider(10, { packet_bytes: 200, delay_ms: 100 });
+    const { provider, models } = await startProvider(10, { packet_bytes: 200, delay_ms: 300 });
     const journal = new FakeBudgetJournal();
     // The start of the processes is also a parallel first use of the file.
     const runs = await Promise.all(["a", "b", "c", "d"].map(async (run_id) => {
@@ -129,7 +131,33 @@ describe("closeRun in a second process at each step", () => {
   })); });
 });
 
+describe("the network of a second process", () => {
+  it("GW-1 the guard finds a different address also there, and the test gets it", async () => {
+    const worker = await startWorker({ ledger_file: join(temporaryFolder(), "budget.db"), models: modelsAt("https://sample.invalid"), now: START, credential: PROVIDER_KEY }, new FakeBudgetJournal());
+    const { base_url, run_key } = await worker.open(RICH);
+    expect((await post(base_url, FORMAT, run_key, bodyFor(FORMAT))).status).toBe(502);
+    while (refused.length === 0) await new Promise((done) => setTimeout(done, 2));
+    expect(refused.splice(0)).toEqual(["sample.invalid"]);
+  });
+});
+
 describe("two gateways with one file", () => {
+  it("GW-8 a different model blocks the alias also if a second process ended the reservation during the stream", async () => {
+    const env = await makeEnv([stream(FORMAT, { model: "sample-model-9" }, { delay_ms: 100 })]);
+    const other = new LocalGateway({ models: modelsAt("http://127.0.0.1:1"), redact: emptyRedactionHook, journal: env.journal, now: () => START, notify: () => undefined }, { ledger_file: env.ledger_file, credential: () => PROVIDER_KEY });
+    onTestFinished(() => other.dispose());
+    const call = env.call(FORMAT);
+    while (env.provider.requests.length === 0) await new Promise((done) => setTimeout(done, 2));
+    await other.closeRun("0042");
+    expect(env.notices).toEqual([]);
+    expect(await call).toMatchObject({ broken: true, text: "" });
+    expect(env.notices).toEqual([{ type: "model-blocked", run_id: "0042", model_alias: "default", cause: "different-model" }]);
+    expect(count(await env.events(), "budget.settled")).toBe(1);
+    const { run_key } = await env.gateway.openRun(RICH);
+    expect((await post(env.base_url, FORMAT, run_key, bodyFor(FORMAT))).status).toBe(403);
+    expect(env.provider.requests).toHaveLength(1);
+  });
+
   it("GW-10 if closeRun stops between the ledger and the log, the live gateway sends nothing and writes the end", async () => {
     const ledger_file = join(temporaryFolder(), "budget.db");
     const journal = new FakeBudgetJournal();

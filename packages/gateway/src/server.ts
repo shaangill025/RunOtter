@@ -13,6 +13,8 @@ import { UsageReader } from "./usage.ts";
 
 const MAX_REQUEST = 32 * 1024 * 1024;
 const MAX_ERROR = 64 * 1024;
+/** The first event of a stream can contain the full request. */
+const MAX_HELD = 2 * MAX_REQUEST;
 /** The stream of the two versions has the same form. A different version can have a different one. */
 const ANTHROPIC_VERSIONS = ["2026-10-21", "2023-06-01"] as const;
 
@@ -25,6 +27,8 @@ export interface CallServices {
   readonly ledger: Pick<GatewayPort, "reserve" | "beginSend" | "close">;
   readonly runOfKey: (key: string) => OpenRun | undefined;
   readonly credential: (name: string) => string;
+  /** The provider used a different model. No run can use the alias after this, also if the reservation has its end (GW-8). */
+  readonly blockModel: (reservationId: string) => void;
   readonly recordCall: (runId: string, call: ModelCall) => Promise<void>;
   /** The log of the process. It gets no content of a call and no key. */
   readonly note: (text: string) => void;
@@ -42,6 +46,7 @@ interface Sending {
   readonly signal: AbortSignal;
   /** Writes the end into the ledger and the log. Only after this does the client get the end of the answer. */
   readonly settle: (outcome: Outcome) => Promise<void>;
+  readonly blockModel: () => void;
 }
 
 /** The body has the form of both formats. A refusal of the gateway says that the engine must not send the call again (GW-3). */
@@ -157,7 +162,7 @@ async function modelCall(services: CallServices, incoming: IncomingMessage, resp
     throw new CallRefused("stopped", "the call stopped before it was sent");
   }
   if (!(await ledger.beginSend(reservation_id))) throw new CallRefused("unknown-reservation", "the run stopped before the call was sent");
-  await sendAndSettle({ services, request, bytes, key, version, response, signal, settle });
+  await sendAndSettle({ services, request, bytes, key, version, response, signal, settle, blockModel: () => { services.blockModel(reservation_id); } });
 }
 
 async function sendAndSettle(s: Sending): Promise<void> {
@@ -215,25 +220,50 @@ async function readError(answer: IncomingMessage): Promise<string | undefined> {
   }
 }
 
-async function relayStream({ request: { alias }, response, signal, settle }: Sending, answer: IncomingMessage): Promise<void> {
+/**
+ * The engine gets no byte before the provider reported the correct model, and nothing after it reported a different one.
+ * The gateway then reads the stream only for the use.
+ */
+async function relayStream({ request: { alias }, response, signal, settle, blockModel }: Sending, answer: IncomingMessage): Promise<void> {
   const reader = new UsageReader(alias.format);
+  const held: Buffer[] = [];
+  let size = 0;
   let last: Buffer | undefined;
+  let blocked = false;
+  /** Immediately, and separate from the money: the use can stay unknown, and the reservation can have its end. */
+  const examineModel = (): string | undefined => {
+    const model = reader.model(alias.snapshot);
+    if (!blocked && model !== undefined && model !== alias.snapshot) {
+      blockModel();
+      blocked = true;
+    }
+    return model;
+  };
   try {
     response.writeHead(200, { "content-type": answer.headers["content-type"] ?? "text/event-stream", "cache-control": "no-store" });
     response.flushHeaders();
     for await (const chunk of answer as AsyncIterable<Buffer>) {
       reader.push(chunk);
+      const model = examineModel();
       if (reader.state === "complete" || reader.state === "error") {
         last = chunk;
         break;
       }
-      if (!response.write(chunk)) await once(response, "drain", { signal });
+      // After this, a different model would not be seen.
+      if (reader.state === "unreadable") break;
+      if (model !== undefined && model !== alias.snapshot) continue;
+      if (model === undefined) {
+        held.push(chunk);
+        size += chunk.length;
+        if (size > MAX_HELD) break;
+      } else if (!response.write(Buffer.concat([...held.splice(0), chunk]))) await once(response, "drain", { signal });
     }
   } catch {
     // A lost connection, a time limit, or a client that stopped. Without the end event, the use is not known.
   }
   answer.destroy();
-  const model = reader.model(alias.snapshot);
+  // Again, if the ledger failed in the loop: a second failure must not be silent.
+  const model = examineModel();
   const known = model === undefined ? {} : { model };
   if (last === undefined) {
     await settle({ end: { type: "unknown" }, result: "interrupted", ...known });
@@ -244,7 +274,7 @@ async function relayStream({ request: { alias }, response, signal, settle }: Sen
   const use = reader.use();
   const end: CallEnd = use === undefined || model === undefined ? { type: "unknown" } : { type: "used", use, reported_model: model };
   await settle({ end, result: reader.state === "error" ? "failed" : "completed", ...known });
-  // An answer of a different model is not for this run (GW-8), so the client does not get its end.
-  if (model !== undefined && model !== alias.snapshot) response.destroy();
-  else response.end(last);
+  // An answer of a different model, or of a model that is not known, is not for this run (GW-8).
+  if (model === alias.snapshot) response.end(Buffer.concat([...held, last]));
+  else response.destroy();
 }

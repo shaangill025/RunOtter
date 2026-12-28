@@ -7,7 +7,10 @@ import { describe, expect, it } from "vitest";
 import { InputLimit } from "../src/request/input-limit.ts";
 import { handleCall } from "../src/server.ts";
 import { UsageReader } from "../src/usage.ts";
+import { guardNetwork } from "./tools/guard.ts";
 import { ALIAS, FORMATS, PROVIDER_KEY, RICH, SNAPSHOT, USE, bodyFor, modelsAt, post, reply, stream } from "./tools/setup.ts";
+
+guardNetwork();
 
 const bytesFor = (format: ModelFormat, over = {}) => Buffer.from(streamEvents(format, reply(format, over)).join(""));
 const readerOf = (format: ModelFormat, ...chunks: Uint8Array[]) => {
@@ -62,7 +65,7 @@ describe("a provider that stops after each byte", () => {
     const server = createServer((request, response) => {
       const stop = new AbortController();
       void handleCall({
-        config, ledger, runOfKey: () => run, credential: () => PROVIDER_KEY, note: () => undefined, idle_ms: 10_000,
+        config, ledger, runOfKey: () => run, credential: () => PROVIDER_KEY, note: () => undefined, idle_ms: 10_000, blockModel: () => { throw new Error("the model is correct"); },
         recordCall: async (id, payload) => { await journal.append(id, { type: "model.call", payload }, payload.call_id); },
       }, request, response, stop.signal);
     }).listen(0, "127.0.0.1");
