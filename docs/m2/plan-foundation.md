@@ -396,7 +396,7 @@ Generated folder trees compare the list of files with a second, simple implement
 - The limit of repair cycles, with the failures in the inbox. The waiting time does not count for the time limit.
 - `stop --all`: with a process that does not react, with a process that is gone, with one container that cannot be removed, and with an open reservation. A new run that starts at the same time is stopped or did not start. A stop of the command after each of its four steps, and then a second `stop --all`: all runs have `run.finalized`, and no container is left. A container that is made between the list and the removal does not stay.
 - `closeRun` during a stop, for each line of its table in plan-shared.md, with a gateway that stops between its ledger and the log. The ledger and the log agree after it.
-- `pr_open`: a merged PR, a closed PR, a comment, two commands at the same time, and a Git host that does not answer. One event for each fact, one `run.finalized`, and no new run.
+- `pr_open`: a merged PR, a closed PR, a comment, an edited comment (a second event), two commands at the same time, and a Git host that does not answer. One event for each fact, one `run.finalized`, and no new run.
 - A plan and a question with control characters do not change the terminal.
 
 ## Parallel work

@@ -1,0 +1,23 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": ".",
+    "outDir": "../dist/test",
+    "tsBuildInfoFile": "../dist/test.tsbuildinfo"
+  },
+  "include": [
+    "**/*.ts"
+  ],
+  "references": [
+    {
+      "path": "../src"
+    },
+    {
+      "path": "../../contracts/src"
+    },
+    {
+      "path": "../../contracts/testing"
+    }
+  ]
+}

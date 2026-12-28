@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
-  type CapabilityReport, type EngineCapabilities, HOOK_FAILURES, OPERATION_KINDS, type OperationControl, PROFILE_CONTROLS,
+  type CapabilityReport, type EngineCapabilities, CONTROL_FAILURES, OPERATION_KINDS, type OperationControl, PROFILE_CONTROLS,
   type ProfileControls, type Verification, assuranceLevel, effectiveCapabilities, levelOf, meetsMinimum,
 } from "../../src/index.ts";
 import { FULL_CAPABILITIES, FULL_PROFILE, makeReport } from "../../testing/index.ts";
 
 const hooked: OperationControl = { availability: "enabled", mediation: "hook" };
+const requested: OperationControl = { availability: "enabled", mediation: "request" };
 const open: OperationControl = { availability: "enabled", mediation: "none" };
 const off = (by: "engine-config" | "sandbox" | "not-present" = "engine-config"): OperationControl => ({ availability: "unavailable", by });
-const CONTROLS = [hooked, open, off("engine-config"), off("sandbox"), off("not-present")];
+const CONTROLS = [hooked, requested, open, off("engine-config"), off("sandbox"), off("not-present")];
 const BOOLS = [true, false];
 const { versions } = makeReport();
 const level = (c: Partial<EngineCapabilities>, p: Partial<ProfileControls> = {}) => {
@@ -22,7 +23,7 @@ function oracle(c: EngineCapabilities, p: Record<string, boolean>): string {
   const a0 = p.verification && p.prChecks && c.candidate;
   const a1 = a0 && p.sandbox && c.localSandbox;
   const noneOpen = !Object.values(c.operations).some((o) => o === open);
-  const a2 = a1 && p.gateway && c.gateway && c.actionHook && c.hookFailure === "block" && noneOpen;
+  const a2 = a1 && p.gateway && c.gateway && c.actionControl && c.controlFailure === "block" && noneOpen;
   if (a2 && p.eventLog && c.events && c.modelSnapshot) return "A3";
   return a2 ? "A2" : a1 ? "A1" : a0 ? "A0" : "unconfirmed";
 }
@@ -33,28 +34,28 @@ describe("ASR-10 ENG-2 level for each combination of effective capabilities and 
   it("gives the expected level for each combination of the five operation controls and the hook", () => {
     let count = 0;
     for (const file of CONTROLS) for (const shell of CONTROLS) for (const network of CONTROLS) for (const mcp of CONTROLS) for (const hostedTools of CONTROLS)
-      for (const actionHook of BOOLS)
-        for (const hookFailure of ["block", "allow", "unknown"] as const) {
-          const c = { ...FULL_CAPABILITIES, actionHook, hookFailure, operations: { file, shell, network, mcp, hostedTools } };
+      for (const actionControl of BOOLS)
+        for (const controlFailure of ["block", "allow", "unknown"] as const) {
+          const c = { ...FULL_CAPABILITIES, actionControl, controlFailure, operations: { file, shell, network, mcp, hostedTools } };
           const want = oracle(c, { verification: true, prChecks: true, sandbox: true, gateway: true, eventLog: true });
           const got = levelOf(c, FULL_PROFILE);
           if (got.status !== "confirmed" || got.level !== want) expect.fail(`${JSON.stringify(c)}: ${JSON.stringify(got)}, not ${want}`);
           count++;
         }
-    expect(count).toBe(5 ** 5 * 6);
+    expect(count).toBe(6 ** 5 * 6);
   });
   it("gives the expected level for the full product of all capabilities and profile controls", () => {
     let count = 0;
     for (let bits = 0; bits < 2 ** 17; bits++) {
       const b = (n: number) => (bits & (1 << n)) !== 0;
       const p = { verification: b(7), prChecks: b(8), sandbox: b(9), gateway: b(10), eventLog: b(11) };
-      for (const hookFailure of ["block", "allow", "unknown"] as const) {
+      for (const controlFailure of ["block", "allow", "unknown"] as const) {
         const c: EngineCapabilities = {
-          candidate: b(0), actionHook: b(1), gateway: b(2), modelSnapshot: b(3), localSandbox: b(4), events: b(5), resume: b(6),
-          hookFailure,
+          candidate: b(0), actionControl: b(1), gateway: b(2), modelSnapshot: b(3), localSandbox: b(4), events: b(5), resume: b(6),
+          controlFailure,
           operations: {
             file: b(12) ? open : hooked, shell: b(13) ? open : off(), network: b(14) ? open : off("sandbox"),
-            mcp: b(15) ? open : off("not-present"), hostedTools: b(16) ? open : hooked,
+            mcp: b(15) ? open : off("not-present"), hostedTools: b(16) ? open : requested,
           },
         };
         const status = (v: boolean) => (v ? "verified" : "failed") as Verification;
@@ -90,18 +91,18 @@ describe("ASR-5 availability and mediation", () => {
   it("an enabled operation without the hook gives A1 as the maximum, for each kind", () => {
     for (const kind of OPERATION_KINDS) expect(level(operations({ [kind]: open }))).toBe("A1");
   });
-  it("A2 needs an action hook that operates, also if all operations are unavailable", () => {
+  it("A2 needs an action control that operates, also if all operations are unavailable", () => {
     const all = operations({ file: off(), shell: off(), network: off(), mcp: off(), hostedTools: off() });
-    expect(level({ ...all, actionHook: false })).toBe("A1");
+    expect(level({ ...all, actionControl: false })).toBe("A1");
     expect(level(all)).toBe("A3");
   });
 });
 
-describe("ASR-8 a failed hook", () => {
+describe("ASR-8 a failed action control", () => {
   it("must block the call for A2 and A3", () => {
-    expect(level({ hookFailure: "allow" })).toBe("A1");
-    expect(level({ hookFailure: "unknown" })).toBe("A1");
-    expect(HOOK_FAILURES).toHaveLength(4);
+    expect(level({ controlFailure: "allow" })).toBe("A1");
+    expect(level({ controlFailure: "unknown" })).toBe("A1");
+    expect(CONTROL_FAILURES).toHaveLength(4);
   });
 });
 
@@ -112,7 +113,7 @@ describe("ASR-9 verification status", () => {
       ? { ...r, status: { ...r.status, operations: { ...r.status.operations, [key.slice(11)]: s } } }
       : { ...r, status: { ...r.status, [key]: s } };
   const keys = [
-    "candidate", "actionHook", "hookFailure", "gateway", "modelSnapshot", "localSandbox", "events", "resume",
+    "candidate", "actionControl", "controlFailure", "gateway", "modelSnapshot", "localSandbox", "events", "resume",
     ...OPERATION_KINDS.map((k) => `operations.${k}`),
   ];
 
@@ -127,7 +128,7 @@ describe("ASR-9 verification status", () => {
     const base = makeReport().report;
     const stated: EngineCapabilities[] = [FULL_CAPABILITIES];
     if (key.startsWith("operations.")) for (const c of CONTROLS) stated.push({ ...FULL_CAPABILITIES, ...operations({ [key.slice(11)]: c }) });
-    else if (key === "hookFailure") for (const h of ["allow", "unknown"] as const) stated.push({ ...FULL_CAPABILITIES, hookFailure: h });
+    else if (key === "controlFailure") for (const h of ["allow", "unknown"] as const) stated.push({ ...FULL_CAPABILITIES, controlFailure: h });
     else stated.push({ ...FULL_CAPABILITIES, [key]: false });
     for (const s of stated) {
       const verified = rank(assuranceLevel({ ...base, stated: s }, versions, FULL_PROFILE));

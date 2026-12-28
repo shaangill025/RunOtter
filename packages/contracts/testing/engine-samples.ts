@@ -6,7 +6,7 @@ const hook = { availability: "enabled", mediation: "hook" } as const;
 export const FULL_CAPABILITIES: EngineCapabilities = {
   candidate: true,
   operations: { file: hook, shell: hook, network: hook, mcp: hook, hostedTools: { availability: "unavailable", by: "engine-config" } },
-  actionHook: true, hookFailure: "block", gateway: true, modelSnapshot: true, localSandbox: true, events: true, resume: true,
+  actionControl: true, controlFailure: "block", gateway: true, modelSnapshot: true, localSandbox: true, events: true, resume: true,
 };
 
 export const FULL_PROFILE: ProfileControls = {
@@ -24,7 +24,7 @@ export function makeReport(stated: EngineCapabilities = FULL_CAPABILITIES): { re
       stated,
       status: {
         operations: { file: v, shell: v, network: v, mcp: v, hostedTools: v },
-        candidate: v, actionHook: v, hookFailure: v, gateway: v, modelSnapshot: v, localSandbox: v, events: v, resume: v,
+        candidate: v, actionControl: v, controlFailure: v, gateway: v, modelSnapshot: v, localSandbox: v, events: v, resume: v,
       },
     },
   };

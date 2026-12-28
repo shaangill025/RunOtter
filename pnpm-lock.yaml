@@ -35,9 +35,21 @@ importers:
       '@harness/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@harness/control-plane':
+        specifier: workspace:*
+        version: link:../control-plane
+      '@harness/engine-own-loop':
+        specifier: workspace:*
+        version: link:../engines/own-loop
+      '@harness/gateway':
+        specifier: workspace:*
+        version: link:../gateway
       '@harness/repo-harness':
         specifier: workspace:*
         version: link:../repo-harness
+      '@harness/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       '@harness/verification':
         specifier: workspace:*
         version: link:../verification
@@ -51,6 +63,30 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  packages/control-plane:
+    dependencies:
+      '@harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+
+  packages/engines/own-loop:
+    dependencies:
+      '@harness/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
+
+  packages/gateway:
+    dependencies:
+      '@harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+
   packages/repo-harness:
     dependencies:
       '@harness/contracts':
@@ -63,11 +99,23 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
+  packages/runtime:
+    dependencies:
+      '@harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@harness/verification':
+        specifier: workspace:*
+        version: link:../verification
+
   packages/verification:
     dependencies:
       '@harness/contracts':
         specifier: workspace:*
         version: link:../contracts
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
 packages:
 

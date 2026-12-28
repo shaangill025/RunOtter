@@ -9,7 +9,13 @@ export type PullRequest = { readonly pr_id: string; readonly branch: string; rea
 export interface ReviewComment {
   readonly comment_id: string;
   readonly author: string;
+  /** The account ID. The name can change, and a different account can get the old name (GIT-4). */
+  readonly author_id: string;
   readonly author_kind: AuthorKind;
+  /** Changes with each edit. `comment_id` stays the same. */
+  readonly updated_at: string;
+  /** The account ID of the last editor, if the Git host gives it. */
+  readonly edited_by?: string;
   readonly commit_sha?: string;
   readonly path?: string;
   readonly line?: number;

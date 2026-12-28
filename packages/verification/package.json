@@ -9,12 +9,17 @@
       "types": "./dist/src/index.d.ts",
       "default": "./dist/src/index.js"
     },
+    "./container": {
+      "types": "./dist/src/container/index.d.ts",
+      "default": "./dist/src/container/index.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
     }
   },
   "dependencies": {
-    "@harness/contracts": "workspace:*"
+    "@harness/contracts": "workspace:*",
+    "yaml": "2.9.1"
   }
 }

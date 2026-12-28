@@ -6,3 +6,5 @@ export * from "./guard.ts";
 export * from "./secrets.ts";
 export * from "./store.ts";
 export * from "./runner.ts";
+export * from "./checks-file.ts";
+export * from "./private-git.ts";

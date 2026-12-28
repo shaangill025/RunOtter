@@ -2,7 +2,7 @@
 # A failed check blocks the commit. A change to this file needs a decision of a person (VER-15).
 schema_version: 1
 env: []
-test_files: ["packages/*/test/**", "packages/*/testing/**", "scripts/**/*.test.ts"]
+test_files: ["packages/*/test/**", "packages/*/testing/**", "packages/engines/*/test/**", "packages/engines/*/testing/**", "scripts/**/*.test.ts"]
 setup:
   - { id: install, run: [pnpm, install, --frozen-lockfile], seconds: 300 }
 checks:

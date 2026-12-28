@@ -1,7 +1,8 @@
 // @req REPO-2, REPO-3, REPO-7, VER-19
 import { type ChecksFile, SchemaVersionError, checksFormat, describeInvalid, foldPath, matchesPath } from "@harness/contracts";
-import { type GitReader, IncorrectInputError, isFile } from "@harness/verification";
 import { parseDocument } from "yaml";
+import { IncorrectInputError } from "./errors.ts";
+import { type GitReader, isFile } from "./git.ts";
 
 export const CHECKS_PATH = ".harness/checks.yaml";
 export const VERIFY_FOLDER = ".harness/verify";
@@ -12,16 +13,27 @@ export function isInModule(m: ChecksFile["modules"][number], path: string): bool
   return m.paths.some((p) => [p, `${p}/**`].some((q) => matchesPath(foldPath(q), foldPath(path))));
 }
 
-export function parseChecks(text: string, where: string): ChecksFile {
+/** Strict YAML 1.2. The caller gives the result to a schema. `runtime` uses it too, so it needs no parser of its own. */
+export function parseYaml(text: string, where: string): unknown {
   const document = parseDocument(text, { version: "1.2", uniqueKeys: true });
   const problem = document.errors[0] ?? document.warnings[0];
   if (problem !== undefined) throw new IncorrectInputError(`${where} is not correct YAML: ${problem.message}`);
   try {
-    return checksFormat.read(document.toJS({ maxAliasCount: 100 }));
+    return document.toJS({ maxAliasCount: 100 });
+  } catch (e) {
+    if (e instanceof ReferenceError) throw new IncorrectInputError(`${where} is not correct: ${e.message}`);
+    throw e;
+  }
+}
+
+export function parseChecks(text: string, where: string): ChecksFile {
+  const data = parseYaml(text, where);
+  try {
+    return checksFormat.read(data);
   } catch (e) {
     const invalid = describeInvalid(e);
     if (invalid !== undefined) throw new IncorrectInputError(`${where} is not correct:\n${invalid}`);
-    if (e instanceof SchemaVersionError || e instanceof ReferenceError) throw new IncorrectInputError(`${where} is not correct: ${e.message}`);
+    if (e instanceof SchemaVersionError) throw new IncorrectInputError(`${where} is not correct: ${e.message}`);
     throw e;
   }
 }

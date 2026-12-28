@@ -1,6 +1,6 @@
 # M2 plan, shared part: contracts, root files, and owners
 
-**Status: proposal. No implementation is approved.** This file is the only place for each subject that both halves of M2 use. [plan-foundation.md](plan-foundation.md) and [plan-isolation.md](plan-isolation.md) point to it and do not repeat it. If they disagree with this file, this file applies. SPEC.md is authoritative, and this file does not change it.
+**Status: S1 to S4 are approved. The streams are not.** This file is the only place for each subject that both halves of M2 use. [plan-foundation.md](plan-foundation.md) and [plan-isolation.md](plan-isolation.md) point to it and do not repeat it. If they disagree with this file, this file applies. SPEC.md is authoritative, and this file does not change it.
 
 IDs: F and G are decisions and gaps of the foundation plan. I and X are those of the isolation plan. S1 to S4 are the shared commits. DT-1 to DT-8 are the questions of the Docker test. P1 to P8 are the proposals of the engine experiment.
 
@@ -10,12 +10,12 @@ IDs: F and G are decisions and gaps of the foundation plan. I and X are those of
 | --- | --- | --- |
 | 0 | The answers to I3, P1, P2, P7, part B, and the assurance level. **Complete:** [0018](../adr/0018-decisions-before-m2.md) | – |
 | 1 | The Docker test. **Complete:** [docker-test.md](docker-test.md). It changes I3. I4 stays | – |
-| – | **The approval of M2.** Nothing below starts before it | Person |
+| – | The approval of S1 to S4. **Complete:** 2026-12-28 | – |
 | S1 | The other approved changes of SPEC.md, `docs/architecture.md`, the ADRs, and the threat model | Shared session |
 | S2 | Root files, empty packages, and the move of the reader of `checks.yaml` | Shared session |
 | S3 | Schemas: events, policy, organization, models, checks, the replay rules, and the writer in `repo-harness/src/init.ts` | Shared session |
 | S4 | Ports, contract suites, fakes, and the scripted provider | Shared session |
-| Then | The parallel streams of both plans | One session for each stream |
+| Then | The parallel streams of both plans. **They need a further approval** | One session for each stream |
 | Last | `harness run`, then the acceptance test | Stream D, then the acceptance session |
 
 One session makes S1 to S4 in one pull request. **No stream starts before the merge.** After it, a change to `packages/contracts` or to a root file is its own small pull request, and each stream then takes it from `main`.
@@ -34,9 +34,12 @@ S2 changes `.github/workflows/`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lo
 | Event | Change | Replay rule | Source |
 | --- | --- | --- | --- |
 | `policy.recorded` (new) | The policy snapshot and its hash | One time, in `preparing`, before `config.recorded`. After a crash, the stored one applies and no second one is written. The hash in `config.recorded` and in each `action.decision` must be the same | G1, POL-15 |
-| `secret.scan` (new) | `phase`: `start` or `publication`. `commit_sha`. Name, version, and hash of the scanner. `result`: `clean`, `found`, or `error`. `findings`: rule, path, line, fingerprint, and `permitted`. Never the value. `clean` means that each finding is permitted, or that there is none | The cause `prepared` needs the result `clean` for the start commit. A second scan after a crash is permitted, and the newest result applies. If the person approves X9, `publication.completed` needs `clean` for the candidate commit | SEC-6 |
+| `secret.scan` (new) | `phase`: `start` or `publication`. `commit_sha`. Name, version, and hash of the scanner. `result`: `clean`, `found`, or `error`. `findings`: rule, path, line, fingerprint, and `permitted`. Never the value. `clean` means that each finding is permitted, or that there is none | The cause `prepared` needs the result `clean` for the start commit. A second scan after a crash is permitted, and the newest result applies. `publication.completed` needs `clean` for the candidate commit | SEC-6 |
 | `config.recorded` | `assurance`, next to `identity` and not in its hash. `{ status: "not-calculated" }`, and no other value exists in M2 | Always present | ASR-2, ASR-3 |
 | `engine.session` (`started`) | Optional `volume: "remade"`: the volume was absent at a recovery, so work after the last candidate commit is lost | Only with a recovery | RUN-12 |
+| `plan.proposed` | The plan gets `assumptions` and `non_goals`: two lists of texts, necessary, and possibly empty. They are in the plan hash. The version of the plan format stays 1, for the same reason as the version of events (F4): no plan is in permanent storage. The last commit of M2 releases it too, with a stored sample | No new rule | RUN-31 |
+| `engine.session` (`ended`) | Optional `explanation`: the last message of the agent in `running` or `repairing`, about the full change of the run, with hidden secrets and a size limit. Without it, a run that continues in `checking` after a crash cannot make the PR | Only with the result `completed` | RUN-10, RUN-12 |
+| `review.comment` | `author_id`, `updated_at`, and optional `edited_by`. The port `ReviewComment`, its fake, and its suite get the same fields. An edited comment gives a new event with the same `comment_id` | – | GIT-3, GIT-4 |
 | `plan.approved` | Optional `waiver`: rule name, owner, expiry date | – | G3, ORG-6 |
 | `check.result`, source `check` | `end` (`exited`, `timed-out`, `memory-limit`, `container-lost`, `not-started`), `duration_ms`, `output_hash`, and `exit_code` only if `end` is `exited` | `passed` needs `exited` | X4, VER-12, VER-18 |
 | `check.result`, source `proof` (new) | The ID is `proof-<n>`. `criterion` is `n`, the same number as in the evidence item. `proof_type`: `red-green` or `test`. `candidate_end`, and `target_end` only for `red-green`, are values of `TestEnd`. `output_hash`. A failed proof is a failed check, so the run can repair it | `passed` agrees with `redGreenProves`, or for `test` with the end `passed`. The publication needs a satisfactory result for each criterion of the task: `proof-<n>` for these two types, and `verify-<script>` for the type `verify`. `human-review` has no result and stays open in the PR (X10) | RUN-9, RUN-14 |
@@ -82,7 +85,7 @@ The rules for the fields of version 1 are in G2.
 **Network lists.** They are separate from the rules for `net.fetch`, because the proxy cannot ask a person and accepts only full names. A pattern in a list is not valid. The compilation then makes the lists more strict:
 
 1. Remove each name that a `deny` or `ask` rule for `net.fetch` matches in one of the layers. A person who forbids a host thus does it in one place.
-2. If the person approves I5 and X3, remove the hosts of Git services, **for all containers**. The list is the constant `GIT_SERVICE_HOSTS` in `packages/contracts/src/formats/hosts.ts` (S3). The compilation and the proxy use the same function `isGitServiceHost(name)`. First contents, each with all names below it: `github.com`, `gitlab.com`, `bitbucket.org`, `codeberg.org`, `dev.azure.com`, `visualstudio.com`. No configuration can make it shorter. It is not complete: a Git service with a different name is permitted if a person names it in `network.hosts`.
+2. Remove the hosts of Git services, **for all containers**. The list is the constant `GIT_SERVICE_HOSTS` in `packages/contracts/src/formats/hosts.ts` (S3). The compilation and the proxy use the same function `isGitServiceHost(name)`. First contents, each with all names below it: `github.com`, `gitlab.com`, `bitbucket.org`, `codeberg.org`, `dev.azure.com`, `visualstudio.com`. No configuration can make it shorter. It is not complete: a Git service with a different name is permitted if a person names it in `network.hosts`.
 3. Remove each name in `network.check_hosts` that is not in the result for `network.hosts`.
 
 `harness init` writes `network.hosts`, `network.check_hosts`, and `server_tools` as **empty lists** in the policy of the organization. Without them, only the list of a repository would decide. A policy owner thus names each host first.
@@ -227,12 +230,21 @@ export interface PublicationInput {
   readonly evidence: readonly EvidenceItem[];
   readonly open_criteria: readonly number[];     // `human-review` (X10)
   readonly unanswered_questions: readonly string[];   // RUN-23
-  readonly explanation: string;                  // text of the agent, only data
+  readonly explanation: string | undefined;      // from `engine.session`; text of the agent, only data. Absent: the PR says so
+  readonly plan: Plan;                           // the approved plan
+  readonly changed_paths: readonly string[];     // from `candidate.created` (VER-5)
+  readonly history: PublicationHistory;          // `publicationHistory(events)`, a pure function of `contracts`
   readonly masked_paths: readonly string[];      // from `verify`; the PR names them (X17)
   readonly assurance: RunAssurance;              // the field of `config.recorded`
   readonly idempotency_key: string;
 }
 
+/** From the log only, with no clock: a repeated publication makes the same text, so its idempotency key stays valid. */
+export interface PublicationHistory {
+  readonly plans: readonly { plan_id: string; version: number; end: "approved" | "revision-requested" | "task-changed" | "path-outside-modules" }[];
+  readonly repair_cycles: number;
+  readonly active_ms: number;                    // `activeMilliseconds` for the events up to the last `check.result`
+}
 export interface PublicationPort {
   /** Reads the remote branch and the PR first, so it can be repeated after a crash. */
   publish(input: PublicationInput, signal: AbortSignal): Promise<{ ok: true; pr_id: string; branch: string } | { ok: false; reason: string }>;
@@ -272,6 +284,23 @@ export type AskPerson = (question: { text: string; blocking: boolean }, signal: 
   - `**/.npmrc` is in the exclusions, so `setup` and the checks see an empty file. This repository has such a file. A check that needs a masked file fails, and the report names the masked paths.
   - A file with a finding that a person permitted (I14) is masked for the agent, but **not** in the verification. The person said that it is a false alarm, and it is usually a test file: an empty file would make the checks fail. The output still goes through the redaction.
 
+### Changes that came from the review of S4
+
+The review by a second model found facts that the interfaces could not express. S4 contains these additions. No responsibility moved.
+
+| Interface | Addition | Reason |
+| --- | --- | --- |
+| `DecisionInput` and `PublicationDecisionInput` | `engine`, from the log | Without it, a revocation of an engine cannot give deny (POL-17) |
+| `GatewayConfig` | `notify`: a limit refused a call, or an alias is blocked | A refused call has only an HTTP answer, so stream D could not record the cause |
+| `GatewayPort` | The refusal `model-blocked`, and `reported_model` at the end of a call | The table of `plan-isolation.md` blocks the alias for a different model and for a cost above the reservation |
+| Gateway, HTTP | `MODEL_PATHS`, `RUN_KEY_HEADERS`, and `CONTEXT_TOKENS_HEADER` | GA and OL meet only through HTTP, so the names must be the same before they start |
+| `SandboxPort.copyIn` | The place `verify`, read-only and outside the worktree, only for a verification | The verify scripts must be where no link of the candidate can change their place |
+| `authorize` | `team_id` | ORG-10: a role applies in the teams of the person |
+
+A host pattern of `net.fetch` with a different form, for example `*`, is refused in a policy and in a revocation. Before, it matched nothing, and nobody saw that the rule had no effect (POL-19). This is the one case in which a policy file of version 1 is not valid any more. To give a run no network, leave `network.hosts` empty.
+
+`volume: "remade"` has one difference from the table above: the replay accepts it for each session after the first one, and not only after a crash. A volume can also disappear while a run waits for an approval, and the log must be able to say so.
+
 ### Budget: the ledger and the log
 
 The gateway owns the ledger `budget.db`. The log is the history. Both can stop at different points, and `harness stop` operates in a different process. The rules are:
@@ -295,7 +324,7 @@ The gateway owns the ledger `budget.db`. The log is the history. Both can stop a
 
 - `harness status` and `harness inbox` call it first. A process of `harness run` calls it each five minutes for all runs in `pr_open` (GIT-3).
 - A new comment gives `review.comment`. The end of the PR gives `run.state`, and then `run.finalized`, for each run that `runsToEnd` names.
-- The idempotency key contains the PR and the comment or the end state. Two processes at the same time thus write one event.
+- The idempotency key contains the PR, and the comment with its `updated_at` and the hash of its text, or the end state. Without them, the log would lose an edit. Two processes at the same time thus write one event.
 - If the Git host does not answer, the commands show the last known state, its time, and a warning. The code stays 0.
 - It never starts a run.
 
@@ -358,7 +387,7 @@ Streams of the foundation plan: A git, B log, C control plane, D gate and run co
 | `harness stop`, `harness status`, `harness inbox` | RUN-13, RUN-15 | D, foundation 13 |
 | Acceptance test, final M2 report, fixed event samples | Section 11 | The session of isolation 22 and 23 |
 
-**Not in M2, if the person agrees**
+**Not in M2**
 
 - `harness outcome` (RUN-21). The schema exists. SPEC.md gives no milestone, and the M2 row does not name the command. Proposal: M3.
 - Removal of old logs and run folders. SPEC.md has a time only for evidence (VER-11). `removeBefore` exists for evidence, and no command calls it.
@@ -366,49 +395,21 @@ Streams of the foundation plan: A git, B log, C control plane, D gate and run co
 
 ## Decisions of the person
 
-F and G are in plan-foundation.md, and I and X are in `plan-isolation.md`. **Decided on 2026-12-28, and in SPEC.md** ([0018](../adr/0018-decisions-before-m2.md)): I3, P1, P2, P7, part B before M3, and the assurance level in M3. S1 makes the other changes of SPEC.md, so the first table contains each open decision that changes its text or the structure of the two plans. “Latest” in the second table is the first commit that cannot start without the answer.
+F and G are in plan-foundation.md, and I and X are in `plan-isolation.md`. “Latest” is the first commit that cannot start without the answer.
 
-**Before S1**
+**Decided on 2026-12-28, and in SPEC.md:** I3, P1, P2, P7, part B before M3, and the assurance level in M3 ([0018](../adr/0018-decisions-before-m2.md)). Then all decisions that S1 to S4 need, each as recommended ([0019](../adr/0019-shared-contracts-of-m2.md)): P6, I1, I5, I7, I11, I14, I16, F1 to F7, G1 to G10, G12 to G15, X1 to X13, X15 to X17, the driver container, and the append of the first manifest.
 
-| Decision | Recommendation |
-| --- | --- |
-| Approval of M2 | No plan and no decision above gives this approval |
-| P3: is an answer with no decision a failure? | Accept it, but it makes ASR-8 a little weaker. It has no effect on M2, so it can also wait until M3 |
-| P6 and P8: the rules of the gateway for a used budget, and the empty mount | Accept them. The output limit of P6 was in the plan before. Its status 429 is new in M2. Only M3 needs P8 |
-| P4: the gateway supplies the model snapshot | Do not decide now. M3 |
-| I1: container runtime | Local Docker, behind `SandboxPort` |
-| F2: control plane as a separate process | No. The same API, in the process of the command |
-| F3: signing key of the local token issuer | An Ed25519 key in a file with mode 0600 |
-| F5 and G6: role for each command | The table of section 4 in plan-foundation.md |
-| F6 and G12: how a person continues a run | `harness run --continue <run>` |
-| F7 and G7: does the publication ask the gate | Yes, for `git.push` and `pr.open`, with the token of the person |
-| G1: full policy snapshot in the log | Yes, with the event `policy.recorded` |
-| G2: more than one policy layer | The most strict value applies. `harness init` writes limits |
-| G4: meaning of a pattern for a command | `*` matches each character. It helps the person and is not a control |
-| G15: list of repositories in `org.yaml` | Yes. A repository with no entry gets no run |
-| I5 and X3: Git hosts for a container | Never, also for `setup`. Remove `github.com` from the example of SPEC.md |
-| X6: network in the verification | Only `network.hosts` in `setup`, then only `network.check_hosts` |
-| X8 and X16: image, limits, and disk space in the policy | Yes. Only the organization selects the image |
-| I7: open-source gateway or own gateway | A small own gateway |
-| I14 and X9: false alarm of the scan, and a second scan | An exception for one fingerprint in a protected file, and a scan before the publication |
-| X10: criterion with the proof `human-review` | It stays open, and the PR lists it |
-| X11: change of a protected path | The run fails, with no repair cycle |
-| X17: masked files in the verification | The files of POL-22 are empty, and the PR names them |
-| The other texts: G3, G5, G8 to G10, G13, G14, X1, X2, X4, X5, X7, X12, X15 | Accept them as one group. They close a gap and give no new permission |
+**The approval covers S1 to S4 only.** The streams wait for a further approval.
+
+**Open for M3:** P3, P4, and P8.
 
 **Can wait**
 
 | Decision | Recommendation | Latest |
 | --- | --- | --- |
 | Acceptance of the shared pull request with `harness-accept.yml` | A person examines the changes of CI and the root files | Merge of S1 to S4 |
-| F1: SQLite library | `node:sqlite` | S2, because of the dependencies |
-| F4: event version 1 stays open during M2 | Yes, and released with the last commit | S3 |
-| I16: place of the provider keys and the git token | `~/.harness/credentials/`, with mode 0600 | S3 |
-| Driver container for the origin `harness` (VER-13) | Not in M2 | S4 |
-| Is the event of the first context manifest in the same append as `config.recorded` and the change to `planning`? Its hash is in the configuration identity | Yes. Then a crash cannot leave a hash with no manifest in the log. The event then says what the runtime will deliver, not that the engine got it. If the answer is yes, S3 adds it to the list of events that need one append | S3 |
 | F8: author of a candidate commit | A fixed name with an address that cannot exist | Foundation 5 |
 | I12: aliases for a protected repository under Canadian data rules | None, until a qualified person decides. Synthetic data needs no answer | Isolation 12, only for a protected repository |
-| I11 and X13: day of the daily budget | The UTC day of the reservation. Its text for SPEC.md goes into S1 if the answer exists | Isolation 13 |
 | `harness outcome` (RUN-21) | M3 | Foundation 13 |
 | I15: identity that opens the PR | A token for the selected repositories only, and branch protection also for administrators | Isolation 23. Commit 19 uses a local test server |
 | I17: supervised test with a real model | One private sample repository, with a limit of 5 USD. It needs its own approval | Isolation 23 |

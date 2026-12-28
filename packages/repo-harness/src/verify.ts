@@ -7,9 +7,9 @@ import {
   type VerifyReport, verifyReportFormat, verifyResult,
 } from "@harness/contracts";
 import {
-  type BaseOption, FileEvidenceStore, GitReader, IncorrectInputError, findBase, hideSecrets, inspect, runCommand,
+  type BaseOption, CHECKS_PATH, VERIFY_FOLDER, FileEvidenceStore, GitReader, IncorrectInputError, findBase,
+  hideSecrets, inspect, runCommand, isInModule, readChecks,
 } from "@harness/verification";
-import { CHECKS_PATH, VERIFY_FOLDER, isInModule, readChecks } from "./checks-file.ts";
 import { type CommandEnvironment, commandEnvironment, evidenceFolder, searchPath } from "./environment.ts";
 
 /** The arguments of the command. The caller must take them only from the command line (VER-14, VER-15). */
@@ -58,6 +58,7 @@ const LIMITS = {
     "The list of secret patterns is not complete. The evidence can contain a secret (VER-11).",
     "The harness counts the tests in each test file. This is an estimate. It does not find a weaker assertion, a test that other code removes, or each unusual form (RUN-8).",
   ],
+  proofs: "The harness did not execute the commands of proofs in checks.yaml. Only a run uses them (RUN-14).",
   accepted: "The harness did not examine who made the decision. A full SHA does not show that a person gave a permission (VER-15).",
   host: [
     "The code operated on this computer with all permissions of the user. M1 gives no isolation (VER-14).",
@@ -105,7 +106,7 @@ export async function verifyCommit(a: VerifyArguments, env: NodeJS.ProcessEnv = 
       checks_source: independent === undefined ? ("candidate" as const) : ("rules-commit" as const),
       commands: [] as CommandResult[],
     };
-    const limits = [...LIMITS.always, ...(facts.accepted === undefined ? [] : [LIMITS.accepted]), ...(independent === undefined ? [LIMITS.candidate] : [])];
+    const limits = [...LIMITS.always, ...(checks.proofs.length > 0 ? [LIMITS.proofs] : []), ...(facts.accepted === undefined ? [] : [LIMITS.accepted]), ...(independent === undefined ? [LIMITS.candidate] : [])];
     let execution: VerifyReport["execution"];
     if (basis !== undefined && verifyResult(facts) !== "decision-required") {
       const done = await execute({ git, commit: a.commit, scripts: independent === undefined ? a.commit : base.rulesCommit, checks, changed, path, env, keep, signal });

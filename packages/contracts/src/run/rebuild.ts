@@ -1,11 +1,12 @@
-// @req EVT-8, EVT-9, EVT-10, EVT-11, EVT-12, GW-9, RUN-18, RUN-19, RUN-36
+// @req POL-15, RUN-9, RUN-10, SEC-6, EVT-8, EVT-9, EVT-10, EVT-11, EVT-12, GW-9, RUN-18, RUN-19, RUN-36
 import type { Sha256 } from "../formats/canonical.ts";
 import { type MicroUsd, ZERO, addMoney, fromStored, subtractMoney } from "../formats/money.ts";
 import type { PendingDecision } from "../schemas/decision.ts";
 import { type EventType, type RunEvent, type RunInit, eventFormat, isRunEvent, recordDigest } from "../schemas/events.ts";
 import type { ConfigIdentity } from "../schemas/config-identity.ts";
 import type { Plan } from "../schemas/plan.ts";
-import type { Task } from "../schemas/task.ts";
+import type { PolicySnapshot } from "../schemas/policy.ts";
+import type { Proof, Task } from "../schemas/task.ts";
 import { type Resolution, causeAfter } from "./decisions.ts";
 import { type RunState, isEndState } from "./states.ts";
 import { transition } from "./transitions.ts";
@@ -29,6 +30,8 @@ export interface RunSnapshot {
   /** The newest task. An answer with `--task` changes it. */
   readonly task: Task;
   readonly task_hash: Sha256;
+  /** From `policy.recorded`. The run uses it after a crash (POL-15). */
+  readonly policy?: PolicySnapshot;
   readonly config?: { identity: ConfigIdentity; hash: Sha256 };
   readonly plans: readonly Plan[];
   readonly approved_plan_id?: string;
@@ -58,6 +61,9 @@ type Draft = { -readonly [K in keyof RunSnapshot]: RunSnapshot[K] } & {
   invalidated: boolean;
   /** A reference names an event or a reservation by its ID, so no ID can have two meanings in one run. */
   readonly eventIds: Set<string>;
+  /** The newest scan of the start commit and of the candidate commit (SEC-6). */
+  readonly scans: Map<"start" | "publication", { commit: string; clean: boolean }>;
+  sessionStarted: boolean;
   /** `candidate.created` occurred in the current session. */
   candidateIsNew: boolean;
   /** The candidate commits that a person denied (RUN-29), with the decision. */
@@ -98,7 +104,7 @@ export function rebuildRun(stored: readonly unknown[]): RunSnapshot {
     run.last_seq = position;
   }
   if (run === undefined) throw new ReplayError(0, "a run needs at least one event");
-  const { planAnswer, resolved, planIsNew, newestPlanHash, invalidated, eventIds, reservationIds, candidateIsNew, denied, ...snapshot } = run;
+  const { planAnswer, resolved, planIsNew, newestPlanHash, invalidated, eventIds, reservationIds, candidateIsNew, denied, scans, sessionStarted, ...snapshot } = run;
   return snapshot;
 }
 
@@ -113,6 +119,7 @@ function start({ envelope, payload }: RunEvent): Draft | undefined {
     counters: { plan_revisions: 0, repair_cycles: 0, questions: 0 },
     checks: new Map(), open_reservations: new Map(), settled_cost: ZERO, uncertain_settlements: new Map(), finalized: false, last_seq: 1,
     planIsNew: false, invalidated: false, eventIds: new Set([envelope.id]), reservationIds: new Set(), candidateIsNew: false, denied: new Map(),
+    scans: new Map(), sessionStarted: false,
   };
 }
 
@@ -129,6 +136,21 @@ function checkEnvelope(run: Draft, { envelope }: RunEvent, refuse: Refuse): void
     refuse(`${envelope.type} is not permitted in the end state ${run.state}`);
 }
 
+const is = <T extends EventType>(e: RunEvent, type: T): e is Extract<RunEvent, { envelope: { type: T } }> => e.envelope.type === type;
+
+/** The `check.result` that shows a criterion. A review by a person has none: the criterion stays open in the PR (RUN-9). */
+export function proofCheckId(proof: Proof, criterion: number): string | undefined {
+  switch (proof.type) {
+    case "red-green":
+    case "test":
+      return `proof-${criterion}`;
+    case "verify":
+      return `verify-${proof.script}`;
+    case "human-review":
+      return undefined;
+  }
+}
+
 /** Why the current candidate commit cannot be published. The order of the events is checks, publication, `pr_open` (RUN-36). */
 function publicationBlocker(run: Draft): string | undefined {
   if (run.approved_plan_id === undefined) return "no plan is approved";
@@ -136,8 +158,15 @@ function publicationBlocker(run: Draft): string | undefined {
   if (run.denied.has(run.candidate_commit)) return "a person denied this candidate commit";
   if (run.checks.size === 0) return "no check has a result for this candidate commit";
   const failed = [...run.checks].find(([, result]) => result === "failed");
-  return failed === undefined ? undefined : `the check ${failed[0]} failed`;
+  if (failed !== undefined) return `the check ${failed[0]} failed`;
+  const open = run.task.criteria.map((c, i) => proofCheckId(c.proof, i)).find((id) => id !== undefined && !run.checks.has(id));
+  if (open !== undefined) return `the proof ${open} has no result`;
+  const scan = run.scans.get("publication");
+  return scan?.commit === run.candidate_commit && scan.clean ? undefined : "the candidate commit has no clean secret scan";
 }
+
+/** An answer without a changed task keeps the approval (RUN-18, RUN-24). */
+const hasChangedTask = (r: Resolution | undefined) => r?.kind === "question" && "task" in r && r.task !== undefined;
 
 function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse): void {
   const newest = run.plans.at(-1);
@@ -145,13 +174,28 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
     if (newest?.id !== id || hash !== proposedHash) refuse("it does not name the newest plan");
   };
   // `event.envelope.type` selects the payload, but TypeScript does not narrow a union by a nested field.
-  const is = <T extends EventType>(e: RunEvent, type: T): e is Extract<RunEvent, { envelope: { type: T } }> => e.envelope.type === type;
-
   if (is(event, "run.state")) {
     applyState(run, event.payload, refuse);
+  } else if (is(event, "policy.recorded")) {
+    if (run.state !== "preparing" || run.policy !== undefined || run.config !== undefined) refuse("policy.recorded occurs one time, in preparing, before config.recorded");
+    if (event.payload.policy.tier !== run.init.tier) refuse("the policy has a different tier than the run");
+    run.policy = event.payload.policy;
+  } else if (is(event, "action.decision")) {
+    if (event.payload.policy_hash !== run.policy?.hash) refuse("the decision is for a different policy");
+  } else if (is(event, "secret.scan")) {
+    const { phase, commit_sha, result } = event.payload;
+    if (run.state !== (phase === "start" ? "preparing" : "checking") || run.pr_id !== undefined) refuse(`a scan with the phase ${phase} is not possible now`);
+    if (commit_sha !== (phase === "start" ? run.init.start_commit : run.candidate_commit)) refuse("the scan is for a different commit");
+    run.scans.set(phase, { commit: commit_sha, clean: result === "clean" });
+  } else if (is(event, "engine.session")) {
+    if (event.payload.event === "started") {
+      if (event.payload.volume !== undefined && !run.sessionStarted) refuse("only a recovery can make the volume again");
+      run.sessionStarted = true;
+    }
   } else if (is(event, "config.recorded")) {
     if (run.state !== "preparing" || run.config !== undefined) refuse("config.recorded occurs one time, in preparing");
     if (event.envelope.config_hash !== event.payload.config_hash) refuse("the envelope has a different config_hash");
+    if (event.payload.identity.policy_hash !== run.policy?.hash) refuse("policy.recorded with the same hash is necessary first");
     run.config = { identity: event.payload.identity, hash: event.payload.config_hash };
   } else if (is(event, "plan.proposed")) {
     const { plan } = event.payload;
@@ -180,7 +224,7 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
     if (run.approved_plan_id !== event.payload.plan_id) refuse("the plan is not approved");
     if (run.pr_id !== undefined) refuse("the commit is already published");
     needPlan(event.payload.plan_id, event.payload.plan_hash, run.newestPlanHash);
-    if (event.payload.cause === "task_changed" ? event.payload.task_hash !== run.task_hash || run.resolved === undefined : run.state !== "checking")
+    if (event.payload.cause === "task_changed" ? event.payload.task_hash !== run.task_hash || !hasChangedTask(run.resolved?.resolution) : run.state !== "checking")
       refuse("the cause does not agree with the state of the run");
     delete run.approved_plan_id;
     run.invalidated = true;
@@ -218,6 +262,7 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
     if (candidate_sha !== run.candidate_commit) refuse("the check result is for a different commit");
     if (run.checks.has(check_id)) refuse(`the check ${check_id} already has a result in this cycle`);
     if (source.type === "person" && run.denied.get(candidate_sha) !== source.decision_id) refuse("the person did not deny this commit with this decision");
+    if (source.type === "proof" && run.task.criteria[source.criterion]?.proof.type !== source.proof_type) refuse("the task has no such proof");
     run.checks = new Map(run.checks).set(check_id, result);
   } else if (is(event, "evidence.added")) {
     const { evidence } = event.payload;
@@ -286,6 +331,7 @@ function applyState(run: Draft, payload: Extract<RunEvent, { envelope: { type: "
   if (result.to !== to) refuse(`${cause} leads from ${from} to ${result.to}, not to ${to}`);
 
   if (cause === "prepared" && run.config === undefined) refuse("config.recorded is necessary before planning");
+  if (cause === "prepared" && run.scans.get("start")?.clean !== true) refuse("a clean secret scan of the start commit is necessary before planning");
   if (cause === "plan_proposed" && !run.planIsNew) refuse("no plan was proposed");
   if (cause === "plan_approved" && run.planAnswer !== "approved") refuse("the plan is not approved");
   if (cause === "plan_refused" && run.planAnswer !== "refused") refuse("the plan is not refused");
@@ -318,6 +364,36 @@ function applyState(run: Draft, payload: Extract<RunEvent, { envelope: { type: "
   run.planAnswer = undefined;
   if (from === "awaiting_decision") run.resolved = undefined;
   if (isEndState(to)) delete run.pending;
+}
+
+/** For the PR (RUN-10). From the log only, with no clock: a repeated publication makes the same text. */
+export interface PublicationHistory {
+  readonly plans: readonly { plan_id: string; version: number; end: "open" | "approved" | "revision-requested" | "task-changed" | "path-outside-modules" }[];
+  readonly repair_cycles: number;
+  /** Until the last `check.result`. */
+  readonly active_ms: number;
+}
+
+export function publicationHistory(events: readonly RunEvent[]): PublicationHistory {
+  const plans = new Map<string, PublicationHistory["plans"][number]>();
+  const end = (id: string, value: PublicationHistory["plans"][number]["end"]) => {
+    const p = plans.get(id);
+    if (p !== undefined) plans.set(id, { ...p, end: value });
+  };
+  let repair_cycles = 0;
+  for (const event of events) {
+    if (is(event, "plan.proposed")) {
+      const { id, version } = event.payload.plan;
+      plans.set(id, { plan_id: id, version, end: "open" });
+    } else if (is(event, "plan.revision_requested")) end(event.payload.plan_id, "revision-requested");
+    else if (is(event, "plan.approved")) end(event.payload.plan_id, "approved");
+    else if (is(event, "plan.invalidated")) end(event.payload.plan_id, event.payload.cause === "task_changed" ? "task-changed" : "path-outside-modules");
+    else if (is(event, "run.state") && "cause" in event.payload && event.payload.cause === "checks_failed") repair_cycles++;
+  }
+  const last = events.findLastIndex((e) => e.envelope.type === "check.result");
+  const until = events.slice(0, last + 1);
+  const time = until.at(-1)?.envelope.ts;
+  return { plans: [...plans.values()], repair_cycles, active_ms: time === undefined ? 0 : activeMilliseconds(until, Date.parse(time)) };
 }
 
 /** A counter can grow to its limit, but not above it (POL-7). */

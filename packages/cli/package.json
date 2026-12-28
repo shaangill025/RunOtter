@@ -15,7 +15,11 @@
   },
   "dependencies": {
     "@harness/contracts": "workspace:*",
+    "@harness/control-plane": "workspace:*",
+    "@harness/engine-own-loop": "workspace:*",
+    "@harness/gateway": "workspace:*",
     "@harness/repo-harness": "workspace:*",
+    "@harness/runtime": "workspace:*",
     "@harness/verification": "workspace:*"
   }
 }
