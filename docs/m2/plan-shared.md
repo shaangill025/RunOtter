@@ -94,6 +94,8 @@ The files are in `~/.harness/`. An agent has no access to them.
 | `keys/signing.pem` | F3 | `harness init` |
 | `credentials/<name>` | Provider keys and the git token (I16). No other file contains a value | Person |
 
+The gateway adds `max_output_tokens` of the alias to a request that has none, before it calculates the reservation, and refuses a larger value (GW-11).
+
 `models.yaml` is separate from `org.yaml`, because prices change more frequently and a different role owns them. The gateway reads it, and the control plane does not.
 
 **`repositories` (new gap G15).** SPEC.md does not say how the harness finds the team of a run or the Git host of a repository. Each entry has `id`, `team`, `path`, `target_branch`, and `git_host` with `kind`, `owner`, `name`, and the name of the credential. `harness run` finds the entry by the folder, compared by device and file number. The remote address in `.git/config` has no effect, because an agent can change it. A repository with no entry gets no run.
@@ -192,6 +194,9 @@ export type AskPerson = (question: { text: string; blocking: boolean }, signal: 
 - M2 has the purposes `implementation` and `verification`, and no `driver`.
 - `remove` returns only when the host sees the last write of the container.
 - `list` gives each container of the installation with its run and purpose.
+- **Masks (POL-22) apply to both purposes.** If the verification container shows `.env`, a candidate test can print it, and the repair input then gives it to the agent. The two containers of a red-green proof have the same masks. Two results of this rule:
+  - `**/.npmrc` is in the exclusions, so `setup` and the checks see an empty file. This repository has such a file. A check that needs a masked file fails, and the report names the masked paths.
+  - A file with a finding that a person permitted (I14) is masked for the agent, but **not** in the verification. The person said that it is a false alarm, and it is usually a test file: an empty file would make the checks fail. The output still goes through the redaction.
 
 ### Budget: the ledger and the log
 
