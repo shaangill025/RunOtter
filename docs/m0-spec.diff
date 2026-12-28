@@ -48,11 +48,21 @@
    fs.write:
      allow: ["**"]
      deny: [".harness/**", ".github/workflows/**", "**/*.env"]
-@@ -340,11 +344,13 @@
+@@ -272,7 +276,7 @@
+ | `awaiting_plan_approval` | `running` | The person approved the plan, and the tier is 1 |
+ | `awaiting_plan_approval` | `planned` | The person approved the plan, and the tier is 0 (POL-21) |
+ | `running` | `checking` | The engine session ended |
+-| `checking` | `pr_open` | The checks are satisfactory |
++| `checking` | `pr_open` | The checks are satisfactory and the PR is open (RUN-36) |
+ | `checking` | `repairing` | The checks failed (RUN-17) |
+ | `checking` | `planning` | The approval is not valid (RUN-18) |
+ | `repairing` | `checking` | The engine session ended |
+@@ -340,11 +344,14 @@
  | RUN-32 | The commands `harness approve`, `harness revise`, and `harness refuse` must use the ID of the plan, not the ID of the run. The runtime must refuse the command if the plan is not the newest version or if the run is not in `awaiting_plan_approval`. The event must record the ID and the hash of the plan. |
  | RUN-33 | The parent of a new child run must be the newest run of the chain that is in `pr_open`. If a child run ends in `failed` or `cancelled`, its parent stays in `pr_open` unless the PR ended, and the runtime must set the local branch back to the start commit of the child run. A person can then start a new child run from the same parent. |
  | RUN-34 | When a run goes to `planned`, the runtime must keep the plan in the event log and must remove the worktree and the local branch of the run. A run in `planned` cannot continue and cannot be a parent. To do the work, a person starts a new run with tier 1. The new run makes its own plan and needs its own approval. |
-+| RUN-35 | The first event of a run must be `run.state` with the state `created`. Its payload must contain the task and its hash, the engine, the tier, `workflow`, `parent_run_id` if there is a parent, the target commit, and the start commit. For a run with no parent, the start commit is the target commit. If the policy snapshot of POL-15 gives a different tier, the run must go to `failed`. |
++| RUN-35 | The first event of a run must be `run.state` with the state `created`. Its payload must contain the repository, the task and its hash, the engine, the tier, `workflow`, `parent_run_id` if there is a parent, the target commit, and the start commit. For a run with no parent, the start commit is the target commit. If the policy snapshot of POL-15 gives a different tier, the run must go to `failed`. |
++| RUN-36 | Each engine session of `running` or `repairing` must end with a `candidate.created` event, also if the commit did not change. In `checking`, the order is: one `check.result` for each check of the current candidate commit, then `publication.completed` for the same commit, then the change to `pr_open`. A publication needs an approved plan, one satisfactory check or more, no failed check, and no denial of this commit by a person. A failed check blocks the publication, and a later result of the same check in the same cycle is not permitted. The run goes to `repairing` only if a check failed. A new session starts a new cycle with no results. After the publication, the run can go only to `pr_open`, `failed`, or `cancelled`. If a crash occurs between the publication and `pr_open`, the runtime must read the state of the PR (RUN-12) before it continues. |
  
  The proof types are `red-green`, `test`, `verify`, and `human-review`. The list can get more types later, for example `contract`, `visual`, `performance`, and `migration`.
  
@@ -62,7 +72,7 @@
  goal: The invoice total uses the tax rate of the customer.
  category: bug repair
  criteria:
-@@ -356,6 +362,7 @@
+@@ -356,6 +363,7 @@
  
  ```yaml
  # Example of a plan
@@ -70,7 +80,7 @@
  id: "0042-p1"
  run_id: "0042"
  version: 1
-@@ -428,17 +435,17 @@
+@@ -428,17 +436,17 @@
    items: ContextItem[];                     // the text that the manifest describes
  }
  
@@ -97,7 +107,7 @@
    hookFailure: "block" | "allow" | "unknown";  // what the engine does with a tool call if its hook fails (ASR-8)
    gateway: boolean;         // model calls can go through the harness gateway
    modelSnapshot: boolean;   // the engine reports the exact model
-@@ -447,6 +454,30 @@
+@@ -447,6 +455,30 @@
    resume: boolean;          // the engine can continue a session; no effect on the assurance level
  }
  
@@ -128,7 +138,7 @@
  export interface RunContext {
    run: RunIdentity;                         // org, team, actor, run, repo, parent run, target commit, start commit
    phase: Phase;                             // "planning" gives read-only permissions (RUN-3)
-@@ -461,13 +492,13 @@
+@@ -461,13 +493,13 @@
  | ID | Requirement |
  | --- | --- |
  | ENG-1 | Each adapter must be satisfactory in the same contract test suite. |
@@ -145,7 +155,7 @@
  | ENG-9 | Each engine must get the rules of a repository from the canonical file `AGENTS.md`. If an engine reads a file with a different name and the repository has no pointer file for it (REPO-11), the adapter must supply a pointer in the temporary engine config. The adapter must not copy the rules, and this pointer must not be in the candidate commit (M3). |
  | ENG-10 | Each phase of a run must use a new call of `prepare`, so that the permissions of the engine agree with the phase. The runtime must write an `engine.session` event with the phase and the session ID when a session starts, and with the result when it ends. |
  | ENG-11 | After a crash, or after the runtime removed a container during a wait, the runtime must continue the phase with the delivery reason `recovery`. If the engine can resume and its session state is available, the runtime can use `resume`. If not, it must use `start` with a delivery that it builds from the event log. A run must not depend on the session state of an engine. |
-@@ -480,31 +511,33 @@
+@@ -480,31 +512,33 @@
  | --- | --- | --- |
  | A0 | The verification of the candidate commit and the PR checks | Cloud agents of a vendor |
  | A1 | A0, and the harness sandbox | Engines with no action hook or no gateway |
@@ -188,7 +198,7 @@
  
  ### 7.2 Context
  
-@@ -599,7 +632,7 @@
+@@ -599,13 +633,13 @@
  | --- | --- |
  | GW-1 | All model calls of the own loop must go through the gateway. All model calls of an engine must go through the gateway if the engine has an endpoint setting. |
  | GW-2 | Each run must get its own gateway key. Provider keys must be only in the gateway. |
@@ -197,10 +207,26 @@
  | GW-4 | The own loop must have two provider adapters: the Anthropic Messages format and the OpenAI Responses format. Other providers that use one of these formats are not scheduled. |
  | GW-5 | Tools on the server side of a provider must be off by default. The policy must permit each such tool by name. |
  | GW-6 | Each model alias must have a data label. The policy must be able to block an alias for a repository. |
-@@ -684,6 +717,19 @@
+ | GW-7 | The gateway port must have a redaction hook that can change a request before the request goes to a provider. The local profile has an empty hook (M0). The company profile must have an implementation (M5). |
+ | GW-8 | The gateway config must map each model alias to one exact model snapshot. The gateway must not use a different model for a run. A change of this map is a change of a model snapshot for EVAL-2. If an engine cannot report the exact snapshot, its adapter must state this (ENG-2), and the run cannot have level A3. |
+-| GW-9 | After a call, the gateway must settle the reservation with the actual cost and must release the remainder. If the provider did no work, the gateway must release the full reservation. If the cost is not certain, for example after an interrupted stream, the gateway must settle the full reservation. If a later reconciliation gives the actual cost, the gateway must write a `budget.reconciled` event with the ID of the `budget.settled` event and the difference. It must not change the earlier event. |
++| GW-9 | After a call, the gateway must settle the reservation with the actual cost and must release the remainder. If the provider did no work, the gateway must release the full reservation. If the cost is not certain, for example after an interrupted stream, the gateway must settle the full reservation. If a later reconciliation gives the actual cost, the gateway must write a `budget.reconciled` event with the ID of the `budget.settled` event and the difference. It must not change the earlier event. A reconciliation must name a settlement of the same run that was not certain and that has no reconciliation yet. The settled amount plus the difference is the actual cost and must not be below zero. A difference of zero is permitted: it confirms the cost. An actual cost above the reservation shows that the reservation was not correct, and the log must show it. |
+ | GW-10 | After a crash, the gateway must find each open reservation. It must settle or release each one by the rules of GW-9 before it accepts a new call for that run. |
+ | GW-11 | Each call must set a maximum number of output tokens. The price list of the gateway must have a version, and each `budget.settled` and `budget.reconciled` event must record this version. |
+ 
+@@ -637,6 +671,7 @@
+ | EVT-9 | The runtime must be able to build the state of a run again from its events only. A contract test must do this for each state of the run. |
+ | EVT-10 | When a run goes to an end state, the runtime must write `run.finalized` with a digest of all earlier events of the run. These events are the execution record of the run. Before `run.finalized`, each open reservation of the run must be settled or released (GW-9). After `run.finalized`, the log accepts only `outcome` and `budget.reconciled` events for the run. These later events continue the sequence, but they are not part of the digest and do not change the state of the run. |
+ | EVT-11 | At the end of the `preparing` state, the runtime must write one `config.recorded` event with the configuration identity (EVAL-9). The runtime must make the first context manifest before this event. A run that stops before this event has no configuration identity, and a report must not compare it with other runs. |
++| EVT-12 | The replay (EVT-9) must refuse a history that is not possible for the run, also if each transition is in the table of RUN-22. It must refuse an event that has no earlier event that it needs, for example an approval with no plan, a reconciliation with no settlement, or a publication with no satisfactory check. It must also refuse an event ID or a reservation ID that has a second use in the run. The replay sees only the events of one run. It does not show that an event agrees with the world outside the log: this is a function of the runtime (M2). |
+ 
+ ```json
+ {
+@@ -683,6 +718,19 @@
+ | IDN-1 | The port must have two operations: validate a token and give its claims, and make a token for an agent identity for one run. |
  | IDN-2 | The claims are the subject, the kind (person or agent), `org_id`, the team IDs, the roles, the scope, and the expiry time. The claims of an agent also contain `run_id` and the person who started the run. An agent must not have the approver role. |
  | IDN-3 | The port must refuse a token that is expired, that has an incorrect signature, or that has a missing claim. |
- 
++
 +### 8.6 Data formats
 +
 +| ID | Requirement |
@@ -213,11 +239,10 @@
 +| DAT-6 | Money must be stored as a whole number of micro-dollars (1 USD is 1,000,000), as a decimal string with no leading zeros, for example `"5000000"`. A string keeps each digit in the canonical form of DAT-1, also outside the safe range of a JSON number. In the code, the value is an integer with no size limit. The name of the field must end with `_microusd`. In a configuration file, a person writes USD with a maximum of six decimal places. The conversion must be exact and must refuse more decimal places. |
 +| DAT-7 | The price list must give each price as a whole number of micro-dollars for one million units. The cost of a call is the sum of units multiplied by price for all kinds of units, divided by one million. The calculation must use integers with no size limit, and it must round up one time, at the end. The calculation must not use floating-point numbers. |
 +| DAT-8 | A stored amount must be from 0 to 9,223,372,036,854,775,807 micro-dollars, the largest signed 64-bit integer. Only the difference in `budget.reconciled` can be negative, with the same limit for its size. If a result is not in this range, the operation must stop with an error, and the gateway must not send the call. An amount must not wrap or be cut to the limit. |
-+
+ 
  ## 9. Repo harness and CLI
  
- The repo harness is in each repository and goes with the code. It gives the same rules and checks to each engine.
-@@ -767,11 +813,12 @@
+@@ -767,11 +815,12 @@
  | ID | Requirement |
  | --- | --- |
  | QLT-1 | The code must use TypeScript in strict mode. The type `any` is not permitted. |
@@ -231,7 +256,7 @@
  | SEC-1 | The control plane API must require a token. This also applies on localhost. |
  | SEC-2 | Tokens for agents must have a short life and the smallest scope that the run needs. |
  | SEC-3 | The harness must use all text from tools, files, and web pages as data. Such text must not give instructions to the harness. |
-@@ -785,13 +832,15 @@
+@@ -785,7 +834,7 @@
  
  | Milestone | Deliverable | Acceptance test |
  | --- | --- | --- |
@@ -240,15 +265,16 @@
  | M1 Repo harness | The commands for repo init, repo audit, and repo verify, the check runner, the verify scripts, the diff guard, and the evidence store on the file system | In a sample repository, `harness repo verify` writes evidence for a commit with no control plane. The diff guard fails a commit that changes a protected path. The audit command gives the four scores. |
  | M2 Local runtime | The control plane, the policy gate, the sandbox, the verification environment, the SQLite event log, the Git host port with its first implementation, the gateway with budget reservation, the own loop with four tools (read, write, edit, bash), the secret scan before a run, and the CLI with the inbox, ask, stop, and agents commands | A run repairs a known bug in a sample repository with a red-green proof and opens a PR with evidence. A push to `main` gets the decision deny in the event log. A run with a failed check does one repair cycle. A run continues from the event log after its process stops. `harness policy test` is satisfactory. |
  | M3 Engines | The adapters for Claude Code and Codex, the assurance level of each run, child runs for review comments, the limit for open agent PRs, and the audit of the Git host settings | The M2 task is satisfactory with each engine, in a sample repository with a minimum assurance level that the confirmed level of the engine permits. Each adapter is satisfactory in the contract suite, and a test confirms each stated capability. The runtime rejects a run below the minimum assurance level. |
- | M4 Evaluations | The task runner, the three suites, the holdout set outside the repository, the severity classes, the configuration identity in each report, the comparison report with context variants, the repo map, and the regression gate in CI | `harness eval` runs 20 tasks three times with one configuration and reports the success rate, the error limit, and the cost. CI blocks a prompt change that fails the suite. A comparison shows the results of the three context variants of CTX-6. |
+@@ -793,6 +842,8 @@
  | M5 Company profile | Postgres, an external OIDC provider, the OpenTelemetry export, the role split, the redaction hook, the agent review dates, and the reports of cycle time and revert rate | The second-organization test is satisfactory through configuration only. With the waiver off, the requester cannot approve the plan. |
  | M6 Context builder | The context builder for the own loop with the first strategy, the selection settings, and the comparison of the builder with the fixed variants | The same inputs give the same excerpts and the same hash. A denied file and its path do not reach the agent. With the builder off, the static context does not change. An evaluation compares the builder with the best fixed variant of M4. |
-+
-+**Engine experiment between M1 and M2.** This is not a milestone. Its code is not production code, and a person can discard it. The interfaces `EngineAdapter`, `EngineSession`, and `Delivery` are provisional until the experiment is complete. The experiment examines Claude Code and Codex with the same questions: which operation kinds the hook sees, what occurs when a hook fails (ASR-8), whether hooks operate with no user interface, whether a session can resume in a new container, whether all model calls go through a gateway, and whether the engine reports the exact model. Before it starts, a person approves the installation of the engines and sets a limit for time and cost. Keep the capability matrix, the test results, the contract tests that can be used again, and the decision records. A change to the interfaces is a change to this specification that a person approves. M2 starts after this.
  
++**Engine experiment between M1 and M2.** This is not a milestone. Its code is not production code, and a person can discard it. The interfaces `EngineAdapter`, `EngineSession`, and `Delivery` are provisional until the experiment is complete. The experiment examines Claude Code and Codex with the same questions: which operation kinds the hook sees, what occurs when a hook fails (ASR-8), whether hooks operate with no user interface, whether a session can resume in a new container, whether all model calls go through a gateway, and whether the engine reports the exact model. Before it starts, a person approves the installation of the engines and sets a limit for time and cost. Keep the capability matrix, the test results, the contract tests that can be used again, and the decision records. A change to the interfaces is a change to this specification that a person approves. M2 starts after this.
++
  The repo harness (M1) is useful alone: a team can use it with an agent that it already has. The items in the list “Later, not scheduled” of section 1 have no milestone. Schedule one of them only when the evaluations of M4 show a need.
  
-@@ -826,14 +875,15 @@
+ M5 and M6 are two branches after M4. They do not depend on each other, and each has a condition to start. Start M5 when a second person or a company needs the harness. Start M6 when variant C of CTX-6 is the best variant by the rules of EVAL-12. If the result is not clear, a person can approve one larger comparison. If variant C shows no useful improvement, do not start M6, and keep the best fixed variant. For one developer, M6 usually has more value than M5.
+@@ -826,14 +877,15 @@
  Scope of this session
  - Do milestone M0 only (section 11). Do not start M1.
  - M0 deliverables:
@@ -268,7 +294,7 @@
  
  Rules
  1. First give me a plan for M0: the package layout, the main types, the transition table, the tests, and the decisions that you need from me. Then stop and wait for my approval.
-@@ -851,7 +901,9 @@
+@@ -851,7 +903,9 @@
  - `pnpm lint` and `pnpm test` are satisfactory locally and in CI.
  - The contract test runner runs the storage suite against the two storage fakes, and the two results are the same.
  - Each permitted transition of the state machine has a test. A test shows that the machine refuses a transition that is not in the table. A replay test builds the state of a run again from its events only (EVT-9).
