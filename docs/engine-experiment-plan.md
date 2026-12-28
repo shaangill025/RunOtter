@@ -45,10 +45,11 @@ Read on 27 December 2026. These are statements of the vendors, so each one is on
 | No `.git` | Not stated for a run | [`--skip-git-repo-check`](https://learn.chatgpt.com/docs/non-interactive-mode) |
 | `AGENTS.md` | [Read directly](https://code.claude.com/docs/en/memory#agents-md) from 2.1.277, if there is no `CLAUDE.md` | Read directly |
 
-**Two results are probable, so decide now what they mean:**
+**Three results are probable, so decide now what they mean:**
 
 1. **Codex could stay at level A1.** Level A2 needs `hookFailure: block` (ASR-5, ASR-8), and the default minimum is A2 (ASR-1). Test Q2-7 examines the approval requests of the app server as a different control that blocks if there is no answer.
 2. **A repository could change the hooks of Claude Code.** The candidate project is not trusted, and its settings file can contain hooks. Test Q3-3 examines this.
+3. **A hook that ends with code 0 and no output can count as a success.** The Codex page says so. ASR-8 calls output that is not valid a failure, so an empty output could prevent `block` for each engine, also with `onFailure`. If Q2-3 shows this, a person decides if ASR-8 needs a more exact text, or if a small fixed program around the hook must always give an answer.
 
 ## The tests
 
