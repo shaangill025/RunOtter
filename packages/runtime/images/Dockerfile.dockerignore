@@ -1,0 +1,6 @@
+*
+!contracts/src/formats/hosts.ts
+!runtime/src/sandbox/sidecar
+!runtime/src/sandbox/inside
+!runtime/images/sandbox
+!runtime/images/sidecar

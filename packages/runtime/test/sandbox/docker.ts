@@ -1,0 +1,77 @@
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { type SandboxPort, type SandboxSpec, hashBytes } from "@harness/contracts";
+import { POLICY, makeSandboxSpec } from "@harness/contracts/testing";
+import { DockerSandbox, type DockerSandboxOptions } from "@harness/runtime/sandbox";
+import { DockerEngine } from "../../src/sandbox/docker/engine.ts";
+
+const run = promisify(execFile);
+const packages = fileURLToPath(new URL("../../../", import.meta.url));
+
+/** Builds the two images from this repository. A second build uses the cache. The first one downloads the base image. */
+async function build(target: "sandbox" | "sidecar"): Promise<string> {
+  const args = ["build", "-q", "--provenance=false", "--label", "runotter.test=image", "--target", target, "-t", `runotter-test-${target}:1`, "-f", `${packages}runtime/images/Dockerfile`, packages];
+  const { stdout } = await run("docker", args, { timeout: 280_000 });
+  return `runotter-test-${target}@${stdout.trim()}`;
+}
+let images: Promise<{ sandbox: string; sidecar: string }> | undefined;
+export const testImages = () => (images ??= Promise.all([build("sandbox"), build("sidecar")]).then(([sandbox, sidecar]) => ({ sandbox, sidecar })));
+
+export const docker = new DockerEngine();
+/** `docker` with a raw query, for facts that the port does not give. */
+export const inspect = <T>(path: string, query: Record<string, string> = {}) => docker.json<T>("GET", path, { query });
+
+/** One installation. At its end, it removes all its objects, and `rest` shows what stayed. */
+export interface Installation {
+  readonly id: string;
+  readonly image: string;
+  readonly sandbox: DockerSandbox;
+  /** A second process of the same installation, for example after a crash. */
+  readonly again: (options?: Partial<DockerSandboxOptions>) => DockerSandbox;
+  readonly spec: (over?: Partial<SandboxSpec>) => SandboxSpec;
+  readonly rest: () => Promise<string[]>;
+  readonly clean: () => Promise<void>;
+}
+export async function installation(options: Partial<DockerSandboxOptions> = {}): Promise<Installation> {
+  const { sandbox: image, sidecar } = await testImages();
+  const id = `test-${randomBytes(6).toString("hex")}`;
+  const again = (more: Partial<DockerSandboxOptions> = {}) => new DockerSandbox({ installation_id: id, sidecar_image: sidecar, ...options, ...more });
+  const sandbox = again();
+  const rest = async () => {
+    const filters = JSON.stringify({ label: [`runotter.installation=${id}`] });
+    const [containers, networks, volumes] = await Promise.all([
+      inspect<{ Names: string[] }[]>("/containers/json", { all: "true", filters }), inspect<{ Name: string }[]>("/networks", { filters }), inspect<{ Volumes: { Name: string }[] | null }>("/volumes", { filters }),
+    ]);
+    return [...containers.map((c) => `container ${c.Names.join()}`), ...networks.map((n) => `network ${n.Name}`), ...(volumes.Volumes ?? []).map((v) => `volume ${v.Name}`)];
+  };
+  const clean = async () => {
+    for (const c of await sandbox.list()) await sandbox.remove(c.container_id);
+    for (const r of await sandbox.listVolumes()) await sandbox.removeVolumes(r);
+    const left = await rest();
+    if (left.length > 0) throw new Error(`objects stay: ${left.join(", ")}`);
+  };
+  return { id, image, sandbox, again, rest, clean, spec: (over = {}) => makeSandboxSpec({ image, limits: { cpus: 1, memory_mb: 256, processes: 64, disk_mb: 256, seconds: 300 }, ...over }) };
+}
+
+/**
+ * The suite uses an image that does not exist and a command `write`. Only these two are different: the image of the
+ * suite becomes the real one, and `write` becomes a shell command.
+ */
+export function forSuite(port: DockerSandbox, image: string): SandboxPort {
+  const real = (s: string) => (s === POLICY.sandbox.image ? image : s);
+  const over: Partial<SandboxPort> = {
+    create: (spec, signal) => port.create({ ...spec, image: real(spec.image) }, signal),
+    exec: (id, r, signal) => port.exec(id, r.command[0] === "write" ? { ...r, command: ["sh", "-c", 'printf %s "$2" > "$1"', ...r.command] } : r, signal),
+    list: async () => (await port.list()).map((c) => ({ ...c, image: c.image === image ? POLICY.sandbox.image : c.image })),
+  };
+  return new Proxy(port, {
+    get(target, key) {
+      const value: unknown = Reflect.get(over, key) ?? Reflect.get(target, key, target);
+      return typeof value === "function" ? (value.bind(target) as unknown) : value;
+    },
+  });
+}
+export const never = (): AbortSignal => new AbortController().signal;
+export const hashOf = (text: string) => hashBytes(new TextEncoder().encode(text));
