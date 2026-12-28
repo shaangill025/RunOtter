@@ -1,8 +1,8 @@
 # M2 plan, first half: git data, event log, control plane, and run control
 
-**Status: proposal.** The implementation of M2 is not approved. It can start only after the results of part A of the [engine experiment](../engine-experiment-plan.md) and a decision of the person. SPEC.md is authoritative. Section “Gaps in SPEC.md” contains proposed text only.
+**Status: proposal.** The implementation of M2 is not approved. [Part A of the engine experiment](../engine-experiment.md) is complete, and its results are in this plan. A decision of the person is still necessary. SPEC.md is authoritative. Section “Gaps in SPEC.md” contains proposed text only.
 
-The second half is in `plan-isolation.md`: sandbox, verification environment, gateway, own loop, and publication. **[plan-shared.md](plan-shared.md) contains all that both halves use:** the changes of contracts, events, policy, and organization configuration, the interfaces between the parts, the root files, the owners, the Docker test, and the open question about the assurance level. This plan does not repeat it.
+The second half is in [plan-isolation.md](plan-isolation.md): sandbox, verification environment, gateway, own loop, and publication. **[plan-shared.md](plan-shared.md) contains all that both halves use:** the changes of contracts, events, policy, and organization configuration, the interfaces between the parts, the root files, the owners, the Docker test, and the open question about the assurance level. This plan does not repeat it.
 
 ## Goal
 
@@ -257,7 +257,7 @@ An error for one run does not prevent the stop of the others. The exit code is 0
 | F6 | How does a person continue a run after a crash? Section 9 has no command | `harness run --continue <run>`. The inbox names each run that has no executor | Each command continues lost runs automatically: a command such as `inbox` would start an engine and cost money | Yes |
 | F7 | Does the publication ask the gate? | Yes, for `git.push` and `pr.open` (G7), with the token of the person who started the run and the operation `decidePublication`. This is a second control for an incorrect branch name. The acceptance test of M2 (“a push to `main` gets deny”) must send the typed action to `gate` itself: the four tools of the own loop cannot make it, and the orchestrator uses only `agent/*` | Only actions of the agent: then the rules for `git.push` in the example of SPEC.md have no effect in M2 | Yes |
 | F8 | Who is the author of a candidate commit? | A fixed name and an address that cannot exist: `RunOtter agent <agent@runotter.invalid>`. The message contains the run ID. No personal data goes to the Git host | The git identity of the developer: it publishes an address and says that a person wrote the code | Yes |
-| F9 | Does an engine stay active during “ask”? | Yes for the own loop: `gate` waits. After a crash, or if the container is gone, `recovery` applies and the agent must ask again with the same digest. For vendor engines, decide after the experiment | Always stop and start again: a model can write the command differently, and then the permission does not apply | No |
+| F9 | Does an engine stay active during “ask”? | Yes for the own loop: `gate` waits. After a crash, or if the container is gone, `recovery` applies and the agent must ask again with the same digest. For vendor engines, M3 decides: in part A, Codex waited for an answer to a request for 35 to 70 seconds, until our limit. A longer wait was not tested, so the safe rule is stop and `recovery` | Always stop and start again: a model can write the command differently, and then the permission does not apply | No |
 | F10 | What is an agent identity in M2? | One for each person and engine: `agent-<person>-<engine>`. `harness agents` calculates its list from the log | A register file: a second source that can disagree with the log | No |
 | F11 | Does the inbox read all events each time? | Yes. The log is the only source. Measure with 500 runs, and add a table only if it takes more than 1 second | A table with the current states now: it can disagree with the log | No |
 | F12 | Which commit is the target commit if the local copy is old? | The branch and the Git host come from the entry of the repository in `org.yaml` (G15). The local commit must be the same as on the Git host. If not, stop | Fetch automatically: it changes the repository of the developer | No |
@@ -408,20 +408,20 @@ After the merge of S1 to S4, these sessions can operate at the same time, also w
 
 The rules for shared files are in plan-shared.md. In `packages/verification`, only stream A changes `git.ts` and `private-git.ts`. It merges before the verification container uses the reader.
 
-## What depends on the engine experiment
+## Results of the engine experiment for this plan
 
-| Result | Effect on this plan | If the result is bad |
-| --- | --- | --- |
-| Q1-5: the hook gets the full input | `action.requested` needs the exact path and command | The engine cannot have level A2. No change here |
-| Q1-4: two calls at the same time | G9, and the order of the events | If an engine cannot wait, the second call gets deny |
-| Q2-2, Q2-4: time limit and no answer | F9: how long `gate` can wait for a person | Vendor engines stop at “ask” and continue with `recovery` |
-| Q4-1 to Q4-3: resume | Only the choice of `resume` or `start`. Recovery never needs `resume` (ENG-11) | None |
-| Q7-1, Q7-2: no `.git` | **SBX-10 fails a run that has a `.git` entry.** If an engine makes `.git` itself, each of its runs fails | The sandbox prevents it, for example with a read-only empty entry, or a person changes SBX-10. The harness does not delete it silently |
-| Q7-4: changed files from outside | The candidate commit | An engine with no such files has no level |
-| I-2, I-3: events and `stop` | The end of a session in the log, and `harness stop` | The runtime writes the missing end itself. It does this after a crash already |
-| I-4: read-only planning | The second part of RUN-3 | The gate and the read-only mount stay |
+Source: the [report of part A](../engine-experiment.md). It applies only to Claude Code 2.1.358 and Codex 0.180.0. M2 uses only the own loop, so most results are for M3.
 
-Commits 4 to 9 do not use `EngineAdapter`, `EngineSession`, or `Delivery`. They stay correct with each result, except Q7-2 for one case of commit 5. S4 contains the final form of these interfaces, so S4 waits for the result. Commits 10 to 15 use `RunContext.gate` and sessions, so they need the final interfaces. This describes the dependency. It is not a permission to start before the experiment ends.
+| Result | Effect on this plan |
+| --- | --- |
+| Neither engine makes a `.git` entry | The rule of SBX-10, “a run with a `.git` entry fails”, can stay. No special case is necessary |
+| Changed files are visible from outside | The candidate commit operates as planned |
+| Resume operates for both engines | No effect. Recovery never needs `resume` (ENG-11) |
+| After `SIGKILL` of an engine there is no last event, and a child process can continue | The runtime writes the missing end of the session, and `harness stop` stops the full container (proposal P7) |
+| Each engine has actions that its control does not see, or cases in which it permits | No effect on M2. No level above A1 is shown for these engines, and M2 records no level |
+| Read-only planning is not sufficient in the engine | The gate and the read-only mount stay as the controls of RUN-3 |
+
+Commits 4 to 9 do not use `EngineAdapter`, `EngineSession`, or `Delivery`. Commits 10 to 15 use the final interfaces of S4. Part A gives no reason to change their methods. The proposals P1, P2, and P7 can change the names and the text of capabilities and of `stop`, so **S4 waits for the answer of the person to these three**.
 
 ## Limits that stay
 

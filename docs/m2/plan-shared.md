@@ -1,6 +1,6 @@
 # M2 plan, shared part: contracts, root files, and owners
 
-**Status: proposal. No implementation is approved.** This file is the only place for each subject that both halves of M2 use. [plan-foundation.md](plan-foundation.md) and `plan-isolation.md` point to it and do not repeat it. If they disagree with this file, this file applies. SPEC.md is authoritative, and this file does not change it.
+**Status: proposal. No implementation is approved.** This file is the only place for each subject that both halves of M2 use. [plan-foundation.md](plan-foundation.md) and [plan-isolation.md](plan-isolation.md) point to it and do not repeat it. If they disagree with this file, this file applies. SPEC.md is authoritative, and this file does not change it.
 
 IDs: F and G are decisions and gaps of the foundation plan. I and X are those of the isolation plan. S1 to S4 are the shared commits.
 
@@ -8,7 +8,7 @@ IDs: F and G are decisions and gaps of the foundation plan. I and X are those of
 
 | Step | Contents | Owner |
 | --- | --- | --- |
-| 0 | The end of the engine experiment, and the approval of M2 by the person | Person |
+| 0 | The answers to the proposals of the [engine experiment](../engine-experiment.md), and the approval of M2 by the person. Part A is complete | Person |
 | 1 | The Docker test (last section). Its result can change I3 and I4 and the port of the sandbox | Session SB |
 | S1 | The approved changes of SPEC.md, `docs/architecture.md`, the ADRs, and the threat model | Shared session |
 | S2 | Root files, empty packages, and the move of the reader of `checks.yaml` | Shared session |
@@ -362,7 +362,12 @@ F and G are in plan-foundation.md, and I and X are in `plan-isolation.md`. S1 ch
 
 | Decision | Recommendation |
 | --- | --- |
-| Approval of M2, after the report of the engine experiment | Decide only after the report exists. No plan gives this approval |
+| Approval of M2 | The report of part A exists now. No plan gives this approval, and the merge of this plan does not give it |
+| Does M2 wait for part B of the engine experiment? SPEC.md puts the experiment between M1 and M2 | No. M2 uses only the own loop, and part B examines vendor engines with a real model. Do it before M3. S1 then records this in SPEC.md |
+| P1, P2, and P7 of the [report](../engine-experiment.md): approval requests as a control, the new names, and `stop` for the full container | Accept them, with the conditions of the report. S4 fixes the interfaces, so it waits for the answers |
+| P3: is an answer with no decision a failure? | Accept it, but it makes ASR-8 a little weaker. It has no effect on M2, so it can also wait until M3 |
+| P6 and P8: the rules of the gateway for a used budget, and the empty mount | Accept them. P6 is in this plan before. P8 uses the masked paths of the port, and only M3 needs it |
+| P4: the gateway supplies the model snapshot | Do not decide now. M3 |
 | Docker test (2 hours, local containers) | Permit it before the approval of M2: its result can change I3 and I4 |
 | I1: container runtime. Necessary before the Docker test | Local Docker, behind `SandboxPort` |
 | Assurance level (ASR-2, next section) | It stays in M3. M2 records `not-calculated` |
@@ -394,6 +399,7 @@ F and G are in plan-foundation.md, and I and X are in `plan-isolation.md`. S1 ch
 | F4: event version 1 stays open during M2 | Yes, and released with the last commit | S3 |
 | I16: place of the provider keys and the git token | `~/.harness/credentials/`, with mode 0600 | S3 |
 | Driver container for the origin `harness` (VER-13) | Not in M2 | S4 |
+| Is the event of the first context manifest in the same append as `config.recorded` and the change to `planning`? Its hash is in the configuration identity | Yes. Then a crash cannot leave a hash with no manifest in the log | S4 |
 | F8: author of a candidate commit | A fixed name with an address that cannot exist | Foundation 5 |
 | I12: aliases for a protected repository under Canadian data rules | None, until a qualified person decides. Synthetic data needs no answer | Isolation 12, only for a protected repository |
 | I11 and X13: day of the daily budget | The UTC day of the reservation. Its text for SPEC.md goes into S1 if the answer exists | Isolation 13 |

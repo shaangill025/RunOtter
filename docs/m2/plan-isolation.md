@@ -1,6 +1,6 @@
 # M2 plan, part 2: isolation, verification, gateway, own loop, publication
 
-**Status: proposed. No implementation is approved.** This plan contains no code. It covers the second half of M2. It has the corrections of the cross-model review. The file `docs/m2/plan-foundation.md` covers the first half: private git data, event log, control plane, policy gate, and run control. A person must approve both parts, and the engine experiment must be complete, before the work starts (SPEC.md section 11).
+**Status: proposed. No implementation is approved.** This plan contains no code. It covers the second half of M2. It has the corrections of the cross-model review. The file [plan-foundation.md](plan-foundation.md) covers the first half: private git data, event log, control plane, policy gate, and run control. A person must approve both parts before the work starts. [Part A of the engine experiment](../engine-experiment.md) is complete. Part B, with a real model, is open, and the person decides if M2 waits for it (plan-shared.md).
 
 Labels: decisions are I1 to I18, gaps are X1 to X17, and needs from the other plan are N1 to N13. "Foundation F6" or "foundation G10" means an ID of the other plan. The file [`plan-shared.md`](plan-shared.md) has the one list of changes for contracts, events, policy, and configuration, and the owner of each work item. If this plan and that file disagree, that file applies.
 
@@ -111,7 +111,7 @@ It has `create`, `exec`, `remove`, and `list`. `create` refuses a second contain
 | `setNetwork(hosts)`: the new list of permitted hosts. Each name must be in the list of now, so a list can only become smaller. A connection to a removed host closes. An empty list means no network | VER-3, POL-17 |
 | `endProcesses` stops all processes of the agent user. If one stays, the container starts again | A process of an earlier command can change the next result |
 | Masked paths: the container sees an empty file or folder | POL-22 |
-| `remove` stops the full container, not only the first process. It returns after no process can write to the worktree, and after it deleted its own placeholders (M-1). It can be repeated | SBX-10, RUN-13. In the preliminary results of the engine experiment, a child process continued after its engine got `SIGKILL` |
+| `remove` stops the full container, not only the first process. It returns after no process can write to the worktree, and after it deleted its own placeholders (M-1). It can be repeated | SBX-10, RUN-13. In part A of the engine experiment, a child process continued after its engine got `SIGKILL` |
 | `list` gives only containers of this installation, also after a crash | Recovery |
 | An abort signal | RUN-13, RUN-19 |
 
@@ -132,7 +132,7 @@ It has `openRun`, `reserve`, `close`, `reconcile`, and `openReservations`. The t
 
 | Interface | State | Addition |
 | --- | --- | --- |
-| `EngineAdapter`, `EngineSession`, `Delivery`, `RunContext` | Provisional until the experiment | A narrow tool port for the four tools, connected to the sandbox by the CLI |
+| `EngineAdapter`, `EngineSession`, `Delivery`, `RunContext` | Provisional until S4 | A narrow tool port for the four tools, connected to the sandbox by the CLI |
 | Ports for verification, publication, PR facts, and secret scan | Absent | Types and fakes, so that the run controller and these parts can be built separately |
 | `Feedback` | Has `failed-check` and `verification-denied` | None for VER-10 |
 | `EvidencePort`, `FileEvidenceStore` | Complete for M2 | None. A test must show that no container has a path to the store |
@@ -219,7 +219,7 @@ Requirements: GW-1 to GW-11, CTX-3 to CTX-5, CTX-8.
 
 1. The server finds the run by the run key. A key is random, has a short life, applies to one run, and is stored only as a hash (GW-2).
 2. When the run opened, the gateway settled or released each reservation from before a crash (GW-10). It did this one time, while the process had the lock of the run. Thus it never closes a call that operates now.
-3. It examines the request with a strict schema. If the request has no maximum output, the gateway adds the maximum of the alias, before the reservation, and sends it to the provider (GW-11). In the preliminary results of the engine experiment, Codex sent none. It refuses an unknown field, a maximum above the one of the alias, a model that is not a permitted alias (GW-6, GW-8), a tool on the server side that the policy does not name (GW-5), automatic use of a different model, a different service level or region than the alias, and a cache time with no price. For the OpenAI format, `store` must be false.
+3. It examines the request with a strict schema. If the request has no maximum output, the gateway adds the maximum of the alias, before the reservation, and sends it to the provider (GW-11). In part A of the engine experiment, Codex sent none. It refuses an unknown field, a maximum above the one of the alias, a model that is not a permitted alias (GW-6, GW-8), a tool on the server side that the policy does not name (GW-5), automatic use of a different model, a different service level or region than the alias, and a cache time with no price. For the OpenAI format, `store` must be false.
 4. It applies the redaction hook (GW-7), and then calculates the maximum cost of the **changed** request.
 5. One SQLite transaction with an immediate write lock compares the run limit and the daily limit with all open and settled amounts, and writes the reservation with the state `reserved` (GW-3).
 6. It appends `budget.reserved` to the log. Then a second transaction changes the state from `reserved` to `sending`. If the append is refused, or if a different process ended the reservation, the call is not sent. **Nothing is sent before the state is `sending`.**
@@ -353,7 +353,7 @@ The [shared plan](plan-shared.md) gives the owner of each work item. This part o
 
 For the configuration identity (EVT-11), this part supplies the hash of the prompt, the versions of the tools, the model snapshot, the first manifest, and the digest of the image. The run control writes the event.
 
-If an engine makes `.git` itself, a read-only empty entry with this name is possible in the container. Decide this after the experiment, because the entry can also stop an engine.
+In part A of the engine experiment, neither engine made a `.git` entry. Thus the container needs no read-only entry with this name.
 
 ## Commits
 
@@ -488,26 +488,24 @@ The contract suites operate on the fake and on the real implementation. Tests th
 
 The recorded streams show only that the code follows the documentation. They do not show that a provider follows it. Only the supervised test can show this.
 
-## Parts that depend on the engine experiment
+## Results of the engine experiment for this plan
 
-**Preliminary results.** They come from the first round, for Claude Code 2.1.358 and Codex 0.180.0, and apply only to these versions. The report will be `docs/engine-experiment.md`, in a separate PR. If the report is different, the report applies.
+Source: the [report of part A](../engine-experiment.md), only for Claude Code 2.1.358 and Codex 0.180.0. M2 uses only the own loop. The table adds no work to M2: each effect in M2 was in this plan before.
 
-- Both engines continued in a new container from a copy of their session state. The own loop still uses only `recovery`.
-- Both can be set to contact only the gateway. The proxy must still apply the limit.
-- Codex sends no maximum output, so the gateway adds it.
-- The sandbox of Codex does not start in a container with no special permissions. The container of the harness must thus be the only limit for it. The harness must not give more permissions to the container for this (M3).
-- After a `SIGKILL` of an engine, its child process continued. The harness must always stop the full container.
+| Result | Effect in M2 | Effect in M3 |
+| --- | --- | --- |
+| Codex sends no maximum output | The gateway adds it (GW-11, proposal P6) | – |
+| Both engines stop after one call if the answer is 429 with `x-should-retry: false` | The gateway gives this answer when the budget is used (P6) | A real provider test |
+| After a `SIGKILL` of an engine, its child process continued | `remove` always stops the full container (P7) | The adapter makes the last event if the engine gives none |
+| Both engines operate with a read-only system, no privileges, and folders that they can write for their state | None. The own loop needs no such folder | M3 adds a writable folder for the state of the engine to the port. It is not inside the worktree |
+| The sandbox of Codex does not start with no privileges | None | The container is its only limit. The harness does not give it more permissions for this |
+| A project file can remove the control of an engine. An empty read-only folder on top of `.codex` stopped the tested case (proposal P8) | None. The masked paths of the port already give an empty folder | The harness adds `.codex` to the masked paths. The rules of M-1 for a link then apply. A `.codex` that is a file is still open |
+| An agent can write to the configuration folder of its own engine. This was not tested | None | The configuration files are read-only, or the adapter writes them again before each start |
+| With normal settings, an engine contacts other addresses | None. The proxy applies the limit | The adapter uses the settings of the report |
 
-| Part | Dependency |
-| --- | --- |
-| Final `EngineAdapter`, `EngineSession`, `Delivery` | Full. Commits 17 and 21 wait for it |
-| `RunContext.tools` | The experiment can show that a vendor engine needs a different way to use the sandbox |
-| Gateway paths for a vendor engine | Which fields, background calls, and retries an engine sends, and if each call has an output limit. The own loop does not need this |
-| User, `no-new-privileges`, and read-only root | A vendor engine can need a folder that it can write. The own loop does not need this |
-| A session in a new container | Only for `resume`. The own loop always uses `recovery` |
-| Operation with no `.git` folder | Only for vendor engines |
+Commits 17 and 21 use the final interfaces of S4. Part A gives no reason to change their methods, but S4 waits for the answer to P1, P2, and P7.
 
-**Independent of the experiment:** the sandbox core, the proxy, the question channel, the verification container, the red-green proof, the ledger, the request check for the own loop, the provider adapters, the tools, the secret scan, and the publication. SPEC.md still says that M2 starts after the experiment. This plan does not change that rule. Step 0 starts containers, so it needs its own permission from the person.
+**Not known:** how a real model and a real provider behave. This is part B. The own loop has its own supervised test (I17).
 
 ## Limits that stay after M2
 
