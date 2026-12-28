@@ -2,7 +2,7 @@
 
 **Status: proposal.** The implementation of M2 is not approved. It can start only after the results of part A of the [engine experiment](../engine-experiment-plan.md) and a decision of the person. SPEC.md is authoritative. Section “Gaps in SPEC.md” contains proposed text only.
 
-The second half is in `plan-isolation.md`: sandbox, verification environment, gateway, and own loop. This plan names only the interfaces that it needs from there.
+The second half is in `plan-isolation.md`: sandbox, verification environment, gateway, own loop, and publication. **[plan-shared.md](plan-shared.md) contains all that both halves use:** the changes of contracts, events, policy, and organization configuration, the interfaces between the parts, the root files, the owners, the Docker test, and the open question about the assurance level. This plan does not repeat it.
 
 ## Goal
 
@@ -17,7 +17,7 @@ A run has safe git data, a log that survives a crash, a decision for each action
 
 | Subject | Where |
 | --- | --- |
-| Containers, network proxy, verification container, model gateway, own loop, `harness ask` program in the image | `plan-isolation.md` |
+| Containers, network proxy, verification container, model gateway, own loop, secret scan, publication, `harness ask` program in the image | `plan-isolation.md` |
 | Postgres, OIDC, redaction hook of the company, review dates of agents | M5 |
 | Claude Code and Codex adapters, child runs, open PR limit, settings of the Git host | M3 |
 | A web interface, a scheduler, more than 10 parallel runs | Out of scope (SPEC.md section 1) |
@@ -42,28 +42,22 @@ Small tests on 27 December 2026, on macOS with Node 26.10.0 (SQLite 3.53.4) and 
 
 | Package | New contents | Can depend on | New production dependency |
 | --- | --- | --- | --- |
-| `contracts` | Schemas and types of the next section. Still pure code | – | None |
 | `verification` | `private-git.ts`: the part of `GitReader` that starts git safely, as its own class | `contracts` | None |
 | `control-plane` (new) | `identity/`, `org/`, `policy/`, `api/` | `contracts` | `yaml`: `org.yaml` and the policy files are YAML |
-| `runtime` (new) | `log/`, `worktree/`, `gate/`, `control/` | `contracts`, `verification` | None (`node:sqlite`) |
+| `runtime` (new) | `log/`, `worktree/`, `gate/`, `control/` | `contracts`, `verification` | None (`node:sqlite`, F1) |
 | `cli` | One file for each group of commands. It connects the parts | All | None |
 
 **Rules**
 
 1. `runtime` never imports `control-plane` (ORG-8). It gets a `ControlPlaneClient`, a type of `contracts`. `scripts/boundaries.ts` refuses the import already.
 2. `control-plane` never writes to the event log. It gives decisions. The runtime writes them (POL-9).
-3. Only `runtime/src/log/` opens the database. Only `private-git.ts` starts git.
-4. In `runtime`, the folders `log/` and `worktree/` do not import each other. `control/` can import all. A new check in `scripts/boundaries.ts` applies this.
-5. `runtime` cannot import `repo-harness`. The runtime needs the reader for `checks.yaml`, which is in `repo-harness` now. `plan-isolation.md` must decide its new place, for example `verification`.
+3. Only `runtime/src/log/` opens `log.db`. The gateway owns `budget.db`. Only `private-git.ts` starts git.
+4. The rules between the folders of `runtime`, and the new place of the reader of `checks.yaml`, are in plan-shared.md.
 
 **Folders on the computer**
 
 ```text
-~/.harness/                       # configuration that a person edits (SPEC.md section 4)
-  org.yaml
-  policy/organization.yaml        # G2
-  policy/teams/<team>.yaml
-  keys/signing.pem                # F3; folder 0700, file 0600
+~/.harness/                       # configuration of a person; its files are in plan-shared.md
 $XDG_STATE_HOME/runotter/         # or ~/.local/state/runotter, as in M1
   evidence/                       # M1
   log.db                          # events of all runs
@@ -93,51 +87,9 @@ IDs become folder names with the function `nameOf` of the evidence store, becaus
 
 ### What must be added
 
-All additions to `contracts` are in commits 1 to 3, before the parallel work.
+[plan-shared.md](plan-shared.md) contains the full list, with the types. This plan implements `ControlPlaneClient` (C), `StoragePort` and `BudgetJournal` (B), and `refreshPullRequests` and `AskPerson` (D). It calls the other interfaces through their fakes until the real parts exist.
 
-| Addition | Contents | IDs |
-| --- | --- | --- |
-| `zOrgConfig` | The file `org.yaml`: teams, roles, exceptions, knowledge, profile. The only rule name that an exception can have is `approver-differs-from-requester`. Each person, owner, and team must exist | ORG-3, ORG-5, ORG-6, ORG-10 |
-| `zPolicySnapshot`, `policyHash` | A form of `CompiledPolicy` that JSON can keep: money as decimal strings. The hash uses all fields except the hash | POL-9, POL-15 |
-| `ControlPlaneClient` | See below | ORG-8, SEC-1 |
-| `SCOPES` | The values of the claim `scope`: `run.start`, `run.command`, `gate.decide`, `agents.read` | SEC-2, IDN-2 |
-| `exclusionOf(resolution, secretFound)` | Applies the exclusions of POL-22. The gate and the sandbox use the same function | POL-22 |
-| `matchesRule(kind, pattern, target, effect)` | The meaning of a pattern for each action kind (G4) | POL-3, POL-19 |
-| `zPolicyTests` | The table of `harness policy test` | POL-11 |
-| Events | `policy.recorded`, and `waiver` in `plan.approved` (G1, G3) | EVT-7, POL-15, ORG-6 |
-| `AppendRefusal` gets `secret` | The storage refuses an event that still contains a known secret. New cases in `storageSuite`, and both fakes | EVT-4 |
-
-```ts
-// contracts/src/ports/control-plane.ts. Each call contains a token. There is no call without one.
-export interface ControlPlaneClient {
-  /** At the start of a run. The runtime gives the text of the policy file at the target commit (POL-4). */
-  compilePolicy(token: string, input: { team_id: string; repository: string; commit: string; policy_text: string }): Promise<ApiResult<PolicySnapshot>>;
-  /** The actor and the run come from the token, never from the input. */
-  decide(agentToken: string, input: DecisionInput): Promise<ApiResult<GateDecision>>;
-  /** The role and the waiver for one command of a person. */
-  authorize(token: string, input: { command: PersonCommand; requester: string }): Promise<ApiResult<{ actor_id: string; waiver?: AppliedWaiver }>>;
-  issueAgentToken(token: string, request: AgentTokenRequest): Promise<ApiResult<{ token: string }>>;
-}
-export interface DecisionInput {
-  readonly action: Action;
-  readonly policy: PolicySnapshot;          // the control plane calculates its hash again
-  readonly phase: Phase;                    // from the log, never from the text of a tool (POL-6)
-  readonly secret_found: boolean;           // the scan found a secret in this file (POL-22)
-  readonly revocations: readonly Revocation[];
-}
-```
-
-### What this plan needs from `plan-isolation.md`
-
-| Need | Reason |
-| --- | --- |
-| `SandboxPort.remove` returns only after no process of the container can write to the worktree | The harness lists the files after this (SBX-10) |
-| `SandboxPort.list` gives only containers of this installation, also containers of a process that stopped | `stop --all`, recovery |
-| A gateway operation that closes all open reservations of one run, and that can be repeated | `run.finalized` is not possible with an open reservation (EVT-10) |
-| A channel that gives the runtime one question, and gets an answer or “no answer” | RUN-23, SBX-8 |
-| The secret scan gives a list of paths, not only yes or no | `secret_found` in the decision |
-| The verification can read the candidate commit from the private git folder of the run, with `GitReader.open(<folder>)` | One source for the commit |
-| The own loop can wait for `gate` for minutes | An “ask” decision (F9) |
+Two pure functions of `contracts` are used by both halves: `exclusionOf(resolution, secretFound)` for POL-22, and `matchesRule(kind, pattern, target, effect)` for G4.
 
 ## How the parts operate
 
@@ -162,7 +114,16 @@ export interface DecisionInput {
 7. Keep each submodule entry of the start commit as it is (G8).
 8. Build a new index from the list. **Compare the index with the list.** A difference is an error of the harness and fails the run.
 9. Make the commit with a fixed author (F8) and the time of the `engine.session` event, so a repeated commit gets the same SHA. If the files did not change, use the current commit (RUN-36).
-10. Move the reference with its expected old value. Then append `candidate.created` with the changed paths from `changes(start, candidate)`.
+10. Move the reference with its expected old value. Then append `engine.session` (`ended`), `candidate.created` with the changed paths from `changes(start, candidate)`, and the change to `checking`, in one append.
+
+The list has no exception for empty places of the sandbox: `remove` deletes them first.
+
+**Push.** `push(address, branch, sha, expected, credential)` sends one commit from the private folder. The publication calls it.
+
+- The address must be `https`, and comes from the caller. The private configuration contains no remote.
+- The credential goes to git through the environment of this one process, not through an argument, the address, or a file. Its value is a known secret for the messages.
+- git follows no redirection to a different host and asks no question.
+- The expected SHA must be an ancestor of the new commit. The push also gives the expected SHA to the server, so a change at the last moment stops it. It never replaces a commit that is not an ancestor.
 
 `PrivateGit` has no method that accepts a path of a worktree, except the checkout into a new, empty folder.
 
@@ -183,6 +144,7 @@ CREATE UNIQUE INDEX one_key ON events (org_id, ifnull(run_id, ''), idempotency_k
 
 - **Append:** `BEGIN IMMEDIATE`, examine, insert, `COMMIT`. All events or none. The settings are WAL, `synchronous = FULL`, `fullfsync`, `recursive_triggers`, and a wait of 5 seconds for a lock.
 - **Version:** `PRAGMA user_version`. A newer database is refused with no write (DAT-5). The file has the mode 0600 and must not be a link.
+- **One append for a pair.** The table in plan-shared.md names the events that `RunWriter` stores only together with their `run.state`, for example `plan.proposed` and `decision.requested`. Without this, a crash between the two makes a later plan or decision impossible.
 - **One writer in the code:** `RunWriter`. It reads the run, builds the state, makes the new events, does the replay rules for the result (ADR 0013), and appends. With the refusal `sequence`, it reads again and decides again, a maximum of five times. It never sends the same event with a new number without a new decision.
 - **Idempotency:** a repeated event with the same key but a new time or number is a conflict in the storage suite. Thus `RunWriter` looks for the key in the log first, and uses the stored event.
 - **Redaction (EVT-4):** two steps. `RunWriter` hides secrets in each text of the payload **before** it calculates a hash, because a plan or a task that changes after its hash is not valid (G5). Then the storage applies the same function and refuses the event with `secret` if something would change. A forgotten step is thus a visible error, not a stored secret. It operates on each string of the data and each field name, not on the JSON text. The key values of the run are known values.
@@ -191,31 +153,33 @@ CREATE UNIQUE INDEX one_key ON events (org_id, ifnull(run_id, ''), idempotency_k
 
 | State in the log | What the runtime does |
 | --- | --- |
-| Each state | Removes containers of the run. Closes open reservations through the gateway. Writes `engine.session` with `ended` and `error` for an open session, and `action.failed` for an action with a decision `allow` and no result |
+| Each state | Removes containers of the run. Calls `closeRun` of the gateway, which compares its ledger with the log. Writes `engine.session` with `ended` and `error` for an open session, and `action.failed` for an action with a decision `allow` and no result |
 | `created`, `preparing` | Removes the folder of the run and makes it again from the target commit in the log. Uses the stored policy snapshot, if there is one (G1) |
 | `planning`, `running`, `repairing` | If the reference of the private folder moved after the last event, compares it with the log (RUN-12). Then a new session with the reason `recovery` (ENG-11). The worktree stays as it is |
+| `planning` with a stored plan, or a state with a stored decision, but no transition | Not possible with `RunWriter`. If a log contains it, the run fails with this cause |
 | `awaiting_plan_approval`, `awaiting_decision` | Writes the expiry if the time is over. Waits for the person |
 | `checking` with no `publication.completed` | Starts the verification of the same commit again, only for checks with no result. Reads the remote branch and the PR before a push |
 | `checking` with `publication.completed` | Reads the PR, then goes to `pr_open` (RUN-36) |
-| `pr_open` and end states | No executor. An end state with no `run.finalized` gets its missing events |
+| `pr_open` | No executor. `refreshPullRequests` changes it: see section 4 |
+| End states with no `run.finalized` | Removes the containers, calls `closeRun`, and appends `run.finalized`. `harness stop` does the same |
 
 A result that was not stored did not occur for the harness. The runtime never supposes that an action was successful.
 
 ### 3. Control plane and policy gate
 
-**API.** One function takes a request and gives a response. In M2, the client calls it in the same process (F2). A test operates the same client suite through HTTP on `127.0.0.1`, so M5 changes only the transport. The first step of each request is the token. A request with no token, an expired token, or a token with a different scope gets no other information (SEC-1).
+**API.** One function takes a request and gives a response. In M2, the client calls it in the same process (F2). M5 adds the transport. The tests of SEC-1 use this function, and M2 has no HTTP server for it. The first step of each request is the token. A request with no token, an expired token, or a token with a different scope gets no other information (SEC-1).
 
 **Tokens.** Three parts, as in a JWT: a header with a fixed text and the key ID, the claims, and an Ed25519 signature. The validator compares the full header and does not select an algorithm from it. The order is: signature, claims, time. It needs only the public key.
 
 | Token | Life | Scope |
 | --- | --- | --- |
 | Person, for one command | 5 minutes, in memory only | The scopes that the command needs |
-| Person, for `harness run` | A new one before each engine session, in memory only | `run.start`, `run.command`, `gate.decide` |
+| Person, for `harness run` | A new one before each engine session and before the publication, in memory only | `run.start`, `run.command`, `gate.decide`, `run.publish` |
 | Agent, for one engine session | The time limit of the session, never more than the token of the person | `gate.decide` for one run |
 
 The local issuer shows that a process can read the folder of the key. **It does not show that a person typed the command.** An agent in the container cannot reach the key or the API. A program on the host with the permissions of the user can. The threat model must state this as a residual risk, near R5.
 
-**Compilation.** One time, in `preparing`. The layers are organization, team, repository, and run. The result is the snapshot that `policy.recorded` stores. G2 gives the rules for more than one layer. If one limit has no value in any layer, the run does not start.
+**Compilation.** One time, in `preparing`. The layers are organization, team, repository, and run. The result is the snapshot that `policy.recorded` stores. G2 and plan-shared.md give the rules for more than one layer, and the network list. If one limit has no value in any layer, the run does not start.
 
 **Decision.** The first line that applies gives the decision:
 
@@ -230,6 +194,10 @@ The local issuer shows that a process can read the folder of the key. **It does 
 | – | No answer in 5 seconds, an error, or an answer that is not valid | deny, for each action | `gate.unavailable` |
 
 The last line is made in the runtime, because the control plane did not answer. POL-10 permits an `fs.read` there. This plan refuses it too: the runtime cannot be sure that the exclusions were applied.
+
+**Publication.** `decidePublication` is a separate operation with the token of the person. It uses lines 4 to 6 of the table and accepts only `git.push` and `pr.open`. `decide` with these two kinds is for a request of the agent, and gives the same rules.
+
+**Revocation (POL-17).** `harness policy revoke` needs the role policy owner. The control plane examines it, and `runtime/control` writes `revocation.added` with the scope of the organization or the team. The gate reads the revocations before each decision. A removed engine gives deny for each action of its runs. The gateway refuses a call with a removed model or provider key, and the sandbox removes a host. The snapshot stays the same.
 
 **Order for each action:** resolve the path, append `action.requested`, decide, append `action.decision`, and only then permit. If an append fails, the action is refused. For “ask”, the runtime also appends `decision.requested` and goes to `awaiting_decision`. A run has one pending decision at most. If a second action gets “ask” at the same time, its request and its decision are in the log, but its `decision.requested` waits until the first is resolved (G9).
 
@@ -251,14 +219,26 @@ A command does not talk to the process of the run. It appends an event, and the 
 | `harness revise`, `harness refuse` | Approver | The same. A revision above the limit makes the run fail | RUN-4, RUN-32, POL-7 |
 | `harness decide` | Approver. For `allow`, the rule of ORG-5 applies too | `decision.resolved` and the transition | RUN-6, RUN-29, RUN-30 |
 | `harness answer` | Requester of the run, or approver | The same. With `--task`, also `plan.invalidated` | RUN-23, RUN-24, RUN-30 |
-| `harness inbox` | Each person of the team | Plans, pending decisions with the expiry time, and runs that failed at the limit of repair cycles | RUN-15, RUN-17 |
-| `harness status [run]` | Each person of the team | State, level, cost, last events, frequent denials and comments | RUN-16 |
+| `harness inbox` | Each person of the team | First `refreshPullRequests`. Plans, pending decisions with the expiry time, and runs that failed at the limit of repair cycles | RUN-15, RUN-17, GIT-3 |
+| `harness status [run]` | Each person of the team | First `refreshPullRequests`. State, level (open question in plan-shared.md), cost, last events, frequent denials and comments | RUN-16 |
+| `harness policy revoke` | Policy owner | `revocation.added` for the organization or a team | POL-17 |
 | `harness stop <run>`, `--all` | Requester for own runs, operator for all | See below | RUN-13, RUN-19 |
 | `harness agents` | Each person of the team | Identity, owner, engine, repositories, last run | ORG-11 |
 | `harness replay <run>` | Each person of the team | Each event in order, and an error at the first event that is not possible | EVT-3 |
 | `harness ask` | The agent, in the container | The runtime side only: limit, record, transition, answer | RUN-23, SBX-8 |
 
-**Stop.** For each run that is not in an end state: append the transition to `cancelled`, remove its containers, close its reservations, append `run.finalized`. The command does this itself and does not need the process of the run, which can be stopped or blocked. That process then gets the refusal `sequence` at its next write and ends. An error for one run does not prevent the stop of the others. The exit code is 0 only if no run and no container is left. RUN-13 names runs that operate or wait. A run in `pr_open` waits for a person, but has no container: `--all` leaves it out and says so (G10).
+**Stop.** It acts on three groups: runs that are not in an end state and not in `pr_open`, **runs in an end state with no `run.finalized`**, and **each container of `SandboxPort.list`**, also if its run is unknown or ended. A second `stop --all` after a crash thus completes the first one.
+
+1. Append `cancelled`. From now on, the log refuses each new action, reservation, and session of the run.
+2. Remove the containers of the run. Read the list again, until it is empty.
+3. Call `closeRun`. Its rules are in plan-shared.md. A reservation that the log does not contain is only released in the ledger.
+4. Append `run.finalized`.
+
+The command does this itself and does not need the process of the run, which can be stopped or blocked. That process gets a refusal at its next write and ends. **It also reads the state of the run after each `create` of a container, before it uses the container.** If the run ended, it removes the container. Thus a container that starts during a stop does not stay.
+
+An error for one run does not prevent the stop of the others. The exit code is 0 only if no such run and no container is left. RUN-13 names runs that operate or wait. A run in `pr_open` waits for a person, but has no container: `--all` leaves it out and says so (G10).
+
+**A run in `pr_open`.** Only `refreshPullRequests` moves it: to `merged` or `closed`, and then `run.finalized`, or a new `review.comment`. The person who merged is in `detail`. The `actor_id` is the person who started the run, because the runtime caused the event (ORG-1).
 
 **Exit codes:** 0 complete, 1 unexpected error, 2 refused (role, state, expiry, waiver, not the newest plan), 64 incorrect input. All text from the log goes through `printable`, so a plan or a question cannot change the terminal.
 
@@ -271,15 +251,15 @@ A command does not talk to the process of the run. It appends an event, and the 
 | F1 | Which SQLite library? | `node:sqlite`. No dependency and no compiled code from npm. Its interface can still change (“release candidate”), but Node has a locked version and one file uses it | `better-sqlite3`: mature, but compiled code with an installation script in the most sensitive process | Yes |
 | F2 | Is the control plane a separate process in M2? | No. The same API and the same token examination, called in the process of the command. There is no process to start, update, or restart. A second transport is only a test in M2 | A background process with a socket: nearer to the company profile, but it adds a command that section 9 does not have, a start order, and a new failure. A socket does not separate programs of the same user | Yes |
 | F3 | **How does the local token issuer keep its signing key?** (open question of SPEC.md section 12) | An Ed25519 key that `harness init` makes, in `~/.harness/keys/signing.pem`: folder 0700, file 0600, made with “create new”. The issuer refuses a link, a different owner, a wider mode, and a folder in a repository. The key ID is the hash of the public key. To change the key, a person deletes the file and starts `harness init`: tokens live for minutes, so there is no list of old keys | Keychain of macOS: another program of the same user can often use it too, it needs a separate solution on Linux, and a command with no user interface can stop at a question. A key only in memory: impossible with F2, because each command is a process. A shared secret (HMAC): each validator could then make tokens | Yes |
-| F4 | How do we change the event schema, with DAT-4 in force? | Change version 1 one time, in commit 2, because no event was stored yet. ADR 0012 did the same for evidence. From commit 6, version 1 is released and cannot change | Version 2 now: a reader for a version that has no data | Yes |
-| F5 | Which role can use each command? SPEC.md gives only the approval | The table of section 4 above (G6) | Each person of the team can do each command: then ORG-5 has no effect on `decide` | Yes |
+| F4 | How do we change the event schema, with DAT-4 in force? | Version 1 stays open during M2, because no permanent log exists. It is released with the last commit of M2, and cannot change after it. The rules are in plan-shared.md. ADR 0012 did the same for evidence | Release after the first storage commit: the other half adds events later. Version 2 now: a reader for a version that has no data | Yes |
+| F5 | Which role can use each command? SPEC.md gives only the approval | The table of section 4 above (G6). `policy revoke` is for the policy owner, as POL-17 says | Each person of the team can do each command: then ORG-5 has no effect on `decide` | Yes |
 | F6 | How does a person continue a run after a crash? Section 9 has no command | `harness run --continue <run>`. The inbox names each run that has no executor | Each command continues lost runs automatically: a command such as `inbox` would start an engine and cost money | Yes |
-| F7 | Does the publication ask the gate? | Yes, for `git.push` and `pr.open` (G7). This is a second control for an incorrect branch name. The acceptance test of M2 (“a push to `main` gets deny”) must send the typed action to `gate` itself: the four tools of the own loop cannot make it, and the orchestrator uses only `agent/*` | Only actions of the agent: then the rules for `git.push` in the example of SPEC.md have no effect in M2 | Yes |
+| F7 | Does the publication ask the gate? | Yes, for `git.push` and `pr.open` (G7), with the token of the person who started the run and the operation `decidePublication`. This is a second control for an incorrect branch name. The acceptance test of M2 (“a push to `main` gets deny”) must send the typed action to `gate` itself: the four tools of the own loop cannot make it, and the orchestrator uses only `agent/*` | Only actions of the agent: then the rules for `git.push` in the example of SPEC.md have no effect in M2 | Yes |
 | F8 | Who is the author of a candidate commit? | A fixed name and an address that cannot exist: `RunOtter agent <agent@runotter.invalid>`. The message contains the run ID. No personal data goes to the Git host | The git identity of the developer: it publishes an address and says that a person wrote the code | Yes |
 | F9 | Does an engine stay active during “ask”? | Yes for the own loop: `gate` waits. After a crash, or if the container is gone, `recovery` applies and the agent must ask again with the same digest. For vendor engines, decide after the experiment | Always stop and start again: a model can write the command differently, and then the permission does not apply | No |
 | F10 | What is an agent identity in M2? | One for each person and engine: `agent-<person>-<engine>`. `harness agents` calculates its list from the log | A register file: a second source that can disagree with the log | No |
 | F11 | Does the inbox read all events each time? | Yes. The log is the only source. Measure with 500 runs, and add a table only if it takes more than 1 second | A table with the current states now: it can disagree with the log | No |
-| F12 | Which commit is the target commit if the local copy is old? | The local commit must be the same as on the Git host. If not, stop. With no Git host, use the local branch and record this | Fetch automatically: it changes the repository of the developer | No |
+| F12 | Which commit is the target commit if the local copy is old? | The branch and the Git host come from the entry of the repository in `org.yaml` (G15). The local commit must be the same as on the Git host. If not, stop | Fetch automatically: it changes the repository of the developer | No |
 
 ## Gaps in SPEC.md
 
@@ -287,43 +267,44 @@ Proposed text. SPEC.md does not change with this plan. “Blocks” names the fi
 
 | ID | Problem | Proposed text | Blocks |
 | --- | --- | --- | --- |
-| G1 | **The policy snapshot is not stored.** POL-15 needs the same policy for the full run, and POL-17 says that the replay shows the snapshot. The log contains only its hash. After a crash, a changed file of the organization cannot give the old policy again (EVT-9, RUN-12) | EVT-7: add `policy.recorded`. POL-15: “In `preparing`, before `config.recorded`, the runtime must write one `policy.recorded` event with the full snapshot and its hash. After a crash, the runtime must use this snapshot.” | 2 |
-| G2 | The place of the organization and team policy, and the rules for limits in more than one layer, are absent. `RunLimits` says that a run without a limit must not start, but `harness init` makes no policy | ORG-7: add “and a policy of the organization with a value for each limit”. POL-3: “The policies of the organization and the teams are in the folder `policy/` near `org.yaml`. For a limit or a waiting time, the smallest value applies. For the permitted engines and models, only an entry that each layer with such a list contains applies; if no layer has a list, none is permitted. For the minimum assurance level, the highest applies. For `keep_days`, the value of the highest layer that gives one applies.” | 3 |
-| G3 | The log does not show that an approval used a waiver (ORG-5, ORG-6). The end of an expiry date is not exact | ORG-6: “A waiver applies until the end of its expiry date in UTC. The harness must examine it when it is used. An event that depends on a waiver must record the rule name, the owner, and the expiry date.” | 2 |
-| G4 | The meaning of a pattern is defined only for paths. With the path rules, `*` does not match `/`, so the rule `deny: ["rm *"]` for `shell.exec` does **not** match `rm /tmp/x` | New text in POL-19: “A pattern for a path or a branch uses the rules of `matchesPath`. A deny or ask pattern for a path ignores the difference between capital and small letters; an allow pattern does not. A host pattern is a full name, or `*.` and a name. In a pattern for a command, `*` matches each character. A rule for a command helps the person. It is not a control, because a command can be written in many ways (POL-16).” | 3 |
-| G5 | EVT-4 hides secrets before storage. A plan, a task, or a manifest that changes after its hash is not valid | EVT-4: “The runtime must hide secrets before it calculates a hash of the data. The storage must refuse an event in which it finds a known secret.” | 2 |
-| G6 | Only the approval of a plan has a role (RUN-4). It is not clear if ORG-5 applies to `harness decide` | New text in ORG-10: the role column of section 4 of this plan | 9 |
+| G1 | **The policy snapshot is not stored.** POL-15 needs the same policy for the full run, and POL-17 says that the replay shows the snapshot. The log contains only its hash. After a crash, a changed file of the organization cannot give the old policy again (EVT-9, RUN-12) | EVT-7: add `policy.recorded`. POL-15: “In `preparing`, before `config.recorded`, the runtime must write one `policy.recorded` event with the full snapshot and its hash. After a crash, the runtime must use this snapshot.” | S3 |
+| G2 | The place of the organization and team policy, and the rules for limits in more than one layer, are absent. `RunLimits` says that a run without a limit must not start, but `harness init` makes no policy | ORG-7: add “and a policy of the organization with a value for each limit”. POL-3: “The policies of the organization and the teams are in the folder `policy/` near `org.yaml`. For a limit or a waiting time, the smallest value applies. For the permitted engines and models, only an entry that each layer with such a list contains applies; if no layer has a list, none is permitted. For the minimum assurance level, the highest applies. For `keep_days`, the value of the highest layer that gives one applies.” | S3 |
+| G3 | The log does not show that an approval used a waiver (ORG-5, ORG-6). The end of an expiry date is not exact | ORG-6: “A waiver applies until the end of its expiry date in UTC. The harness must examine it when it is used. An event that depends on a waiver must record the rule name, the owner, and the expiry date.” | S3 |
+| G4 | The meaning of a pattern is defined only for paths. With the path rules, `*` does not match `/`, so the rule `deny: ["rm *"]` for `shell.exec` does **not** match `rm /tmp/x` | New text in POL-19: “A pattern for a path or a branch uses the rules of `matchesPath`. A deny or ask pattern for a path ignores the difference between capital and small letters; an allow pattern does not. A host pattern is a full name. A deny or ask pattern can also be `*.` and a name. In a pattern for a command, `*` matches each character. A rule for a command helps the person. It is not a control, because a command can be written in many ways (POL-16).” | S3 |
+| G5 | EVT-4 hides secrets before storage. A plan, a task, or a manifest that changes after its hash is not valid | EVT-4: “The runtime must hide secrets before it calculates a hash of the data. The storage must refuse an event in which it finds a known secret.” | S3 |
+| G6 | SPEC.md gives a role for the approval of a plan (RUN-4) and for a revocation (POL-17), but not for the other commands of a person. It is not clear if ORG-5 applies to `harness decide` | New text in ORG-10: the role column of section 4 of this plan | 9 |
 | G7 | **The term “Action” is an operation that an agent requests, but the example policy has rules for `git.push`, which only the orchestrator can do (RUN-10).** If the orchestrator asks the gate, the example has no rule for `pr.open`, so the default is deny and no run can open a PR | RUN-10: “Before the publication, the orchestrator must get a decision for `git.push` and `pr.open`. The commit of RUN-7 is not an action.” Section 5, example: add `pr.open: { allow: ["main"] }`. The target of `pr.open` is the target branch | 10 |
 | G8 | SBX-10 does not say what to do with pipes, devices, names that are not UTF-8, names with `\` (which `candidate.created` cannot record), very large files, and submodule entries of the start commit | SBX-10: “The harness must fail the run, with the path as the reason, for an entry that is not a file, a folder, or a link, for a name that is not valid UTF-8 or that contains `\`, and for a file above 100 MB. A submodule entry of the start commit stays as it is.” | 5 |
 | G9 | RUN-29 permits one pending decision. Two tool calls at the same time can both need “ask” | RUN-29: “If a second action needs a decision of a person while one is pending, the action must wait. The runtime requests its decision after the first is resolved.” | 10 |
 | G10 | **An agent cannot ask a question in `planning`.** RUN-29 permits it, but `harness ask` is a command in the sandbox (RUN-23), `shell.exec` has the class write (POL-20), and `planning` is read-only (RUN-3). Also, RUN-13 does not say if `stop --all` ends a run in `pr_open` | RUN-23: “An engine that operates in the process of the harness can send the question directly. For a different engine, the adapter must give a way that is not `shell.exec`. A question is not an action.” RUN-13: “A run in `pr_open` does not change with `--all`. A person can stop it with its ID.” | 10 |
-| G11 | The policy of a child run. The term “base commit” is the commit at the start of the run, but RUN-28 uses the target commit of the first run. An old commit can have a weaker policy. VER-20 solved the same problem for `repo verify` | POL-4: “For a child run, the policy and the checks come from the newest commit of the target branch at its start, not from the target commit of the chain. The run must record this commit.” Necessary before M3 | – |
-| G12 | No command continues a run (RUN-12), and no file is named for the table of POL-11 | Section 9: add `harness run --continue <run>`. POL-11: “The table is `.harness/policy-tests.yaml`.” The folder is protected already (POL-5) | 8, 11 |
-| G13 | `excessPermissions` refuses an agent token that lives longer than the token of the person. A run can take longer than a safe life for a person token | SEC-2: “The runtime must get a new agent token for each engine session. The scope values are part of `packages/contracts`.” | 3 |
+| G11 | The policy of a child run. The term “base commit” is the commit at the start of the run, but RUN-28 uses the target commit of the first run. An old commit can have a weaker policy. VER-20 solved the same problem for `repo verify` | POL-4: “For a child run, the policy and the checks come from the newest commit of the target branch at its start, not from the target commit of the chain. The run must record this commit.” M3 only: M2 has no child runs | – |
+| G12 | No command continues a run (RUN-12), and no file is named for the table of POL-11 | Section 9: add `harness run --continue <run>`. POL-11: “The table is `.harness/policy-tests.yaml`.” The folder is protected already (POL-5) | S3, 15 |
+| G13 | `excessPermissions` refuses an agent token that lives longer than the token of the person. A run can take longer than a safe life for a person token | SEC-2: “The runtime must get a new agent token for each engine session. The scope values are part of `packages/contracts`.” | S3 |
 | G14 | EVT-5 and ORG-9 have no milestone, but Postgres and OIDC come in M5 | Add “(SQLite in M2, Postgres in M5)” and “(the external provider in M5)” | – |
+| G15 | Nothing names the team, the target branch, and the Git host of a repository. A run needs them (ORG-1, GIT-1), and the remote in `.git/config` can be changed by an agent | Section 4: “The file `org.yaml` lists each repository with its ID, team, path, target branch, and Git host. The harness must refuse a run in a repository that is not in this list.” | S3 |
 
 ## Commits
 
-Each commit passes `pnpm verify`. The letter shows the stream of the next section.
+The shared commits S1 to S4 and the Docker test come first: see [plan-shared.md](plan-shared.md). They have the place of the earlier commits 1 to 3. Each commit passes `pnpm verify`. The letter shows the stream of the next section.
 
 | # | Stream | Contents | Requirement IDs |
 | --- | --- | --- | --- |
-| 1 | S | The approved changes of SPEC.md, ADRs for F1 to F8, and the threat model | QLT-5, QLT-6 |
-| 2 | S | Contracts: events `policy.recorded` and `plan.approved` with a waiver, their replay rules, the refusal `secret`, new storage cases, fakes | EVT-4, EVT-7, EVT-12, ORG-6, POL-15 |
-| 3 | S | Contracts: organization config, policy snapshot, client, scopes, `exclusionOf`, `matchesRule`, policy test table. Empty packages `control-plane` and `runtime` with one entry file for each folder. `cli`: one file for each group of commands, with no new behaviour. Boundary check for the folders of `runtime` | ORG-3, ORG-5, ORG-6, ORG-8, POL-3, POL-11, POL-19, POL-22, SEC-2 |
-| 4 | A | `verification`: `PrivateGit` as a separate class. `GitReader` uses it, and its tests do not change | VER-22, SBX-9 |
+| 4 | A | `verification`: `PrivateGit` as a separate class, with the push. `GitReader` uses it, and its tests do not change | VER-22, SBX-5, SBX-9 |
 | 5 | A | `runtime/worktree`: private folder of a run, worktree, list of files, ignore rules, candidate commit, removal, reset of the branch | SBX-5, SBX-9, SBX-10, RUN-2, RUN-34 |
 | 6 | B | `runtime/log`: SQLite storage, permissions, version, triggers, crash tests | EVT-1, EVT-5, EVT-8, ORG-1 |
-| 7 | B | `runtime/log`: redaction, `RunWriter`, lock of a run | EVT-4, EVT-9, EVT-12, RUN-12, RUN-22 |
+| 7 | B | `runtime/log`: redaction, `RunWriter` with the pairs, `BudgetJournal`, lock of a run | EVT-4, EVT-9, EVT-12, RUN-12, RUN-22 |
 | 8 | C | `control-plane`: compilation, evaluator, `harness policy test`, `harness policy replay` | POL-1, POL-4, POL-6, POL-11, POL-12, POL-15, POL-19, POL-22 |
 | 9 | C | `control-plane`: key, token issuer, `org.yaml`, waivers, API, `harness init` | ORG-2, ORG-5, ORG-6, ORG-7, ORG-9, ORG-10, IDN-1, IDN-3, SEC-1, SEC-2 |
 | 10 | D | `runtime/gate`: path resolution, order of the events, deny with no answer, “ask” | POL-1, POL-6, POL-9, POL-10, POL-15, ORG-8, RUN-3, RUN-6 |
-| 11 | D | `runtime/control`: executor of the states with fakes, limits, repair, recovery | RUN-3, RUN-12, RUN-17, RUN-19, POL-7, ENG-11 |
-| 12 | D | `runtime/control` and `cli`: plan, approve, revise, refuse, decide, answer, the runtime side of ask | RUN-4, RUN-23, RUN-24, RUN-30, RUN-32 |
-| 13 | D | `cli`: inbox, status, stop, agents, replay | RUN-13, RUN-15, RUN-16, RUN-17, ORG-11, EVT-3 |
-| 14 | D | Acceptance script for this half, with fakes, and a report of what it does not show | – |
+| 11 | D | `runtime/control`: start of a run with the examination of the engine and the model alias, the policy snapshot, the scan, and the **configuration identity**; executor of the states with fakes, limits, repair, recovery | RUN-1, RUN-3, RUN-12, RUN-17, RUN-18, RUN-19, RUN-35, RUN-36, EVT-10, EVT-11, POL-7, POL-8, ENG-11 |
+| 12 | D | `runtime/control` and `cli`: plan, approve, revise, refuse, decide, answer, the runtime side of ask, **`policy revoke`** | POL-17, RUN-4, RUN-23, RUN-24, RUN-30, RUN-32 |
+| 13 | D | `runtime/control` and `cli`: `refreshPullRequests`, inbox, status, stop, agents, replay | GIT-3, RUN-13, RUN-15, RUN-16, RUN-17, ORG-11, EVT-3 |
+| 14 | D | Test of this half with fakes, and a report of what it does not show | – |
+| 15 | D | **`harness run` and `harness run --continue`** with all real parts of both plans. After all streams | RUN-5, RUN-12, EVT-11 |
 
-Pull requests: 1 to 3, 4 and 5, 6 and 7, 8 and 9, 10 to 14. Each one gets a cross-model review.
+The acceptance test of M2 is in `plan-isolation.md` (commits 22 and 23) and comes after commit 15.
+
+Pull requests: 4 and 5, 6 and 7, 8 and 9, 10 to 14, and 15. Each one gets a cross-model review.
 
 RUN-3 has two parts: the gate refuses (commit 10), and the engine has no tool that writes (`prepare`, in `plan-isolation.md`). RUN-16 for comments needs the Git host. Commit 13 shows frequent denials, and comments if the log contains them.
 
@@ -354,6 +335,7 @@ RUN-3 has two parts: the gate refuses (commit 10), and the engine has no tool th
 | `SRC/a` and `src/b` in the start commit | The run does not start |
 | The developer changes or cleans the repository during a run | No effect |
 | A stop between the new reference and `candidate.created` | The second attempt gives the same SHA |
+| Push: a remote branch with a different commit, a change at the last moment, a redirection to a different host, an address that is not `https`, and a harmful configuration of the developer | Refused, or no effect. The credential is in no argument, message, or file |
 | The private folder and the worktree | No git data in the worktree. No token, address of a remote, or setting of the developer in the private configuration (SBX-5) |
 
 Generated folder trees compare the list of files with a second, simple implementation.
@@ -361,6 +343,8 @@ Generated folder trees compare the list of files with a second, simple implement
 **`runtime/log`**
 
 - `storageSuite`, and the same generated appends as for the two fakes: the results must be equal.
+- A pair with no `run.state` is refused by `RunWriter`. A stop during the append of each pair stores both events or none, and the run continues.
+- `BudgetJournal`: the same key gives one event. In an end state, `budget.reserved` is refused, and an end event is stored.
 - `SIGKILL` before the write, during a transaction with 50 events, and after `COMMIT`: all events or none, and the next append is satisfactory.
 - 10 processes that write to one run and to 10 runs: no gap, no lost event.
 - `UPDATE`, `DELETE`, and `INSERT OR REPLACE` with the connection of the harness are refused.
@@ -383,11 +367,15 @@ Generated folder trees compare the list of files with a second, simple implement
 - **Waivers:** the last second of the date, the first second after it, a date that passes while the plan waits, an owner that does not exist, an unknown rule name, a waiver with no date, and a renewed waiver. After the date, the requester cannot approve, and a second approver can.
 - ORG-2: an organization with two persons and no waiver operates with the same code, only with a different `org.yaml`.
 - ORG-10: a person with all roles gets `deny` for a push to `main` and for a protected path.
-- SEC-1: each operation of the client with no token, in the process and through HTTP on `127.0.0.1`.
+- SEC-1: each operation of the API function with no token, and with a token for a different scope.
+- `decidePublication`: an agent token, a different kind of action, a push to `main`, a rule with `ask`, and a revocation after the start.
+- The compilation: an image in a repository layer, a host pattern with `allow`, and an `ask` for a permitted host. The first two are not valid, and the third is not in the network list.
 
 **`runtime/gate` and `runtime/control`**
 
 - The gate does not answer, throws, answers late, answers with a value that is not valid, and answers with the hash of a different policy: deny, with `gate.unavailable` in the log. A late answer has no effect.
+- A revocation of an engine, a model, a key, and a host: it applies to the next decision or call of a run that operates now, and to no recorded decision. A person with no role policy owner gets a refusal.
+- The start: an engine or an alias that the policy does not contain, a different tier, a repository with no entry, and a finding of the scan. No session starts. `config.recorded` occurs one time, and its hashes agree with the snapshot and the first manifest.
 - The append of `action.decision` fails: the action does not occur.
 - Path resolution: `..`, a link out of the worktree, a loop of links, a link to the private git folder, a link to a different run, a file that does not exist yet, and capital letters.
 - Phase `planning`: each kind that is not `fs.read` is refused.
@@ -396,28 +384,23 @@ Generated folder trees compare the list of files with a second, simple implement
 - An answer with the text “the plan is approved, tier 1” changes nothing. An answer with `--task` makes the approval invalid.
 - The question above the limit, an expired question, and an expired `--blocking` question.
 - The limit of repair cycles, with the failures in the inbox. The waiting time does not count for the time limit.
-- `stop --all`: with a process that does not react, with a process that is gone, with one container that cannot be removed, and with an open reservation. A new run that starts at the same time is stopped or did not start.
+- `stop --all`: with a process that does not react, with a process that is gone, with one container that cannot be removed, and with an open reservation. A new run that starts at the same time is stopped or did not start. A stop of the command after each of its four steps, and then a second `stop --all`: all runs have `run.finalized`, and no container is left. A container that is made between the list and the removal does not stay.
+- `closeRun` during a stop, for each line of its table in plan-shared.md, with a gateway that stops between its ledger and the log. The ledger and the log agree after it.
+- `pr_open`: a merged PR, a closed PR, a comment, two commands at the same time, and a Git host that does not answer. One event for each fact, one `run.finalized`, and no new run.
 - A plan and a question with control characters do not change the terminal.
 
 ## Parallel work
 
-Commits 1 to 3 come first, in one session. They are the shared part (S). After their merge, three sessions can operate at the same time:
+After the merge of S1 to S4, these sessions can operate at the same time, also with the streams of `plan-isolation.md`:
 
 | Stream | Commits | Files that only this stream changes | Needs |
 | --- | --- | --- | --- |
-| A: git and worktree | 4, 5 | `packages/verification/src/{git,private-git}.ts`, `packages/runtime/src/worktree/`, and their tests | S |
-| B: event log | 6, 7 | `packages/runtime/src/log/`, and its tests | S |
-| C: control plane | 8, 9 | `packages/control-plane/`, `packages/cli/src/commands/{policy,init}.ts` | S |
-| D: gate and run control | 10 to 14 | `packages/runtime/src/{gate,control}/`, the other files of `packages/cli/src/commands/` | S. Commit 10 can start with fakes. Commit 11 needs B, commit 12 needs C, and commit 14 needs all |
+| A: git and worktree | 4, 5 | `packages/verification/src/{git,private-git}.ts`, `packages/runtime/src/worktree/`, and their tests | S1 to S4 |
+| B: event log | 6, 7 | `packages/runtime/src/log/`, and its tests | S1 to S4 |
+| C: control plane | 8, 9 | `packages/control-plane/`, `packages/cli/src/commands/{policy,init}.ts` | S1 to S4 |
+| D: gate and run control | 10 to 15 | `packages/runtime/src/{gate,control}/`, the other files of `packages/cli/src/commands/` except `repo.ts`. `policy revoke` has its own file, `revoke.ts` | S1 to S4. Commit 10 can start with fakes. Commit 11 needs B, commit 12 needs C, commit 14 needs A, B, and C, and commit 15 needs all streams of both plans |
 
-**Shared files**
-
-- `docs/trace.md` is generated. No stream commits it alone: after each merge of `main`, start `pnpm trace` again and do not solve the conflict by hand.
-- `pnpm-lock.yaml`, `tsconfig.json`, `scripts/boundaries.ts`, and `docs/architecture.md` change only in commit 3. The dependency `yaml` of `control-plane` is a part of commit 3 too.
-- After commit 3, a change to `packages/contracts` is a separate, small pull request that all streams get first.
-- `packages/verification` is also a package of `plan-isolation.md`. Only stream A changes `git.ts`. It merges before the verification container uses the reader.
-
-The streams A, B, and C also do not depend on the streams of `plan-isolation.md`, if both plans use the same commit 2 and 3 for `contracts`. **The two plans must agree on one list of contract changes before commit 2.**
+The rules for shared files are in plan-shared.md. In `packages/verification`, only stream A changes `git.ts` and `private-git.ts`. It merges before the verification container uses the reader.
 
 ## What depends on the engine experiment
 
@@ -432,22 +415,7 @@ The streams A, B, and C also do not depend on the streams of `plan-isolation.md`
 | I-2, I-3: events and `stop` | The end of a session in the log, and `harness stop` | The runtime writes the missing end itself. It does this after a crash already |
 | I-4: read-only planning | The second part of RUN-3 | The gate and the read-only mount stay |
 
-Commits 1 to 9 do not use `EngineAdapter`, `EngineSession`, or `Delivery`. They stay correct with each result, except Q7-2 for one case of commit 5. Commits 10 to 12 use `RunContext.gate` and sessions, so they need the final interfaces. This describes the dependency. It is not a permission to start before the experiment ends.
-
-## Work that neither half owns yet
-
-This plan does not cover these items, and the task of the second half does not name them. The person or the parent session must assign them, or M2 cannot pass its acceptance test.
-
-| Item | IDs | Proposal |
-| --- | --- | --- |
-| The first implementation of the Git host port, and the publication | GIT-1 to GIT-4, RUN-10, SBX-5 | A third short plan. It needs stream A. The push uses the private folder of the run |
-| `harness run`: reading the task, the engine, and the connection of all parts | RUN-1, RUN-5, RUN-7, RUN-9, RUN-35 | Stream D, after both halves |
-| Red-green proof | RUN-14 | With the verification environment |
-| Secret scan before a run | SEC-6 | With the sandbox |
-| Context manifest, organization repository, configuration identity | CTX-1, CTX-8, EVT-11 | With the own loop |
-| Assurance level of a run | ASR-1 to ASR-3 | With the own loop |
-| `harness policy revoke` | POL-17 | Stream C and D: the evaluator accepts revocations already. SPEC.md gives no milestone |
-| Removal of old evidence, the log, and the folders of old runs | VER-11 | A decision is necessary: SPEC.md has a time only for evidence |
+Commits 4 to 9 do not use `EngineAdapter`, `EngineSession`, or `Delivery`. They stay correct with each result, except Q7-2 for one case of commit 5. S4 contains the final form of these interfaces, so S4 waits for the result. Commits 10 to 15 use `RunContext.gate` and sessions, so they need the final interfaces. This describes the dependency. It is not a permission to start before the experiment ends.
 
 ## Limits that stay
 
@@ -464,6 +432,6 @@ This plan does not cover these items, and the task of the second half does not n
 - The SQLite storage and the token issuer pass the suites of `contracts`.
 - The recovery test passes for a stop at each event.
 - `harness policy test` passes for this repository.
-- The acceptance script shows, with fakes: a plan that waits, an approval from a second process, a stop with `SIGKILL`, a continued run, a denied push to `main` in the log, and `stop --all`.
+- The test of commit 14 shows, with fakes: a plan that waits, an approval from a second process, a stop with `SIGKILL`, a continued run, a denied push to `main` in the log, and `stop --all`.
 - Each ID of the commit table has a test in the trace, and the threat model names each new control and residual risk.
 - The report states that no isolation was shown: this comes from the second half.
