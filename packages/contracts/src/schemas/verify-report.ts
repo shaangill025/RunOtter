@@ -54,7 +54,8 @@ const zReport = z.strictObject({
   accepted: z.strictObject({ decision_ref: zText, necessary: z.boolean() }).optional(),
   execution: z.strictObject({ environment: z.literal("host"), basis: z.enum(EXECUTION_BASES), path: z.array(zText), variables: z.array(zText) }).optional(),
   commands: z.array(zCommandResult),
-  evidence: z.array(z.strictObject({ id: zId, origin: z.enum(["harness", "candidate"]), environment: z.enum(["none", "container", "host"]) })),
+  /** `name` is the path of a file that a verify script wrote. */
+  evidence: z.array(z.strictObject({ id: zId, name: zText.optional(), origin: z.enum(["harness", "candidate"]), environment: z.enum(["none", "container", "host"]) })),
   limits: z.array(zText).min(1),
   result: z.enum(["passed", "failed", "decision-required", "not-executed", "candidate-checks-passed"]),
   exit_code: zCount,

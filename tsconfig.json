@@ -3,6 +3,8 @@
   "references": [
     { "path": "packages/contracts/src" },
     { "path": "packages/contracts/testing" },
-    { "path": "packages/contracts/test" }
+    { "path": "packages/contracts/test" },
+    { "path": "packages/verification/src" },
+    { "path": "packages/verification/test" }
   ]
 }
