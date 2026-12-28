@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { Redactor } from "../../src/log/redaction.ts";
 import { openStorage } from "../../src/log/storage.ts";
 import { manyEvents } from "./child.ts";
 import { newFile } from "./files.ts";
@@ -7,10 +8,11 @@ import { startChild } from "./processes.ts";
 const seqs = (events: readonly unknown[]) => events.map((e) => (e as { envelope: { seq: number } }).envelope.seq);
 const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
-describe("a process that stops", () => {
+// Real processes start slowly on a computer with other work.
+describe("a process that stops", { timeout: 60_000 }, () => {
   const prepare = async () => {
     const file = newFile();
-    const storage = openStorage(file);
+    const storage = openStorage(file, new Redactor());
     await storage.append(manyEvents("0042", 0).events);
     storage.close();
     return file;
@@ -23,7 +25,7 @@ describe("a process that stops", () => {
       const end = await startChild("stop-append", file, point).ended;
       expect([point, end.signal, end.errors]).toEqual([point, "SIGKILL", ""]);
       expect(end.lines).toEqual(point === "after" ? ['{"ok":true,"repeated":false}'] : []);
-      const storage = openStorage(file);
+      const storage = openStorage(file, new Redactor());
       expect(seqs(await storage.readRun("my-co", "0042"))).toEqual(upTo(expected));
       expect(await storage.append(manyEvents("0042", 51).events.slice(expected))).toEqual({ ok: true, repeated: false });
       storage.close();
@@ -38,7 +40,7 @@ describe("a process that stops", () => {
       await new Promise((done) => setTimeout(done, ms));
       child.process.kill("SIGKILL");
       const confirmed = Number((await child.ended).lines.at(-1)?.split(" ")[1]);
-      const storage = openStorage(file);
+      const storage = openStorage(file, new Redactor());
       const events = seqs(await storage.readRun("my-co", "0042"));
       storage.close();
       expect(events).toEqual(upTo(events.length));

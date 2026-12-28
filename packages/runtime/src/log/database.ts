@@ -39,6 +39,8 @@ const sqliteCode = (e: unknown): number | undefined =>
 const BUSY = 5;
 const CORRUPT = 11;
 const NOT_A_DATABASE = 26;
+/** A different process has the lock. */
+export const isBusy = (e: unknown): boolean => sqliteCode(e) === BUSY;
 
 const pragma = (db: DatabaseSync, name: string): unknown => Object.values(db.prepare(`PRAGMA ${name}`).get() ?? {})[0];
 const objectsOf = (db: DatabaseSync): string => JSON.stringify(db.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY name").all());

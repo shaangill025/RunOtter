@@ -14,11 +14,11 @@ export interface Child {
   readonly line: (start: string) => Promise<string>;
 }
 
-/** Starts a job of child.ts in a real process of its own. It never operates for more than 25 seconds. */
+/** Starts a job of child.ts in a real process of its own. It never operates for more than 50 seconds. */
 export function startChild(job: string, ...args: string[]): Child {
   const here = import.meta.dirname;
   const child = spawn(process.execPath, ["--import", join(here, "source-hooks.ts"), join(here, "child.ts"), job, ...args],
-    { stdio: ["ignore", "pipe", "pipe"], timeout: 25_000, killSignal: "SIGKILL" });
+    { stdio: ["ignore", "pipe", "pipe"], timeout: 50_000, killSignal: "SIGKILL" });
   let text = "";
   let errors = "";
   const waiting = new Set<() => void>();

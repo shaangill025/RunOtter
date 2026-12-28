@@ -1,9 +1,10 @@
-// @req EVT-1, EVT-5, EVT-8, ORG-1
+// @req EVT-1, EVT-4, EVT-5, EVT-8, ORG-1
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   type AppendRefusal, type AppendResult, type HarnessEvent, type StoragePort, canonicalJson, eventFormat, isPermittedAfterFinalized,
 } from "@harness/contracts";
 import { LogFileError, checkVersion, explain, openLogDatabase } from "./database.ts";
+import type { Redactor } from "./redaction.ts";
 
 /** Stops the transaction. Nothing of the append is stored. */
 class Refused extends Error {
@@ -24,12 +25,14 @@ interface Row { readonly event: HarnessEvent; readonly text: string }
 export class SqliteStorage implements StoragePort {
   readonly #db: DatabaseSync;
   readonly #file: string;
+  readonly #redactor: Redactor;
   readonly #sql: Record<"key" | "id" | "last" | "finalized" | "insert" | "run" | "runs" | "shared", StatementSync>;
 
   /** `db` comes from `openLogDatabase`. Use `openStorage`. */
-  constructor(db: DatabaseSync, file: string) {
+  constructor(db: DatabaseSync, file: string, redactor: Redactor) {
     this.#db = db;
     this.#file = file;
+    this.#redactor = redactor;
     this.#sql = {
       key: db.prepare("SELECT body FROM events WHERE org_id = ? AND ifnull(run_id, '') = ? AND idempotency_key = ?"),
       id: db.prepare("SELECT 1 FROM events WHERE org_id = ? AND event_id = ?"),
@@ -76,6 +79,8 @@ export class SqliteStorage implements StoragePort {
     });
     const scopeOf = ({ event: { envelope: v } }: Row) => JSON.stringify([v.org_id, v.scope === "run" ? v.run_id : null]);
     if (new Set(rows.map(scopeOf)).size > 1) throw new Refused("invalid");
+    // `RunWriter` hides the secrets. If one is here, a caller went around it, or the redaction failed.
+    if (rows.some((r) => this.#redactor.finds(r.event))) throw new Refused("secret");
     return rows;
   }
 
@@ -144,11 +149,11 @@ export class SqliteStorage implements StoragePort {
   }
 }
 
-/** Opens `log.db`. The caller closes it. */
-export function openStorage(file: string): SqliteStorage {
+/** Opens `log.db`. The caller closes it. `redactor` is the one of `EventLog`, so both know the same values. */
+export function openStorage(file: string, redactor: Redactor): SqliteStorage {
   const db = openLogDatabase(file);
   try {
-    return new SqliteStorage(db, file);
+    return new SqliteStorage(db, file, redactor);
   } catch (e) {
     db.close();
     throw e;

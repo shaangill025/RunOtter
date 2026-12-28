@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { type StoragePort, rebuildRun } from "@harness/contracts";
 import { EventListStorage, HISTORIES, RunLog, runSuite, storageSuite } from "@harness/contracts/testing";
 import { DATABASE_VERSION, createLogFile, openLogDatabase } from "../../src/log/database.ts";
+import { Redactor } from "../../src/log/redaction.ts";
 import { SqliteStorage, openStorage } from "../../src/log/storage.ts";
 import { manyEvents } from "./child.ts";
 import { fastStorage, newFile } from "./files.ts";
@@ -52,10 +53,10 @@ describe("the event log in SQLite", () => {
   it("EVT-9 a new process builds the state from the file", async () => {
     const file = newFile();
     const { events } = HISTORIES.awaiting_decision().log;
-    const first = openStorage(file);
+    const first = openStorage(file, new Redactor());
     await first.append(events);
     first.close();
-    const second = openStorage(file);
+    const second = openStorage(file, new Redactor());
     expect(rebuildRun(await second.readRun("my-co", "0042"))).toEqual(rebuildRun(events));
     second.close();
   });
@@ -63,7 +64,7 @@ describe("the event log in SQLite", () => {
   it("ORG-1 each row contains the organization, the team, and the run of its event", async () => {
     const file = newFile();
     const db = openLogDatabase(file);
-    await new SqliteStorage(db, file).append(new RunLog("0042", "other-co").created().events);
+    await new SqliteStorage(db, file, new Redactor()).append(new RunLog("0042", "other-co").created().events);
     expect(db.prepare("SELECT org_id, team_id, run_id, seq FROM events").all().map((r) => ({ ...r })))
       .toEqual([{ org_id: "other-co", team_id: "core", run_id: "0042", seq: 1 }]);
     db.close();
@@ -79,7 +80,7 @@ describe("a stored event does not change", () => {
   ])("EVT-1 refuses %s", async (_name, sql) => {
     const file = newFile();
     const db = openLogDatabase(file);
-    const storage = new SqliteStorage(db, file);
+    const storage = new SqliteStorage(db, file, new Redactor());
     await storage.append(manyEvents("0042", 2).events);
     const before = await storage.readRun("my-co", "0042");
     expect(() => { db.exec(sql); }).toThrow("append-only");
@@ -96,7 +97,7 @@ describe("a stored event does not change", () => {
       const db = openLogDatabase(file);
       db.exec(change);
       db.close();
-      expect(() => openStorage(file)).toThrow("not the ones of this version");
+      expect(() => openStorage(file, new Redactor())).toThrow("not the ones of this version");
     }
   });
 });
@@ -104,7 +105,7 @@ describe("a stored event does not change", () => {
 describe("a file that the harness cannot use", () => {
   async function sample(): Promise<string> {
     const file = newFile();
-    const storage = openStorage(file);
+    const storage = openStorage(file, new Redactor());
     await storage.append(manyEvents("0042", 40).events);
     storage.close();
     return file;
@@ -129,7 +130,7 @@ describe("a file that the harness cannot use", () => {
     const file = await sample();
     damage(file);
     const [bytes, names] = [readFileSync(file), readdirSync(dirname(file))];
-    expect(() => openStorage(file)).toThrow(message);
+    expect(() => openStorage(file, new Redactor())).toThrow(message);
     expect(readFileSync(file).equals(bytes)).toBe(true);
     expect(readdirSync(dirname(file))).toEqual(names);
   });
@@ -146,14 +147,14 @@ describe("a file that the harness cannot use", () => {
     const bytes = () => ["", "-wal"].map((end) => readFileSync(`${copy}${end}`).toString("base64"));
     const before = bytes();
     expect(before[1]).not.toBe("");
-    expect(() => openStorage(copy)).toThrow("Use a newer harness");
+    expect(() => openStorage(copy, new Redactor())).toThrow("Use a newer harness");
     expect(bytes()).toEqual(before);
   });
 
   it("EVT-1 a process that makes the file too late does not replace a log with events", async () => {
     const file = await sample();
     createLogFile(file);
-    const storage = openStorage(file);
+    const storage = openStorage(file, new Redactor());
     expect(await storage.readRun("my-co", "0042")).toHaveLength(41);
     storage.close();
     expect(readdirSync(dirname(file))).toEqual(["log.db"]);
@@ -163,23 +164,23 @@ describe("a file that the harness cannot use", () => {
     const file = await sample();
     const other = join(dirname(file), "other.db");
     symlinkSync(file, other);
-    expect(() => openStorage(other)).toThrow("A link is not permitted");
+    expect(() => openStorage(other, new Redactor())).toThrow("A link is not permitted");
     symlinkSync(file, `${file}-wal`);
-    expect(() => openStorage(file)).toThrow("A link is not permitted");
+    expect(() => openStorage(file, new Redactor())).toThrow("A link is not permitted");
     const folder = newFile();
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    expect(() => openStorage(folder)).toThrow("not a normal file");
+    expect(() => openStorage(folder, new Redactor())).toThrow("not a normal file");
     const alone = newFile();
     mkdirSync(dirname(alone), { mode: 0o700 });
     writeFileSync(`${alone}-wal`, "x", { mode: 0o600 });
-    expect(() => openStorage(alone)).toThrow("removed or moved");
+    expect(() => openStorage(alone, new Redactor())).toThrow("removed or moved");
     expect(existsSync(alone)).toBe(false);
-    expect(() => openStorage("log.db")).toThrow("absolute");
+    expect(() => openStorage("log.db", new Redactor())).toThrow("absolute");
   });
 
   it("EVT-5 the files have the mode 0600 and a new folder has the mode 0700", async () => {
     const file = newFile();
-    const storage = openStorage(file);
+    const storage = openStorage(file, new Redactor());
     await storage.append(manyEvents("0042", 1).events);
     expect(readdirSync(dirname(file)).sort()).toEqual(["log.db", "log.db-shm", "log.db-wal"]);
     for (const n of readdirSync(dirname(file))) expect(statSync(join(dirname(file), n)).mode & 0o777).toBe(0o600);
@@ -189,13 +190,13 @@ describe("a file that the harness cannot use", () => {
 
   it("EVT-1 opens the files of a process that stopped, also if only the WAL file has the events", async () => {
     const file = newFile();
-    const storage = openStorage(file);
+    const storage = openStorage(file, new Redactor());
     await storage.append(manyEvents("0042", 40).events);
     const copy = newFile();
     mkdirSync(dirname(copy), { mode: 0o700 });
     for (const end of ["", "-wal"]) copyFileSync(`${file}${end}`, `${copy}${end}`);
     storage.close();
-    const second = openStorage(copy);
+    const second = openStorage(copy, new Redactor());
     expect(seqs(await second.readRun("my-co", "0042"))).toEqual(upTo(41));
     second.close();
   });
@@ -203,7 +204,7 @@ describe("a file that the harness cannot use", () => {
   it("EVT-1 a full disk stores none of the events, and the log continues to operate", async () => {
     const file = newFile();
     const db = openLogDatabase(file);
-    const storage = new SqliteStorage(db, file);
+    const storage = new SqliteStorage(db, file, new Redactor());
     const { events } = manyEvents("0042", 200);
     await storage.append(events.slice(0, 1));
     db.exec("PRAGMA max_page_count = 20");
@@ -216,7 +217,7 @@ describe("a file that the harness cannot use", () => {
 
   it("EVT-5 a newer harness that changes the version of an open log stops the next append", async () => {
     const file = await sample();
-    const storage = openStorage(file);
+    const storage = openStorage(file, new Redactor());
     change(file, `PRAGMA user_version = ${DATABASE_VERSION + 1}`);
     await expect(storage.append(new RunLog("0043").created().events)).rejects.toThrow("Use a newer harness");
     expect(await storage.listRuns("my-co")).toEqual(["0042"]);
@@ -227,7 +228,7 @@ describe("a file that the harness cannot use", () => {
     const file = newFile();
     const db = openLogDatabase(file);
     db.exec("INSERT INTO events (org_id, team_id, run_id, seq, event_id, type, body) VALUES ('my-co', 'core', '0042', 1, 'e', 'run.state', 'private text')");
-    const storage = new SqliteStorage(db, file);
+    const storage = new SqliteStorage(db, file, new Redactor());
     await expect(storage.readRun("my-co", "0042")).rejects.toThrow(/is damaged: an event is not JSON data$/);
     storage.close();
   });

@@ -3,7 +3,11 @@ import { writeSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { RunLog, hash } from "@harness/contracts/testing";
 import { openLogDatabase } from "../../src/log/database.ts";
-import { SqliteStorage } from "../../src/log/storage.ts";
+import { lockRun } from "../../src/log/lock.ts";
+import { Redactor } from "../../src/log/redaction.ts";
+import { SqliteStorage, openStorage } from "../../src/log/storage.ts";
+import { EventLog } from "../../src/log/writer.ts";
+import { PAIRS } from "./pairs.ts";
 
 const say = (text: string) => { writeSync(1, `${text}\n`); };
 const die = (): never => {
@@ -26,15 +30,45 @@ const jobs: Record<string, (file: string, ...args: string[]) => Promise<void>> =
   /** 50 events in one append, and a stop at a selected point. */
   "stop-append": async (file, point = "") => {
     const db = openLogDatabase(file);
-    const storage = new SqliteStorage(db, file);
+    const storage = new SqliteStorage(db, file, new Redactor());
     if (point === "before") die();
     if (point !== "after") dieAt(db, Number(point));
     say(JSON.stringify(await storage.append(manyEvents("0042", 50).events.slice(1))));
     die();
   },
+  /** One pair with the writer, and a stop after its row with the number `at`. */
+  "stop-pair": async (file, name = "", at = "") => {
+    const db = openLogDatabase(file);
+    const redactor = new Redactor();
+    dieAt(db, Number(at));
+    const log = new EventLog({ storage: new SqliteStorage(db, file, redactor), redactor, org_id: "my-co" });
+    say(JSON.stringify(await log.run("0042").append("pair", () => PAIRS[name]?.().events ?? [])));
+  },
+  /** Commands of one run at the same time. A command that lost five times is given again, as a person does. */
+  "parallel-write": async (file, name = "", count = "0") => {
+    const redactor = new Redactor();
+    const storage = openStorage(file, redactor);
+    const run = new EventLog({ storage, redactor, org_id: "my-co" }).run("0042");
+    for (let i = 0; i < Number(count); i++) {
+      for (;;) {
+        const r = await run.append(`${name}-${i}`, () => [{ type: "action.completed", payload: { action_digest: hash(name), duration_ms: i } }]);
+        if (r.ok) break;
+        if (r.reason !== "contention") throw new Error(r.reason);
+      }
+      // The same key a second time has no effect.
+      const again = await run.append(`${name}-${i}`, () => { throw new Error("a repeated operation decides again"); });
+      say(`${name}-${i} ${String(again.ok && again.repeated)}`);
+    }
+    storage.close();
+  },
+  /** Holds the lock of a run until the parent stops the process. */
+  lock: async (file) => {
+    say(lockRun(file) === undefined ? "refused" : "locked");
+    await new Promise((done) => setTimeout(done, 50_000));
+  },
   /** Appends of 20 events with no end. The parent stops the process at a time that nobody selected. */
   "append-always": async (file) => {
-    const storage = new SqliteStorage(openLogDatabase(file), file);
+    const storage = openStorage(file, new Redactor());
     const log = manyEvents("0042", 0);
     for (;;) {
       for (let i = 0; i < 20; i++) log.add("action.completed", { action_digest: hash("a"), duration_ms: i });
@@ -45,7 +79,7 @@ const jobs: Record<string, (file: string, ...args: string[]) => Promise<void>> =
   },
   /** Writes to a run that all processes use, and to its own run. */
   "parallel-append": async (file, name = "", count = "0") => {
-    const storage = new SqliteStorage(openLogDatabase(file), file);
+    const storage = openStorage(file, new Redactor());
     const own = new RunLog(name).created();
     await storage.append(own.events);
     for (let i = 0; i < Number(count); i++) {
