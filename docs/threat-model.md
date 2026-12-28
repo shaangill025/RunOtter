@@ -1,6 +1,6 @@
 # Threat model
 
-Status: final for M0. Examine it again before M1 and M2. Each control names its requirement (QLT-6).
+Status: M0, with the requirements for R1, R2, and R5. Examine it again before M1 and M2. Each control names its requirement (QLT-6).
 The column "From" gives the milestone where the control starts to operate. A contract in M0 makes a control possible. It does not apply the control.
 
 ## Assets
@@ -43,8 +43,8 @@ The column "From" gives the milestone where the control starts to operate. A con
 | T9 | A path changes between the decision and the operation | A2, B1 | The sandbox applies the limits itself | POL-16, SBX-6 | M2 |
 | T10 | The agent changes the policy, the checks, or CI | A3, B1 | Protected paths, read-only mount, diff guard, policy from the base commit | POL-4, POL-5, RUN-8, SBX-2 | M1, M2 |
 | T11 | A shell command has effects that the gate does not see | A1, A6, B1 | The sandbox limits files, network, and processes | POL-16, ASR-6, SBX-6 | M2 |
-| T12 | The agent changes git data in its worktree, and git on the host executes a command | A6, B3 | **Open.** SPEC.md has no requirement for this. See R1 | SBX-2 (partial) | Before M2 |
-| T13 | Candidate code changes the result or the evidence during verification | A4, B2 | Separate container, checks from the base commit. **Partial**: see R2 | VER-1, VER-2, VER-4 | M1, M2 |
+| T12 | The agent changes git data in its worktree, and git on the host executes a command | A6, B3 | Git data in a private folder that the container does not mount. Git never searches the worktree: it gets only contents and a list. In M1, `repo verify` reads only objects | SBX-9, SBX-10, VER-22, POL-22 | M1, M2 |
+| T13 | Candidate code changes the result or the evidence during verification | A4, B2 | Separate container, checks from the base commit, results recorded from outside, and an origin for each evidence item. **Partial**: see R2 | VER-1, VER-2, VER-4, VER-12, VER-13, VER-14 | M1, M2 |
 | T14 | The approved plan is not the plan that the person read | A1 | The approval names the plan ID and the event records its hash | RUN-31, RUN-32 | M2 |
 | T15 | An old decision is used for a different or later action | A1 | A decision applies to one digest, one actor, one run, and it expires | RUN-6, RUN-29, RUN-30 | M2 |
 | T16 | An agent approves work or starts runs in a loop | A1, A5 | An agent has no approver role; agent events start no run; depth limit | IDN-2, RUN-26, RUN-27, ORG-10 | M2, M3 |
@@ -84,9 +84,9 @@ M0 has contracts and fakes only. Nothing in M0 stops a real agent. The table sho
 
 | ID | Risk | Necessary before |
 | --- | --- | --- |
-| R1 | **Git on the host.** A test showed that an agent that replaces `.git` in its worktree can make a later `git status` on the host execute a command. The runtime must not start git on data that an agent can write. SPEC.md needs a requirement | M2 |
-| R2 | **Candidate code in the verification container.** The code can write evidence or end with code 0. The result and the evidence must be made outside the container that executes candidate code. SPEC.md needs a requirement | M1 for the design, M2 for the container |
+| R1 | **Git on the host.** Tests showed that a replaced `.git` or a nested repository can make git on the host execute a command. Safer git options do not prevent this, and a search for the name `.git` does not find `.GIT` on macOS. SBX-9, SBX-10, and VER-22 are the control. They are not implemented. The risk that remains: a person or a different tool uses git in a folder that an agent changed | M1 for `repo verify`, M2 for runs |
+| R2 | **Candidate code in the verification container.** A test showed that the code can write a proof and end with code 0, and that `node --test` then reports success. VER-12 and VER-13 make this visible, but do not prevent it: a unit test imports the changed code, so its result always has the origin `candidate`. A person must examine it | M2 |
 | R3 | **Permitted hosts.** An allowlist by host name does not stop a push to a different account on `github.com` | M2 |
 | R4 | **Local owner.** On one computer, the owner of the files can change the log. The digest shows a change only if a copy of it is somewhere else | M5 |
-| R5 | **M1 has no sandbox.** `harness repo verify` executes candidate code before the container of M2 exists | M1 |
+| R5 | **M1 has no sandbox.** `harness repo verify` executes candidate code before the container of M2 exists. VER-14 needs an argument with the full SHA, so this does not occur by accident. It does not stop an agent that has a shell on the host: the agent can give the argument | M2 |
 | R6 | **Pattern exclusions.** A list of names does not find each credential. The secret scan (SEC-6) is necessary too | M2 |

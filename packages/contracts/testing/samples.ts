@@ -97,7 +97,7 @@ export const makeVerification = (runId: string, over: Partial<Extract<PendingDec
 export const makeEvidence = (runId: string, over: Partial<EvidenceItem> = {}): EvidenceItem => ({
   schema_version: 1, id: "ev-1", org_id: "my-co", scope: "run", team_id: "core", run_id: runId,
   candidate_sha: commit("candidate"), content_hash: hash("report"), size_bytes: 10, media_type: "text/plain",
-  criterion: 0, created_at: at(1), ...over,
+  origin: "candidate", environment: "container", criterion: 0, created_at: at(1), ...over,
 });
 
 /** Makes the events of one run in the correct order: it gives the sequence numbers, times, and hashes. */
