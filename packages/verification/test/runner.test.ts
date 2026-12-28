@@ -96,11 +96,55 @@ describe("the secret patterns", () => {
     for (const path of ["docs/sk-translation-guide-for-users.md", "src/sk-locale_messages_for_the_invoice.ts"]) expect(hideSecrets(Buffer.from(path)).toString()).toBe(path);
   });
 
-  it("VER-11 the time for a long text with many starts of a key stays small", () => {
-    const text = "sk-".repeat(300_000);
+  // The limits are generous for a slow computer. If the time grows with the square of the length, 4 MiB needs hours.
+  const SIZE = 4 * 1024 * 1024;
+  const fill = (part: string, size = SIZE) => part.repeat(Math.ceil(size / part.length));
+  const hideIn = (text: string, values: string[] = []) => {
     const start = performance.now();
-    expect(hideSecrets(Buffer.from(text)).toString()).toBe(text);
-    expect(performance.now() - start).toBeLessThan(5000);
+    const result = hideSecrets(Buffer.from(text), values).toString();
+    expect(performance.now() - start).toBeLessThan(15_000);
+    return result;
+  };
+
+  it.each<[string, (f: (part: string) => string) => string]>([
+    ["starts of a private key", (f) => f("-----BEGIN ")], ["one start of a private key", (f) => `-----BEGIN ${f("PRIVATE KEY")}`],
+    ["starts of a cloud key", (f) => f("-AKIA")], ["starts of a GitHub key", (f) => f("-ghp_-github_pat_")], ["starts of short keys", (f) => f("glpat-.xoxb-.npm_-AIza.")],
+    ["starts of an sk- key", (f) => f("sk-")], ["small letters after sk-", (f) => f(`sk-${"a".repeat(195)} `)], ["starts of a payment key", (f) => f("-sk_live_")],
+    ["starts of a web token", (f) => f("-eyJ")], ["starts of a web token and a point", (f) => `${f("-eyJaaaaaaaaa")}.a`], ["points", (f) => f("eyJ.")],
+    ["a user in an address", (f) => `https://${f("a")}`], ["a password with no end", (f) => `https://u:${f("a:")}`], ["starts of an address", (f) => f("a://b:")], ["a long scheme", (f) => `${f("a-")}://u:p`],
+    ["spaces", (f) => f(" ")], ["spaces after bearer", (f) => `authorization: bearer${f(" ")}`], ["spaces before the colon", (f) => `authorization${f(" ")}x`],
+    ["spaces before bearer", (f) => `authorization:${f(" ")}bearer x`], ["starts of a header", (f) => f("authorization ")],
+  ])("VER-11 a long hostile text needs only a short time: %s", (_, make) => {
+    // The short text is first, so that a slow pattern makes the test fail and not wait for hours.
+    const short = make((part) => fill(part, 100_000));
+    const start = performance.now();
+    hideSecrets(Buffer.from(short));
+    expect(performance.now() - start).toBeLessThan(1000);
+    const text = make((part) => fill(part));
+    expect(hideIn(text) === text).toBe(true);
+  });
+
+  it("VER-11 the search for a given value needs only a short time", () => {
+    for (const value of [`b${"a".repeat(63)}`, `${"a".repeat(63)}b`, `${"ab".repeat(100)}c`]) for (const text of [fill("a"), fill("ab")]) expect(hideIn(text, [value]) === text).toBe(true);
+  });
+
+  it("VER-11 hides the full text of a very long secret", () => {
+    // The evidence file of a check can have 20 MiB.
+    const long = fill("aB3x", 20 * 1024 * 1024);
+    for (const start of [["ghp", "_"], ["github", "_pat_"], ["glpat", "-"], ["xoxb", "-"], ["npm", "_"], ["AI", "za"], ["sk", "-"], ["sk", "-ant-"], ["sk", "_live_"], ["-----BEGIN PRIVATE", " KEY-----\n"]])
+      expect(hideIn(`a ${start.join("")}${long}`) === "a [secret hidden]").toBe(true);
+    expect(hideIn(`a ${join2("sk", "-", fill("small-", 20 * 1024 * 1024), "7")} b`) === "a [secret hidden] b").toBe(true);
+    for (const parts of [[long, "a".repeat(8), "b".repeat(8)], ["a".repeat(8), long, "b".repeat(8)], ["a".repeat(8), "b".repeat(8), long]])
+      expect(hideIn(`a x-${join2("ey", "J", parts.join("."))} b`) === "a x-[secret hidden] b").toBe(true);
+    expect(hideIn(`https://me:${long}@example.com`) === "https://me:[secret hidden]@example.com").toBe(true);
+    for (const space of [" ", " \t\n", fill(" ")]) expect(hideIn(`authorization:${space}bearer${space}${long} b`) === `authorization:${space}bearer${space}[secret hidden] b`).toBe(true);
+  });
+
+  it("VER-11 hides each web token of a text with points", () => {
+    const token = join2("ey", "J", "hbGciOiJI", ".", "eyJzdWIiOiIx", ".", "c2lnbmF0dXJl");
+    expect(hideSecrets(Buffer.from(`log.${token}.${token}.txt`)).toString()).toBe("log.[secret hidden].[secret hidden].txt");
+    expect(hideSecrets(Buffer.from(`eyJa.${token}`)).toString()).toBe("eyJa.[secret hidden]");
+    for (const text of ["eyJhbGciOiJI.eyJzdWIiOiIx.short", "aeyJhbGciOiJI.abcdefgh.abcdefgh"]) expect(hideSecrets(Buffer.from(text)).toString()).toBe(text);
   });
 
   it("VER-11 hides a password in an address, an authorization header, and a given value, and keeps other bytes", () => {
