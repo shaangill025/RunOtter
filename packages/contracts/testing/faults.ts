@@ -19,6 +19,12 @@ export interface Fault {
     | { readonly type: "late"; readonly until: Promise<unknown> };
 }
 
+export interface WrapOptions<T> {
+  readonly sync?: readonly (keyof T & string)[];
+  readonly inside?: { readonly [K in keyof T]?: T[K] extends (...args: never[]) => infer R ? (answer: Awaited<R>) => Awaited<R> : never };
+}
+const isIterable = (v: unknown): v is AsyncIterable<unknown> => typeof v === "object" && v !== null && Symbol.asyncIterator in v;
+
 /**
  * One process with its ports. A test names the calls at which something occurs. All ports of `wrap` share the state,
  * so after a stop each of them refuses. For the next process, make a new `FaultyProcess` with the same ports.
@@ -34,41 +40,67 @@ export class FaultyProcess {
     this.#faults = faults;
   }
 
-  wrap<T extends object>(name: string, port: T): T {
+  /**
+   * `sync`: the methods with no promise, for example `start` of an engine. `inside`: wraps the object in an answer, for
+   * example an open session, so that its operations also stop with the process. An iterable is examined at each step,
+   * with the name of its property, for example `session.questions`.
+   */
+  wrap<T extends object>(name: string, port: T, { sync = [], inside = {} }: WrapOptions<T> = {}): T {
     return new Proxy(port, {
       get: (target, key) => {
         // The target is the receiver, so that a class with private fields operates.
         const value: unknown = Reflect.get(target, key, target);
-        if (typeof value !== "function" || typeof key === "symbol") return value;
-        return (...args: unknown[]) => this.#call(`${name}.${key}`, () => Reflect.apply(value, target, args) as unknown);
+        if (typeof key === "symbol") return value;
+        const at = `${name}.${key}`;
+        if (isIterable(value)) return this.#iterate(at, value);
+        if (typeof value !== "function") return value;
+        const map = (inside as Record<string, ((answer: unknown) => unknown) | undefined>)[key] ?? ((x: unknown) => x);
+        const next = (args: unknown[]) => Reflect.apply(value, target, args) as unknown;
+        if (!(sync as readonly string[]).includes(key)) return async (...args: unknown[]) => map(await this.#call(at, () => next(args)));
+        return (...args: unknown[]) => {
+          const effect = this.#begin(at);
+          if (effect?.type === "late") throw new Error(`${at} has no promise, so it cannot be late`);
+          if (effect !== undefined && effect.type !== "stop-after") return this.#instead(at, effect);
+          const answer = map(next(args));
+          return effect === undefined ? answer : this.#stop(at);
+        };
       },
     });
   }
 
-  async #call(at: string, next: () => unknown): Promise<unknown> {
+  async *#iterate(at: string, values: AsyncIterable<unknown>): AsyncGenerator {
+    const iterator = values[Symbol.asyncIterator]();
+    for (;;) {
+      const r = (await this.#call(at, () => iterator.next())) as IteratorResult<unknown>;
+      if (r.done === true) return;
+      yield r.value;
+    }
+  }
+
+  #begin(at: string): Fault["effect"] | undefined {
     if (this.stopped) throw new ProcessStopped(`${at}: the process does not operate`);
     const n = (this.#counts.get(at) ?? 0) + 1;
     this.#counts.set(at, n);
     this.calls.push(at);
-    const effect = this.#faults.find((f) => f.at === at && (f.call ?? 1) === n)?.effect;
-    switch (effect?.type) {
-      case undefined:
-        return next();
-      case "stop-before":
-        return this.#stop(at);
-      case "stop-after":
-        await next();
-        return this.#stop(at);
-      case "error":
-        throw new Error(effect.message);
-      case "answer":
-        return effect.value;
-      case "late": {
-        const answer = await next();
-        await effect.until;
-        return answer;
-      }
-    }
+    return this.#faults.find((f) => f.at === at && (f.call ?? 1) === n)?.effect;
+  }
+
+  /** The effects that do not call the port. */
+  #instead(at: string, effect: Exclude<Fault["effect"], { type: "stop-after" | "late" }>): unknown {
+    if (effect.type === "stop-before") return this.#stop(at);
+    if (effect.type === "error") throw new Error(effect.message);
+    return effect.value;
+  }
+
+  async #call(at: string, next: () => unknown): Promise<unknown> {
+    const effect = this.#begin(at);
+    if (effect !== undefined && effect.type !== "stop-after" && effect.type !== "late") return this.#instead(at, effect);
+    const answer = await next();
+    if (effect?.type === "stop-after") return this.#stop(at);
+    await effect?.until;
+    // The process can stop at a different call while this one operates. Then nobody gets the answer.
+    if (this.stopped) throw new ProcessStopped(`${at}: the process stopped before the answer`);
+    return answer;
   }
 
   #stop(at: string): never {

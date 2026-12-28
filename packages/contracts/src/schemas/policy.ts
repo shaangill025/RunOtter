@@ -1,13 +1,14 @@
 // @req POL-3, POL-7, POL-8, POL-14, POL-15, POL-17, POL-19, POL-21, SBX-3, GW-5
 import { z } from "zod";
 import { type Sha256, hashData } from "../formats/canonical.ts";
-import { isGitServiceHost, isHostName, matchesHost } from "../formats/hosts.ts";
+import { isGitServiceHost, isHostName, isHostPattern } from "../formats/hosts.ts";
 import { zMicroUsd, zUsd } from "../formats/money.ts";
 import { VersionedSchema } from "../formats/version.ts";
 import { ACTION_KINDS, type ActionKind, type DecisionValue, baseClass, isAtLeast, zActionClass } from "./action.ts";
 import { isUnique, zAssuranceLevel, zCount, zId, zPositive, zSha256, zText, zVersion1, zVersion2 } from "./common.ts";
 import type { Payload } from "./events.ts";
 import { zModelFormat } from "./models.ts";
+import { matchesRule } from "./rules.ts";
 
 const zPatterns = z.array(zText);
 const zActionRules = z.strictObject({
@@ -52,6 +53,13 @@ function examineActions(p: { actions?: Partial<Record<ActionKind, z.infer<typeof
   }
 }
 
+/** A pattern with an incorrect form would match nothing, and nobody would see that the rule has no effect (POL-19). */
+function examineHostPatterns(p: { actions?: Partial<Record<ActionKind, z.infer<typeof zActionRules>>> | undefined }, ctx: z.RefinementCtx): void {
+  for (const effect of ["allow", "ask", "deny"] as const)
+    for (const [i, pattern] of (p.actions?.["net.fetch"]?.[effect] ?? []).entries())
+      if (!isHostPattern(pattern)) ctx.addIssue({ code: "custom", path: ["actions", "net.fetch", effect, i], message: "a host pattern is a full name, or `*.` and a name" });
+}
+
 /** Version 1 was released with M1. It must not change (DAT-4). */
 const zPolicyLayerV1 = z.strictObject({ schema_version: zVersion1, ...layerFields }).superRefine(examineActions);
 
@@ -73,9 +81,13 @@ export const zPolicyLayer = z
     network: z.strictObject({ hosts: zHosts, check_hosts: zHosts }).partial().optional(),
     server_tools: z.array(zServerTool).optional(),
   })
-  .superRefine(examineActions);
+  .superRefine(examineActions)
+  .superRefine(examineHostPatterns);
 export type PolicyLayer = z.infer<typeof zPolicyLayer>;
-export const policyFormat = new VersionedSchema<PolicyLayer>("policy", { version: 2, schema: zPolicyLayer }, { 1: (v) => ({ ...zPolicyLayerV1.parse(v), schema_version: 2 }) });
+export const policyFormat = new VersionedSchema<PolicyLayer>("policy", { version: 2, schema: zPolicyLayer }, {
+  // A host pattern of version 1 with an incorrect form had no effect. It is refused here, so that the person sees it.
+  1: (v) => zPolicyLayer.parse({ ...zPolicyLayerV1.parse(v), schema_version: 2 }),
+});
 
 export const POLICY_SCOPES = ["organization", "team", "repository", "run"] as const;
 export type PolicyScope = (typeof POLICY_SCOPES)[number];
@@ -142,7 +154,7 @@ export function inEachList<T>(lists: readonly (readonly T[] | undefined)[], same
 /** The lists of the proxy for the layers of a run. A `deny` or `ask` rule for `net.fetch` also removes a host. */
 export function compileNetwork(layers: readonly PolicyLayer[]): CompiledNetwork {
   const refused = layers.flatMap((l) => [...(l.actions?.["net.fetch"]?.deny ?? []), ...(l.actions?.["net.fetch"]?.ask ?? [])]);
-  const hosts = inEachList(layers.map((l) => l.network?.hosts)).filter((h) => !isGitServiceHost(h) && !refused.some((p) => matchesHost(p, h)));
+  const hosts = inEachList(layers.map((l) => l.network?.hosts)).filter((h) => !isGitServiceHost(h) && !refused.some((p) => matchesRule("net.fetch", p, h, "deny")));
   return { hosts, check_hosts: inEachList(layers.map((l) => l.network?.check_hosts)).filter((h) => hosts.includes(h)) };
 }
 
@@ -151,7 +163,7 @@ export type Revocation = Payload<"revocation.added">;
 /** The lists without the hosts of the revocations. The snapshot does not change (POL-17). */
 export function effectiveNetwork(network: CompiledNetwork, revocations: readonly Revocation[]): CompiledNetwork {
   const removed = revocations.flatMap(({ effect: e }) => (e.type === "deny" && e.action === "net.fetch" ? e.patterns : []));
-  const keep = (h: string) => !removed.some((p) => matchesHost(p, h));
+  const keep = (h: string) => !removed.some((p) => matchesRule("net.fetch", p, h, "deny"));
   return { hosts: network.hosts.filter(keep), check_hosts: network.check_hosts.filter(keep) };
 }
 

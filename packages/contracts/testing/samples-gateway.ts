@@ -26,5 +26,5 @@ export function samplePrice(alias = "default"): ModelPrice {
 }
 
 export const makeGatewayConfig = (journal: BudgetJournal, now: () => number = () => START): GatewayConfig => ({
-  models: SAMPLE_MODELS, redact: emptyRedactionHook, journal, now,
+  models: SAMPLE_MODELS, redact: emptyRedactionHook, journal, now, notify: () => undefined,
 });

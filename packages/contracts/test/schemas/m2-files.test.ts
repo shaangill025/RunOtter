@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
-  type PolicyLayer, type Revocation, READ_EXCLUSION_KINDS, activeWaiver, actualCost, compileNetwork, defaultDecision, effectiveNetwork,
+  PAYLOADS, type PolicyLayer, type Revocation, READ_EXCLUSION_KINDS, activeWaiver, actualCost, compileNetwork, defaultDecision, effectiveNetwork,
   exclusionOf, forbiddenFields, inEachList, isGitServiceHost, isHostName, matchesHost, matchesRule, maximumCost, modelPrice, modelsFormat,
   organizationFormat, policyFormat, policyTestsFormat, secretExceptionsFormat, zPolicySnapshot,
 } from "../../src/index.ts";
@@ -198,5 +198,27 @@ describe("POL-22 exclusions of a read", () => {
     expect(of(".ENV.EXAMPLE")).toBe("credential");
     expect(of(".env.example")).toBeUndefined();
     expect(of(".Harness/tasks/t1/verify.sh")).toBe("evaluation-restricted");
+  });
+});
+
+describe("POL-19 the form of a host pattern", () => {
+  const BAD = ["*", "*evil.example.org", "evil.*.org", "https://evil.example.org", "evil.example.org:443", "*.*.org", "", "*."];
+  const revocation = (patterns: string[]) => ({ revocation_id: "r", effect: { type: "deny", action: "net.fetch", patterns } });
+  it("a rule and a revocation with a different form are refused, also in a file of version 1", () => {
+    for (const pattern of BAD.filter((p) => p !== "")) {
+      for (const schema_version of [1, 2])
+        for (const effect of ["allow", "ask", "deny"]) expect(() => policyFormat.read({ schema_version, actions: { "net.fetch": { [effect]: [pattern] } } }), pattern).toThrow("host pattern");
+      expect(PAYLOADS["revocation.added"].safeParse(revocation([pattern])).success, pattern).toBe(false);
+    }
+    for (const pattern of ["a.com", "*.a.com", "A.com."]) expect(PAYLOADS["revocation.added"].safeParse(revocation([pattern])).success, pattern).toBe(true);
+    expect(PAYLOADS["revocation.added"].safeParse({ revocation_id: "r", effect: { type: "deny", action: "shell.exec", patterns: ["*"] } }).success).toBe(true);
+  });
+  it("if one comes past the schema, it refuses each host and allows none", () => {
+    for (const pattern of BAD) {
+      expect(matchesRule("net.fetch", pattern, "evil.example.org", "deny"), pattern).toBe(true);
+      expect(matchesRule("net.fetch", pattern, "evil.example.org", "allow"), pattern).toBe(false);
+      expect(compileNetwork([{ schema_version: 2, network: { hosts: ["evil.example.org"] }, actions: { "net.fetch": { deny: [pattern] } } }]).hosts).toEqual([]);
+      expect(effectiveNetwork({ hosts: ["evil.example.org"], check_hosts: [] }, [revocation([pattern]) as Revocation]).hosts).toEqual([]);
+    }
   });
 });

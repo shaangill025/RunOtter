@@ -1,5 +1,5 @@
 import {
-  type ArchiveEntry, type ExecResult, PROTECTED_PATHS, type SandboxPort, type SandboxRefusal, type SandboxSpec, hashBytes, matchesPath, zSandboxSpec,
+  type ArchiveEntry, type ExecResult, PROTECTED_PATHS, type SandboxPort, type SandboxRefusal, type SandboxSpec, SANDBOX_VERIFY, hashBytes, matchesPath, zSandboxSpec,
 } from "../../src/index.ts";
 import { archiveOf, file, text } from "../archive.ts";
 import { START, at } from "../samples.ts";
@@ -7,6 +7,7 @@ import { START, at } from "../samples.ts";
 interface Volume {
   files: Map<string, ArchiveEntry>;
   placeholders: string[];
+  verify: Map<string, ArchiveEntry> | undefined;
   filled: boolean;
 }
 interface Container {
@@ -31,7 +32,7 @@ const placeOf = (pattern: string) => pattern.split("/").filter((_, i, all) => !a
 
 /**
  * Starts no process and no container. It gives no isolation: only the rules of the contract. Its commands are `echo`,
- * `sleep`, `cat` (files, or the standard input), and `write <path> <text>`.
+ * `sleep`, `cat` (files, or the standard input), `mv`, and `write <path> <text>`.
  */
 export class FakeSandbox implements SandboxPort {
   readonly #containers = new Map<string, Container>();
@@ -45,7 +46,7 @@ export class FakeSandbox implements SandboxPort {
     const s = parsed.data;
     if ([...this.#containers.values()].some((c) => c.spec.run_id === s.run_id && c.spec.purpose === s.purpose)) return Promise.resolve(no("run-has-container"));
     const before = s.purpose === "implementation" ? this.#volumes.get(s.run_id) : undefined;
-    const volume = before ?? { files: new Map<string, ArchiveEntry>(), placeholders: [], filled: false };
+    const volume = before ?? { files: new Map<string, ArchiveEntry>(), placeholders: [], verify: undefined, filled: false };
     if (before !== undefined && this.#linked(before.files, s)) return Promise.resolve(no("link-in-path"));
     if (s.purpose === "implementation") this.#volumes.set(s.run_id, volume);
     const container_id = `fake-${this.#next++}`;
@@ -63,15 +64,20 @@ export class FakeSandbox implements SandboxPort {
     return c.stopped ? no("stopped") : c;
   }
 
-  async copyIn(containerId: string, files: AsyncIterable<ArchiveEntry>, signal: AbortSignal): ReturnType<SandboxPort["copyIn"]> {
+  async copyIn(containerId: string, files: AsyncIterable<ArchiveEntry>, signal: AbortSignal, place: "worktree" | "verify" = "worktree"): ReturnType<SandboxPort["copyIn"]> {
     const c = this.#active(containerId);
     if ("ok" in c) return c;
     if (c.started) return no("already-started");
-    if (c.volume.filled) return no("volume-has-content");
+    if (place === "verify" && c.spec.purpose !== "verification") return no("invalid");
+    if (place === "verify" ? c.volume.verify !== undefined : c.volume.filled) return no("volume-has-content");
     const all = new Map<string, ArchiveEntry>();
     for await (const e of files) {
       if (signal.aborted) return no("aborted");
       all.set(e.path, e);
+    }
+    if (place === "verify") {
+      c.volume.verify = all;
+      return OK;
     }
     if (this.#linked(all, c.spec)) return no("link-in-path");
     // An empty place prevents that the agent makes a protected file that the commit does not have.
@@ -79,7 +85,6 @@ export class FakeSandbox implements SandboxPort {
       ? PROTECTED_PATHS.map(placeOf).filter((p) => p !== "" && ![...all.keys()].some((k) => k === p || k.startsWith(`${p}/`)))
       : [];
     for (const p of places) all.set(p, file(p));
-    for (const p of c.spec.masked_paths) if (all.has(p)) all.set(p, file(p));
     Object.assign(c.volume, { files: all, placeholders: places, filled: true });
     return OK;
   }
@@ -111,8 +116,12 @@ export class FakeSandbox implements SandboxPort {
       });
     }
     if (program === "cat") {
-      const found = args[0] === undefined ? undefined : c.volume.files.get(args[0]);
-      if (args[0] === undefined) return exit(0, stdin ?? text(""));
+      const [path] = args;
+      if (path === undefined) return exit(0, stdin ?? text(""));
+      const found = path.startsWith(`${SANDBOX_VERIFY}/`) ? c.volume.verify?.get(path.slice(SANDBOX_VERIFY.length + 1)) : c.volume.files.get(path);
+      // A mask is a property of the container and not of the volume. In a masked folder there is no file.
+      if (c.spec.masked_paths.includes(path) && found !== undefined) return exit(0);
+      if (c.spec.masked_paths.some((p) => path.startsWith(`${p}/`))) return exit(1, undefined, "no such file\n");
       return found?.type === "file" ? exit(0, found.content) : exit(1, undefined, "no such file\n");
     }
     if (program === "write") {
@@ -121,11 +130,23 @@ export class FakeSandbox implements SandboxPort {
       c.volume.files.set(path, file(path, content));
       return exit(0);
     }
+    if (program === "mv") {
+      const [from = "", to = ""] = args;
+      const moved = [...c.volume.files].filter(([p]) => p === from || p.startsWith(`${from}/`));
+      const fixed = [...c.spec.masked_paths, ...PROTECTED_PATHS.map(placeOf)];
+      if (moved.length === 0 || !this.#canWrite(c, from) || !this.#canWrite(c, to) || fixed.some((p) => p.startsWith(`${from}/`))) return exit(1, undefined, "not possible\n");
+      for (const [p, e] of moved) {
+        c.volume.files.delete(p);
+        const path = to + p.slice(from.length);
+        c.volume.files.set(path, { ...e, path });
+      }
+      return exit(0);
+    }
     return exit(127, undefined, `${program}: not found\n`);
   }
 
   #canWrite({ spec }: Container, path: string): boolean {
-    return spec.writable && !spec.masked_paths.includes(path) && !spec.read_only_paths.some((p) => matchesPath(p, path) || placeOf(p) === path);
+    return spec.writable && !path.startsWith("/") && !spec.masked_paths.some((p) => p === path || path.startsWith(`${p}/`)) && !spec.read_only_paths.some((p) => matchesPath(p, path) || placeOf(p) === path);
   }
 
   setNetwork(containerId: string, hosts: readonly string[]): ReturnType<SandboxPort["setNetwork"]> {
@@ -154,7 +175,7 @@ export class FakeSandbox implements SandboxPort {
     if (!c.stopped) return Promise.resolve(no("not-stopped"));
     if (signal.aborted) return Promise.resolve(no("aborted"));
     const { files, placeholders } = c.volume;
-    return Promise.resolve({ ok: true, archive: archiveOf([...files.values()]), placeholder_paths: [...placeholders], masked_paths: c.spec.masked_paths.filter((p) => files.has(p)) });
+    return Promise.resolve({ ok: true, archive: archiveOf([...files.values()].map((e) => (c.spec.masked_paths.some((p) => e.path === p || e.path.startsWith(`${p}/`)) ? file(e.path) : e))), placeholder_paths: [...placeholders], masked_paths: c.spec.masked_paths.filter((p) => [...files.keys()].some((f) => f === p || f.startsWith(`${p}/`))) });
   }
 
   remove(containerId: string): Promise<void> {

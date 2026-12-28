@@ -284,6 +284,23 @@ export type AskPerson = (question: { text: string; blocking: boolean }, signal: 
   - `**/.npmrc` is in the exclusions, so `setup` and the checks see an empty file. This repository has such a file. A check that needs a masked file fails, and the report names the masked paths.
   - A file with a finding that a person permitted (I14) is masked for the agent, but **not** in the verification. The person said that it is a false alarm, and it is usually a test file: an empty file would make the checks fail. The output still goes through the redaction.
 
+### Changes that came from the review of S4
+
+The review by a second model found facts that the interfaces could not express. S4 contains these additions. No responsibility moved.
+
+| Interface | Addition | Reason |
+| --- | --- | --- |
+| `DecisionInput` | `engine`, from the log | Without it, a revocation of an engine cannot give deny (POL-17) |
+| `GatewayConfig` | `notify`: a limit refused a call, or an alias is blocked | A refused call has only an HTTP answer, so stream D could not record the cause |
+| `GatewayPort` | The refusal `model-blocked`, and `reported_model` at the end of a call | The table of `plan-isolation.md` blocks the alias for a different model and for a cost above the reservation |
+| Gateway, HTTP | `MODEL_PATHS`, `RUN_KEY_HEADERS`, and `CONTEXT_TOKENS_HEADER` | GA and OL meet only through HTTP, so the names must be the same before they start |
+| `SandboxPort.copyIn` | The place `verify`, read-only and outside the worktree, only for a verification | The verify scripts must be where no link of the candidate can change their place |
+| `authorize` | `team_id` | ORG-10: a role applies in the teams of the person |
+
+A host pattern of `net.fetch` with a different form, for example `*`, is refused in a policy and in a revocation. Before, it matched nothing, and nobody saw that the rule had no effect (POL-19). To give a run no network, leave `network.hosts` empty.
+
+`volume: "remade"` has one difference from the table above: the replay accepts it for each session after the first one, and not only after a crash. A volume can also disappear while a run waits for an approval, and the log must be able to say so.
+
 ### Budget: the ledger and the log
 
 The gateway owns the ledger `budget.db`. The log is the history. Both can stop at different points, and `harness stop` operates in a different process. The rules are:

@@ -1,5 +1,5 @@
 // @req POL-19, POL-22
-import { matchesHost } from "../formats/hosts.ts";
+import { isHostPattern, matchesHost } from "../formats/hosts.ts";
 import { foldPath, matchesPath } from "../formats/paths.ts";
 import type { ActionKind, DecisionValue, PathResolution } from "./action.ts";
 import { BASELINE_READ_EXCLUSIONS, type ReadExclusionKind } from "./read-exclusions.ts";
@@ -34,7 +34,8 @@ export function matchesRule(kind: ActionKind, pattern: string, target: string, e
     case "pr.open":
       return matchesPath(pattern, target);
     case "net.fetch":
-      return matchesHost(pattern, target);
+      // The schemas refuse an incorrect pattern. If one comes here, a rule that refuses applies to each host.
+      return isHostPattern(pattern) ? matchesHost(pattern, target) : effect !== "allow";
     case "shell.exec":
     case "mcp.call":
       return matchesText(pattern, target);

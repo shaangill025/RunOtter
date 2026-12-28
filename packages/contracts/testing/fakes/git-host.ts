@@ -8,7 +8,7 @@ export const accountId = (name: string) => `id-${name}`;
 
 export class FakeGitHost implements GitHostPort {
   readonly branches = new Map<string, string>();
-  readonly prs = new Map<string, { branch: string; ended?: { state: "merged" | "closed"; by: string; kind: AuthorKind; head: string } }>();
+  readonly prs = new Map<string, { branch: string; title: string; body: string; ended?: { state: "merged" | "closed"; by: string; kind: AuthorKind; head: string } }>();
   readonly comments = new Map<string, ReviewComment[]>();
   readonly #keys = new Map<string, { input: string; result: string }>();
   readonly #protection: ReadonlyMap<string, BranchProtection> = new Map([["main", { required_checks: ["harness"], dismisses_stale_approvals: true }]]);
@@ -52,7 +52,7 @@ export class FakeGitHost implements GitHostPort {
     if (!this.branches.has(input.branch)) return Promise.resolve({ ok: false, reason: "unknown-branch" });
     const id = earlier?.result ?? String(this.prs.size + 1);
     if (earlier === undefined) {
-      this.prs.set(id, { branch: input.branch });
+      this.prs.set(id, { branch: input.branch, title: input.title, body: input.body });
       this.#remember(input.idempotency_key, input, id);
     }
     const pr = this.#view(id);

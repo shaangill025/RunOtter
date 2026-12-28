@@ -1,5 +1,5 @@
 import {
-  type BudgetEvent, type CallEnd, type GatewayConfig, type GatewayPort, type MicroUsd, MoneyError, type ModelPrice, type Payload,
+  type BudgetEvent, type CallEnd, type GatewayConfig, type GatewayNotice, type GatewayPort, type MicroUsd, MoneyError, type ModelPrice, type Payload,
   type ReserveRequest, type Revocation, type RunAccess, type TokenUse, ZERO, actualCost, addMoney, maximumCost, microUsd, modelPrice,
   subtractMoney, toStored,
 } from "../../src/index.ts";
@@ -25,6 +25,8 @@ export class FakeLedgerData {
   readonly reservations = new Map<string, Reservation>();
   readonly spent = new Map<string, MicroUsd>();
   readonly uncertain = new Set<string>();
+  /** The aliases that a person must examine. */
+  readonly blocked = new Set<string>();
   next = 1;
 }
 
@@ -112,6 +114,7 @@ export class FakeGateway implements GatewayPort {
     const removed = run.revocations.some(({ effect: e }) =>
       (e.type === "remove-model" && e.model === request.model_alias) || (e.type === "remove-key" && e.key_id === alias.credential));
     if (removed || !run.models.includes(request.model_alias)) return no("model-not-permitted");
+    if (this.#data.blocked.has(request.model_alias)) return no("model-blocked");
     if (this.#ofRun(request.run_id).some((r) => r.beforeCrash && r.state !== "closed")) return no("recovery-necessary");
     if (!(request.max_output_tokens > 0) || request.max_output_tokens > alias.max_output_tokens) return no("out-of-range");
     const version = this.#config.models.price_list_version;
@@ -126,14 +129,22 @@ export class FakeGateway implements GatewayPort {
       if (e instanceof MoneyError) return no("out-of-range");
       throw e;
     }
-    if (refused !== undefined) return no(refused);
+    if (refused !== undefined) {
+      this.#config.notify({ type: "limit", run_id: request.run_id, limit: refused === "run-limit" ? "cost" : "daily_cost" });
+      return no(refused);
+    }
     const id = `res-${this.#data.next++}`;
     const r: Reservation = { ...request, ...at, id, amount, state: "reserved", beforeCrash: false };
     this.#data.reservations.set(id, r);
     const event: Payload<"budget.reserved"> = { reservation_id: id, call_id: request.call_id, amount_microusd: toStored(amount), price_list_version: version };
-    if ((await this.#config.journal.append(request.run_id, { type: "budget.reserved", payload: event }, keyOf(id, "reserved"))) === "stored") return yes(event);
-    this.#end(r, { type: "no-work" });
-    return no("log-refused");
+    if ((await this.#config.journal.append(request.run_id, { type: "budget.reserved", payload: event }, keyOf(id, "reserved"))) !== "stored") {
+      if (r.end === undefined) this.#end(r, { type: "no-work" });
+      return no("log-refused");
+    }
+    if (r.end === undefined) return yes(event);
+    // A different process closed the reservation before its event was in the log, so it did not append the end.
+    await this.#config.journal.append(request.run_id, r.end, keyOf(id, "end"));
+    return no("unknown-reservation");
   }
 
   beginSend(reservationId: string): Promise<boolean> {
@@ -149,6 +160,10 @@ export class FakeGateway implements GatewayPort {
     return actualCost(price, use);
   }
 
+  #highestCost(use: TokenUse): MicroUsd {
+    return Object.values(this.#config.models.aliases).map((a) => actualCost(modelPrice(a), use)).reduce((a, b) => (a > b ? a : b), ZERO);
+  }
+
   #spend(r: Reservation, change: bigint): void {
     for (const k of [this.#spentKey("run_id", r), this.#spentKey("day", r)]) this.#data.spent.set(k, microUsd((this.#data.spent.get(k) ?? ZERO) + change));
   }
@@ -156,7 +171,12 @@ export class FakeGateway implements GatewayPort {
   #end(r: Reservation, end: CallEnd): EndEvent {
     r.state = "closed";
     if (end.type === "no-work") return (r.end = { type: "budget.released", payload: { reservation_id: r.id, amount_microusd: toStored(r.amount) } });
-    const amount = end.type === "used" ? this.#cost(r, end.use) : r.amount;
+    const different = end.type === "used" && end.reported_model !== undefined && end.reported_model !== this.#config.models.aliases[r.model_alias]?.snapshot;
+    const amount = end.type !== "used" ? r.amount : different ? this.#highestCost(end.use) : this.#cost(r, end.use);
+    if (different || amount > r.amount) {
+      this.#data.blocked.add(r.model_alias);
+      this.#config.notify({ type: "model-blocked", run_id: r.run_id, model_alias: r.model_alias, cause: different ? "different-model" : "cost-above-reservation" });
+    }
     this.#spend(r, amount);
     if (end.type === "unknown") this.#data.uncertain.add(r.id);
     return (r.end = {
@@ -195,9 +215,18 @@ export function makeFakeGateway(): GatewaySubject {
   const journal = new FakeBudgetJournal();
   const data = new FakeLedgerData();
   let now = START;
-  const config = makeGatewayConfig(journal, () => now);
+  const notices: GatewayNotice[] = [];
+  let before: (() => Promise<void>) | undefined;
+  const append: FakeBudgetJournal["append"] = async (runId, event, key) => {
+    const f = before;
+    before = undefined;
+    await f?.();
+    return journal.append(runId, event, key);
+  };
+  const config = { ...makeGatewayConfig({ read: (id) => journal.read(id), append }, () => now), notify: (n: GatewayNotice) => { notices.push(n); } };
   return {
-    gateway: new FakeGateway(config, data), journal,
+    gateway: new FakeGateway(config, data), journal, notices,
+    beforeAppend: (f) => { before = f; },
     nextDay: () => { now += 86_400_000; },
     endRun: (runId) => { journal.endRun(runId); },
     crash: () => { for (const r of data.reservations.values()) r.beforeCrash = true; },

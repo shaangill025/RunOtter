@@ -12,7 +12,7 @@ export interface SessionSubject {
 
 const FILES: readonly ArchiveEntry[] = [
   file("src/a.ts", "one\ntwo\nthree"), file("double.txt", "x x"), file(".env", "KEY=1"), file("tests/keys.ts", "sample"), file(".harness/policy.yaml", "tier: 0"),
-  link("to-env", ".env"), link("to-src", "src"), link("to-host", "/etc/passwd"), link("loop", "loop"),
+  link("to-env", ".env"), link("to-src", "src"), link("deep/to-src", "../src"), link("to-host", "/etc/passwd"), link("loop", "loop"),
 ];
 export const makeSessionInput = (over: Partial<SessionInput> = {}, files = FILES): SessionInput => ({
   run: makeRunIdentity(), phase: "running", worktree: archiveOf(files), policy: makePolicy({ network: { hosts: ["a.com", "b.com"], check_hosts: [] } }),
@@ -75,6 +75,8 @@ export const sessionSuite: ContractSuite<SessionSubject> = {
       assert.deepEqual(await resolve("src/a.ts"), inTree("src/a.ts"));
       assert.deepEqual(await resolve(`${workspace}/src/a.ts`), inTree("src/a.ts"));
       assert.deepEqual(await resolve("src/../to-src/a.ts"), inTree("src/a.ts"));
+      // The parent of a link is the parent of its target.
+      assert.deepEqual(await resolve("deep/to-src/../.env"), inTree(".env"));
       assert.deepEqual(await resolve("to-env"), inTree(".env"));
       assert.deepEqual(await resolve("src/new.ts"), inTree("src/new.ts"));
       for (const path of ["to-host", "/etc/passwd", "../x"]) assert.deepEqual(await resolve(path), { status: "resolved", location: "outside" }, path);

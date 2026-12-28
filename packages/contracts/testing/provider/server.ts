@@ -2,9 +2,8 @@ import { once } from "node:events";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
-import { type ModelFormat, type ModelReply, streamEvents } from "./streams.ts";
-
-export const PROVIDER_PATHS: Readonly<Record<ModelFormat, string>> = { "anthropic-messages": "/v1/messages", "openai-responses": "/v1/responses" };
+import { MODEL_PATHS, type ModelFormat } from "../../src/index.ts";
+import { type ModelReply, streamEvents } from "./streams.ts";
 
 export interface ProviderStep {
   readonly format: ModelFormat;
@@ -67,7 +66,7 @@ export class ScriptedProvider {
     const { method = "", url: path = "", headers } = request;
     this.requests.push({ method, path, headers, body: new Uint8Array(Buffer.concat(chunks)) });
     const step = this.#script[0];
-    if (step === undefined || method !== "POST" || path !== PROVIDER_PATHS[step.format]) {
+    if (step === undefined || method !== "POST" || path !== MODEL_PATHS[step.format]) {
       this.#errors.push(`unexpected request: ${method} ${path}`);
       response.writeHead(500).end();
       return;

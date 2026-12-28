@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { type EventType, type Payload, type Task, configHash, planHash, publicationHistory, rebuildRun, taskHash } from "../../src/index.ts";
+import { type EventType, type Payload, type Plan, type Task, configHash, planHash, publicationHistory, rebuildRun, taskHash } from "../../src/index.ts";
 import {
-  CONFIG_HASH, HISTORIES, IDENTITY, POLICY, RunDriver, RunLog, SCANNER, TASK, commit, hash, makePlan, makePolicy,
+  CHANGED_TASK, CONFIG_HASH, HISTORIES, IDENTITY, POLICY, RunDriver, RunLog, SCANNER, TASK, commit, hash, makePlan, makePolicy,
 } from "../../testing/index.ts";
 
 const next = <T extends EventType>(log: RunLog, type: T, payload: Payload<T>) => () => rebuildRun([...log.events, log.make(type, payload)]);
@@ -21,13 +21,16 @@ describe("POL-15 the policy of a run", () => {
   });
   it("has the same hash in the configuration and in each decision", () => {
     const { log } = HISTORIES.preparing();
-    log.add("policy.recorded", { policy: makePolicy({ tier: 0 }) });
+    log.add("policy.recorded", { policy: makePolicy({ keep_days: 1 }) });
     expect(next(log, "config.recorded", config)).toThrow("the same hash");
     const decision = (policy_hash: Payload<"action.decision">["policy_hash"]): Payload<"action.decision"> =>
       ({ action: { kind: "git.push", class: "write", target: "main", digest: hash("a") }, decision: "deny", rule_id: "r", policy_hash });
     const running = HISTORIES.running().log;
     expect(next(running, "action.decision", decision(POLICY.hash))().state).toBe("running");
     expect(next(running, "action.decision", decision(hash("other")))).toThrow("different policy");
+  });
+  it("POL-21 has the tier of the run", () => {
+    expect(next(HISTORIES.preparing().log, "policy.recorded", { policy: makePolicy({ tier: 0 }) })).toThrow("different tier");
   });
   it("a snapshot that does not agree with its hash is not valid", () => {
     const { log } = HISTORIES.preparing();
@@ -127,5 +130,18 @@ describe("RUN-12 RUN-10 sessions and the history for the PR", () => {
     const plan = makePlan("0042");
     expect(planHash({ ...plan, assumptions: [] })).not.toBe(planHash(plan));
     expect(planHash({ ...plan, non_goals: [] })).not.toBe(planHash(plan));
+  });
+});
+
+describe("RUN-24 an answer with no changed task", () => {
+  it("cannot make the approval of the plan not valid", () => {
+    const invalidated = (log: RunLog, task: Task) => {
+      const plan = rebuildRun(log.events).plans[0] as Plan;
+      return next(log, "plan.invalidated", { plan_id: plan.id, plan_hash: planHash(plan), cause: "task_changed", task_hash: taskHash(task) });
+    };
+    const asked = () => HISTORIES.running().ask("question").log;
+    const answer = { decision_id: "dec-1", kind: "question", result: "answered", answer: "Up." } as const;
+    expect(invalidated(asked().add("decision.resolved", answer), TASK)).toThrow("the cause");
+    expect(invalidated(asked().add("decision.resolved", { ...answer, task: CHANGED_TASK, task_hash: taskHash(CHANGED_TASK) }), CHANGED_TASK)().approved_plan_id).toBeUndefined();
   });
 });

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { type ModelFormat, type ModelReply, PROVIDER_PATHS, type ProviderStep, ScriptedProvider, streamEvents } from "../../testing/index.ts";
+import { MODEL_PATHS, type ModelFormat } from "../../src/index.ts";
+import { type ModelReply, type ProviderStep, ScriptedProvider, streamEvents } from "../../testing/index.ts";
 
 const REPLY: ModelReply = {
   model: "sample-model-1", use: { fresh: 10, "cache-write": 20, "cache-read": 30, output: 7 },
   parts: [{ type: "text", text: "Größe" }, { type: "tool", name: "read", input: { path: "src/a.ts" } }],
 };
-const FORMATS = Object.keys(PROVIDER_PATHS) as ModelFormat[];
+const FORMATS = Object.keys(MODEL_PATHS) as ModelFormat[];
 const dataOf = (stream: string) => stream.split("\n\n").filter((e) => e !== "").map((e) => JSON.parse(e.split("\ndata: ")[1] ?? "") as Record<string, unknown>);
 
 async function use(script: ProviderStep[], run: (post: (path: string, body: string) => Promise<Response>, p: ScriptedProvider) => Promise<void>): Promise<void> {
@@ -19,7 +20,7 @@ async function use(script: ProviderStep[], run: (post: (path: string, body: stri
 }
 
 describe.each(FORMATS)("the scripted provider: %s", (format) => {
-  const path = PROVIDER_PATHS[format];
+  const path = MODEL_PATHS[format];
   const full = streamEvents(format, REPLY).join("");
 
   it("gives the stream, also in packets of one byte, and keeps the exact bytes of the request", async () => {

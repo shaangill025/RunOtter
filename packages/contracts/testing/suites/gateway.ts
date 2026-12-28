@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type BudgetEvent, type BudgetJournal, type GatewayPort, type ReserveRequest, type RunAccess, addMoney, maximumCost, microUsd } from "../../src/index.ts";
+import { type BudgetEvent, type BudgetJournal, type GatewayNotice, type GatewayPort, type ReserveRequest, type RunAccess, actualCost, maximumCost, microUsd } from "../../src/index.ts";
 import { type ContractSuite, contractCase } from "../contract.ts";
 import { SAMPLE_MODELS, samplePrice } from "../samples-gateway.ts";
 
@@ -7,6 +7,10 @@ import { SAMPLE_MODELS, samplePrice } from "../samples-gateway.ts";
 export interface GatewaySubject {
   readonly gateway: GatewayPort;
   readonly journal: BudgetJournal;
+  /** What the gateway told the run control. */
+  readonly notices: readonly GatewayNotice[];
+  /** Executes this function one time, immediately before the next append to the journal. */
+  readonly beforeAppend: (f: () => Promise<void>) => void;
   readonly nextDay: () => void;
   /** The log gives the run an end state. The gateway does not know it. */
   readonly endRun: (runId: string) => void;
@@ -109,21 +113,18 @@ export const gatewaySuite: ContractSuite<GatewaySubject> = {
       assert.equal((await g.reserve(request(3, { max_input_tokens: 1, max_output_tokens: 1 }))).ok, true);
       assert.deepEqual(await g.reconcile(r.reservation_id, "evt-9", used.use), { ok: false, reason: "unknown-reservation" });
     }),
-    contractCase("GW-10 after a crash, refuses a new call until each open reservation is closed", async ({ gateway: g, crash }) => {
-      await open(g, 5, 9);
-      await open(g, 5, 9, "other");
+    contractCase("GW-10 after a crash, the run gets no call before openRun ended each open reservation", async ({ gateway: g, crash }) => {
+      await open(g, 2, 2);
       const a = await reserved(g, request(1));
-      const b = await reserved(g, request(2));
       crash();
-      assert.deepEqual(await g.reserve(request(3)), { ok: false, reason: "recovery-necessary" });
-      await reserved(g, request(9, { run_id: "other" }));
-      const found = await g.openReservations("0042");
-      assert.deepEqual(found.map((x) => x.reservation_id).sort(), [a.reservation_id, b.reservation_id].sort());
-      assert.equal(found.reduce((sum, x) => addMoney(sum, x.amount), microUsd(0n)), times(2));
-      await g.close(a.reservation_id, { type: "no-work" });
-      assert.deepEqual(await g.reserve(request(3)), { ok: false, reason: "recovery-necessary" });
-      await g.close(b.reservation_id, { type: "unknown" });
-      await reserved(g, request(3));
+      const r = await g.reserve(request(3));
+      // A new process does not know the run. A process that keeps the runs knows that the reservation is an old one.
+      assert.ok(!r.ok && ["recovery-necessary", "unknown-run"].includes(r.reason));
+      assert.deepEqual((await g.openReservations("0042")).map((x) => x.reservation_id), [a.reservation_id]);
+      await open(g, 2, 2);
+      await reserved(g, request(4));
+      await reserved(g, request(5));
+      assert.deepEqual(await g.reserve(request(6)), { ok: false, reason: "run-limit" });
     }),
     contractCase("GW-10 opens a run again only after each reservation of before the crash is ended", async ({ gateway: g, journal, crash }) => {
       await open(g, 5, 9);
@@ -206,6 +207,42 @@ export const gatewaySuite: ContractSuite<GatewaySubject> = {
       await g.stop();
       await g.start();
       await g.stop();
+    }),
+    contractCase("GW-10 a reservation that a different process closed before its event has an end in the log", async ({ gateway: g, journal, beforeAppend, otherProcess }) => {
+      await open(g, 5, 9);
+      beforeAppend(() => otherProcess().closeRun("0042"));
+      assert.equal((await g.reserve(request(1))).ok, false);
+      assert.deepEqual(typesOf(await journal.read("0042")), ["budget.reserved", "budget.released"]);
+      assert.deepEqual(await g.openReservations("0042"), []);
+    }),
+    contractCase("GW-3 a cost above the reservation is settled in full, and blocks the alias", async ({ gateway: g, notices }) => {
+      await g.openRun(makeAccess(1000, 1000, "0042", { models: ["default", "other"] }));
+      const r = await reserved(g, request(1));
+      const s = await g.close(r.reservation_id, { type: "used", use: { ...used.use, output: 5000 } });
+      assert.ok(s.ok && BigInt(s.event.amount_microusd) > COST);
+      assert.deepEqual(await g.reserve(request(2)), { ok: false, reason: "model-blocked" });
+      assert.deepEqual(notices, [{ type: "model-blocked", run_id: "0042", model_alias: "default", cause: "cost-above-reservation" }]);
+      await reserved(g, request(3, { model_alias: "other" }));
+    }),
+    contractCase("GW-8 a different model gets the highest price, and blocks the alias", async ({ gateway: g, notices }) => {
+      await g.openRun(makeAccess(1000, 1000, "0042", { models: ["default", "other"] }));
+      const end = { ...used, reported_model: SAMPLE_MODELS.aliases["other"]?.snapshot ?? "" };
+      const same = await reserved(g, request(1, { model_alias: "other" }));
+      const cheap = await g.close(same.reservation_id, end);
+      const r = await reserved(g, request(2, { model_alias: "other" }));
+      const high = await g.close(r.reservation_id, { ...used, use: { ...used.use, "cache-read": 0, output: 100 }, reported_model: "sample-model-9" });
+      assert.ok(cheap.ok && high.ok);
+      assert.equal(high.event.amount_microusd, actualCost(samplePrice(), { ...used.use, "cache-read": 0, output: 100 }).toString());
+      assert.deepEqual(notices.map((n) => n.type === "model-blocked" && [n.model_alias, n.cause]), [["other", "different-model"]]);
+      assert.deepEqual(await g.reserve(request(3, { model_alias: "other" })), { ok: false, reason: "model-blocked" });
+    }),
+    contractCase("GW-3 tells the run control which limit refused a call", async ({ gateway: g, notices }) => {
+      await open(g, 1, 9);
+      await open(g, 9, 1, "b");
+      await reserved(g, request(1));
+      await g.reserve(request(2));
+      await g.reserve(request(3, { run_id: "b" }));
+      assert.deepEqual(notices, [{ type: "limit", run_id: "0042", limit: "cost" }, { type: "limit", run_id: "b", limit: "daily_cost" }]);
     }),
   ],
 };

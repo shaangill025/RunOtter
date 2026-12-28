@@ -1,8 +1,8 @@
 import {
-  type Cause, type Payload, type PendingDecision, type RunInit, type RunState, type Tier, TRANSITIONS, causeAfter, planHash,
+  type Cause, type Payload, type PendingDecision, type RunInit, type RunState, type Tier, TRANSITIONS, causeAfter, configHash, planHash,
   taskHash,
 } from "../src/index.ts";
-import { CHANGED_TASK, CONFIG_HASH, IDENTITY, POLICY, RunLog, SCANNER, TASK, at, commit, hash, makeDecision, makePlan, makeQuestion, makeVerification } from "./samples.ts";
+import { CHANGED_TASK, IDENTITY, POLICY, RunLog, SCANNER, TASK, at, commit, hash, makeDecision, makePlan, makePolicy, makeQuestion, makeVerification } from "./samples.ts";
 
 type StatePayload = Extract<Payload<"run.state">, { from: unknown }>;
 
@@ -56,8 +56,10 @@ export class RunDriver {
     const row = TRANSITIONS.find((t) => t.from === this.state && t.cause === cause && (t.tier === undefined || t.tier === this.tier));
     if (row === undefined) throw new Error(`${cause} is not possible in ${this.state}`);
     if (cause === "prepared") {
-      log.add("policy.recorded", { policy: POLICY });
-      this.scan("start").log.add("config.recorded", { identity: IDENTITY, config_hash: CONFIG_HASH, assurance: { status: "not-calculated" } });
+      const policy = this.tier === POLICY.tier ? POLICY : makePolicy({ tier: this.tier });
+      const identity = { ...IDENTITY, policy_hash: policy.hash };
+      log.add("policy.recorded", { policy });
+      this.scan("start").log.add("config.recorded", { identity, config_hash: configHash(identity), assurance: { status: "not-calculated" } });
     }
     if (cause === "plan_proposed") {
       this.planVersion++;

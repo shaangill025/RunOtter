@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { StoragePort } from "../../src/index.ts";
-import { EventListStorage, FakeSandbox, FaultyProcess, ProcessStopped, RunDriver, makeSandboxSpec, runSuite, storageSuite } from "../../testing/index.ts";
+import {
+  EventListStorage, FakeSandbox, FakeSessionEnvironment, type Fault, FaultyProcess, POLICY, ProcessStopped, RunDriver, makeDelivery, makeFakeEngine,
+  makeRunContext, makeSandboxSpec, makeSessionInput, runSuite, storageSuite,
+} from "../../testing/index.ts";
 
 const events = new RunDriver().step("started").log.events;
 const never = () => new AbortController().signal;
@@ -50,5 +53,60 @@ describe("the wrapper for faults", () => {
     expect([answered, (await sandbox.list()).length]).toEqual([false, 1]);
     release();
     expect((await late).ok).toBe(true);
+  });
+
+  it("the objects in an answer also stop with the process", async () => {
+    const wrapped = (faults: Fault[]) => {
+      const process = new FaultyProcess(faults);
+      return {
+        process,
+        environment: process.wrap("sessions", new FakeSessionEnvironment(), {
+          inside: { open: (r) => (r.ok ? { ...r, session: process.wrap("session", { ...r.session, tools: process.wrap("tools", r.session.tools) }) } : r) },
+        }),
+      };
+    };
+    const { process, environment } = wrapped([{ at: "tools.write", call: 2, effect: { type: "stop-after" } }]);
+    const r = await environment.open(makeSessionInput(), never());
+    if (!r.ok) throw new Error(r.reason);
+    const write = (path: string) => r.session.tools.write({ path, content: "x" }, never());
+    expect((await write("a")).ok).toBe(true);
+    await expect(write("b")).rejects.toThrow(ProcessStopped);
+    await expect(write("c")).rejects.toThrow(ProcessStopped);
+    await expect(r.session.close()).rejects.toThrow(ProcessStopped);
+    await expect((async () => { for await (const q of r.session.questions) throw new Error(q.text); })()).rejects.toThrow(ProcessStopped);
+    expect(process.calls).toEqual(["sessions.open", "tools.write", "tools.write"]);
+  });
+
+  it("an engine keeps its methods with no promise, and can stop at each event", async () => {
+    const start = async (faults: Fault[]) => {
+      const process = new FaultyProcess(faults);
+      const engine = process.wrap("engine", makeFakeEngine().engine("write"), {
+        sync: ["capabilities", "start", "resume"], inside: { start: (s) => process.wrap("engine-session", s) },
+      });
+      expect(engine.capabilities(POLICY).candidate).toBe(true);
+      return engine.start(await engine.prepare(makeRunContext()), makeDelivery());
+    };
+    const read = async (faults: Fault[]) => {
+      const types: string[] = [];
+      const { events: all } = await start(faults);
+      try { for await (const e of all) types.push(e.type); } catch (e) { types.push((e as Error).name); }
+      return types;
+    };
+    expect(await read([])).toEqual(["session", "message", "action", "result"]);
+    expect(await read([{ at: "engine-session.events", call: 3, effect: { type: "stop-before" } }])).toEqual(["session", "message", "ProcessStopped"]);
+    await expect(start([{ at: "engine.start", effect: { type: "error", message: "no engine" } }])).rejects.toThrow("no engine");
+  });
+
+  it("a stop during a different call gives that call no answer", async () => {
+    const storage = new EventListStorage();
+    let release: () => void = () => undefined;
+    const until = new Promise<void>((done) => { release = done; });
+    const s = new FaultyProcess([{ at: "storage.append", effect: { type: "late", until } }, { at: "storage.listRuns", effect: { type: "stop-before" } }]).wrap("storage", storage);
+    const append = s.append(events);
+    const refused = expect(append).rejects.toThrow(ProcessStopped);
+    await expect(s.listRuns("my-co")).rejects.toThrow(ProcessStopped);
+    release();
+    await refused;
+    expect(await storage.readRun("my-co", events[0]?.envelope.run_id ?? "")).toHaveLength(events.length);
   });
 });

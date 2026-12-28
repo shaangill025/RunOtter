@@ -165,6 +165,9 @@ function publicationBlocker(run: Draft): string | undefined {
   return scan?.commit === run.candidate_commit && scan.clean ? undefined : "the candidate commit has no clean secret scan";
 }
 
+/** An answer without a changed task keeps the approval (RUN-18, RUN-24). */
+const hasChangedTask = (r: Resolution | undefined) => r?.kind === "question" && "task" in r && r.task !== undefined;
+
 function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse): void {
   const newest = run.plans.at(-1);
   const needPlan = (id: string, hash: string, proposedHash: string | undefined) => {
@@ -175,6 +178,7 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
     applyState(run, event.payload, refuse);
   } else if (is(event, "policy.recorded")) {
     if (run.state !== "preparing" || run.policy !== undefined || run.config !== undefined) refuse("policy.recorded occurs one time, in preparing, before config.recorded");
+    if (event.payload.policy.tier !== run.init.tier) refuse("the policy has a different tier than the run");
     run.policy = event.payload.policy;
   } else if (is(event, "action.decision")) {
     if (event.payload.policy_hash !== run.policy?.hash) refuse("the decision is for a different policy");
@@ -220,7 +224,7 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
     if (run.approved_plan_id !== event.payload.plan_id) refuse("the plan is not approved");
     if (run.pr_id !== undefined) refuse("the commit is already published");
     needPlan(event.payload.plan_id, event.payload.plan_hash, run.newestPlanHash);
-    if (event.payload.cause === "task_changed" ? event.payload.task_hash !== run.task_hash || run.resolved === undefined : run.state !== "checking")
+    if (event.payload.cause === "task_changed" ? event.payload.task_hash !== run.task_hash || !hasChangedTask(run.resolved?.resolution) : run.state !== "checking")
       refuse("the cause does not agree with the state of the run");
     delete run.approved_plan_id;
     run.invalidated = true;

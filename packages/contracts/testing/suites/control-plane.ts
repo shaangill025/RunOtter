@@ -35,7 +35,7 @@ const LAYER: PolicyLayer = {
   },
 };
 const POLICY = makePolicy({ layers: [{ scope: "repository", policy: LAYER }] });
-const input = (action: Action, over: Partial<DecisionInput> = {}): DecisionInput => ({ action, policy: POLICY, phase: "running", secret_found: false, revocations: [], ...over });
+const input = (action: Action, over: Partial<DecisionInput> = {}): DecisionInput => ({ action, policy: POLICY, phase: "running", engine: "own-loop", secret_found: false, revocations: [], ...over });
 const publication = (action: Action, over: Partial<PublicationDecisionInput> = {}): PublicationDecisionInput =>
   ({ run_id: "0042", action, candidate_sha: commit("c"), policy: POLICY, revocations: [], ...over });
 
@@ -143,6 +143,23 @@ export const controlPlaneSuite: ContractSuite<ControlPlaneSubject> = {
       const d = value(await s.client.decide(await agentToken(s), input(makeAction("fs.write", "src/a.ts"), { revocations })));
       assert.equal(d.decision, "deny");
       assert.ok(d.rule_id.includes("rev-1"));
+    }),
+    contractCase("POL-17 a removed engine gives deny for each action of its runs, and not of the other runs", async (s) => {
+      const token = await agentToken(s);
+      const revocations = [{ revocation_id: "rev-2", effect: { type: "remove-engine" as const, engine: "own-loop" } }];
+      for (const [kind, target] of [["fs.read", "src/a.ts"], ["fs.write", "src/a.ts"], ["shell.exec", "ls"]] as const) {
+        assert.equal(value(await s.client.decide(token, input(makeAction(kind, target), { revocations }))).decision, "deny", kind);
+        assert.equal(value(await s.client.decide(token, input(makeAction(kind, target), { revocations, engine: "other" }))).decision, "allow", kind);
+      }
+    }),
+    contractCase("POL-20 the class of a layer applies to the rules of each layer", async (s) => {
+      const token = await agentToken(s);
+      const strict = (cls: "write" | "destructive", kind: ActionKind) => makePolicy({
+        layers: [{ scope: "organization", policy: { schema_version: 2, actions: { [kind]: { class: cls } } } }, { scope: "repository", policy: LAYER }],
+      });
+      assert.notEqual(value(await s.client.decide(token, input(makeAction("git.push", "agent/0042"), { policy: strict("destructive", "git.push") }))).decision, "allow");
+      assert.equal(value(await s.client.decide(token, input(makeAction("git.push", "agent/0042"), { policy: strict("write", "git.push") }))).decision, "allow");
+      assert.equal(value(await s.client.decide(token, input(makeAction("fs.read", "src/a.ts"), { policy: strict("write", "fs.read"), phase: "planning" }))).decision, "deny");
     }),
     contractCase("RUN-10 the publication gets the same rules, and only for a push and a PR", async (s) => {
       const token = s.personToken();

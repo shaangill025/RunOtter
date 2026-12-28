@@ -1,7 +1,5 @@
-import type { TokenUse, zModelFormat } from "../../src/index.ts";
-import type { z } from "zod";
+import type { ModelFormat, TokenUse } from "../../src/index.ts";
 
-export type ModelFormat = z.infer<typeof zModelFormat>;
 export type ReplyPart = { readonly type: "text"; readonly text: string } | { readonly type: "tool"; readonly name: string; readonly input: unknown };
 
 export interface ModelReply {

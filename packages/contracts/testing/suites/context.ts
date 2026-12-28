@@ -4,8 +4,14 @@ import { type ContractSuite, contractCase } from "../contract.ts";
 import { HISTORIES, type RunDriver } from "../run-driver.ts";
 import { POLICY, TASK, makePlan, makeRunIdentity } from "../samples.ts";
 
+/**
+ * The target commit contains `AGENTS.md` with `target_text`. A later commit, for example of the agent, has a different
+ * text. The target commit also contains files of the exclusions of POL-22, and `never_texts` are their contents and the later text.
+ */
 export interface ContextSubject {
   readonly context: ContextPort;
+  readonly target_text: string;
+  readonly never_texts: readonly string[];
   /** Folders that the implementation can read. */
   readonly input: Pick<ContextInput, "git_folder"> & { readonly organization_repository: string } & Partial<Pick<ContextInput, "run">>;
 }
@@ -50,6 +56,14 @@ export const contextSuite: ContractSuite<ContextSubject> = {
     contractCase("CTX-8 an organization repository that cannot be read is an error, and so is an absent plan", async (s) => {
       await assert.rejects(s.context.build(inputOf(s, HISTORIES.planning(), { organization_repository: "/absent/organization" }), never()));
       await assert.rejects(s.context.build(inputOf(s, HISTORIES.running(), { phase: "running" }), never()));
+    }),
+    contractCase("CTX-1 POL-22 the rules come from the target commit, and no excluded file is in the context", async (s) => {
+      for (const over of [{}, { phase: "running", reason: "recovery", plan: makePlan("0042") }] as const) {
+        const { items, manifest } = await build(s, inputOf(s, over.phase === undefined ? HISTORIES.planning() : HISTORIES.checking(), over));
+        const all = items.map((i) => i.text).join("\n") + JSON.stringify(manifest);
+        assert.ok(all.includes(s.target_text));
+        for (const t of s.never_texts) assert.ok(!all.includes(t), t);
+      }
     }),
     contractCase("RUN-13 an abort stops the operation", async (s) => {
       const stop = new AbortController();

@@ -19,6 +19,12 @@ export function isGitServiceHost(name: string): boolean {
   return GIT_SERVICE_HOSTS.some((h) => n === h || n.endsWith(`.${h}`));
 }
 
+/** The form of a pattern in a rule: a full name, or `*.` and a full name. Each other form is an error, for example `*` or an address. */
+export function isHostPattern(pattern: string): boolean {
+  const p = normal(pattern);
+  return isHostName(p.startsWith("*.") ? p.slice(2) : p);
+}
+
 /** A pattern is a full name, or `*.` and a name. `*.a.com` does not match `a.com`. */
 export function matchesHost(pattern: string, name: string): boolean {
   const p = normal(pattern), n = normal(name);

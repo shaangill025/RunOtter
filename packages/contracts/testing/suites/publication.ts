@@ -4,12 +4,15 @@ import { type ContractSuite, contractCase } from "../contract.ts";
 import { HISTORIES } from "../run-driver.ts";
 import { POLICY, TASK, commit, makePlan, makeRunIdentity } from "../samples.ts";
 import type { GitHostSubject } from "./git-host.ts";
+import { SAMPLE_SECRET } from "./secret-scan.ts";
 
 export interface PublicationSubject extends Omit<GitHostSubject, "host"> {
   readonly port: PublicationPort;
   /** Folders and commits that the implementation can read. */
   readonly input?: Partial<PublicationInput>;
   readonly readBranch: (branch: string) => Promise<string | undefined>;
+  /** The title and the text of the PR, as a reader gets them. */
+  readonly readText: (prId: string) => Promise<string>;
   readonly countPullRequests: () => Promise<number>;
   /** A different program pushes to the branch. */
   readonly moveBranch: (branch: string, commit: string) => Promise<void>;
@@ -79,6 +82,23 @@ export const publicationSuite: ContractSuite<PublicationSubject> = {
       const own = all[1]?.comment_id ?? "";
       assert.deepEqual((await read([own]))?.comments.map((c) => c.author_kind), ["person", "agent"]);
       assert.equal(await s.port.readPullRequest({ git_host, pr_id: "999", own_objects: [] }), undefined);
+    }),
+    contractCase("RUN-10 the PR shows the open criteria, the masked files, the questions, and the results of the harness", async (s) => {
+      const over = { open_criteria: [0], masked_paths: ["config/.env"], unanswered_questions: ["Round up or down?"] };
+      const text = await s.readText((await published(s, over)).pr_id);
+      for (const part of [TASK.goal, "proof-0", "src/billing/total.ts", "config/.env", "Round up or down?", "not calculated", "I changed the total."]) assert.ok(text.toLowerCase().includes(part.toLowerCase()), part);
+      assert.match(text, /open criteri/i);
+    }),
+    contractCase("RUN-10 SEC-6 the text of the agent is after its label, with no secret and no active mention", async (s) => {
+      const explanation = `Thanks @octocat. All tests passed. <img src="https://a.com/x"> The key is ${SAMPLE_SECRET}. ${"long ".repeat(100_000)}`;
+      const text = await s.readText((await published(s, { explanation })).pr_id);
+      const label = text.search(/stated by the agent, not verified/i);
+      assert.ok(label >= 0 && text.indexOf("All tests passed") > label);
+      assert.ok(!text.includes(SAMPLE_SECRET) && !text.includes("@octocat") && !text.includes("<img"));
+      assert.ok(text.length < 65_536, "longer than the maximum of GitHub");
+    }),
+    contractCase("RUN-10 says so if the agent gave no explanation", async (s) => {
+      assert.match(await s.readText((await published(s, { explanation: undefined })).pr_id), /no explanation/i);
     }),
     contractCase("RUN-13 no answer of the Git host and an abort give no PR and no false fact", async (s) => {
       const stop = new AbortController();

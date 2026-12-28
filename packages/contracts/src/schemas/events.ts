@@ -1,5 +1,6 @@
 // @req EVT-2, EVT-7, EVT-10, ORG-1, RUN-21, RUN-35, POL-17, GW-9, VER-12, GIT-3
 import { z } from "zod";
+import { isHostPattern } from "../formats/hosts.ts";
 import { type Sha256, hashData } from "../formats/canonical.ts";
 import { zMicroUsd, zMicroUsdDifference } from "../formats/money.ts";
 import { VersionedSchema } from "../formats/version.ts";
@@ -228,7 +229,8 @@ export const PAYLOADS = {
     revocation_id: zId,
     // Only these effects exist, so a revocation cannot give a permission (POL-17).
     effect: z.discriminatedUnion("type", [
-      z.strictObject({ type: z.literal("deny"), action: zActionKind, patterns: z.array(zText).min(1) }),
+      z.strictObject({ type: z.literal("deny"), action: zActionKind, patterns: z.array(zText).min(1) })
+        .refine((e) => e.action !== "net.fetch" || e.patterns.every(isHostPattern), "a host pattern is a full name, or `*.` and a name"),
       z.strictObject({ type: z.literal("remove-model"), model: zId }),
       z.strictObject({ type: z.literal("remove-engine"), engine: zId }),
       z.strictObject({ type: z.literal("remove-key"), key_id: zId }),

@@ -43,6 +43,8 @@ export interface DecisionInput {
   readonly policy: PolicySnapshot;
   /** From the log. The agent cannot give it (POL-6). */
   readonly phase: Phase;
+  /** The engine of the run. If a revocation removed it, each action is denied (POL-17). */
+  readonly engine: string;
   /** The secret scan found a secret in this file (POL-22). */
   readonly secret_found: boolean;
   readonly revocations: readonly Revocation[];

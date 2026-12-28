@@ -10,6 +10,7 @@ import type { Archive, WorkspaceCopy } from "./archive.ts";
 
 /** The path of the worktree in each container. */
 export const SANDBOX_WORKSPACE = "/workspace";
+export const SANDBOX_VERIFY = "/verify";
 
 const zHost = z.string().refine((h) => isHostName(h) && !isGitServiceHost(h), "a full host name that is not a Git service is necessary");
 
@@ -83,8 +84,12 @@ export interface ContainerInfo {
 export interface SandboxPort {
   /** `volume`: the implementation volume of the run stays for a repair and a recovery. `new`: it needs `copyIn`. */
   create(spec: SandboxSpec, signal: AbortSignal): Promise<SandboxResult<{ container_id: string; volume: "new" | "existing" }>>;
-  /** Stores a link as a link, and never follows it. */
-  copyIn(containerId: string, files: Archive, signal: AbortSignal): Promise<SandboxResult<object>>;
+  /**
+   * Stores a link as a link, and never follows it. `verify`: the verify scripts of the target commit go to
+   * `SANDBOX_VERIFY`, outside the worktree and read-only, so no link of the candidate can change their place. Only for
+   * a verification.
+   */
+  copyIn(containerId: string, files: Archive, signal: AbortSignal, place?: "worktree" | "verify"): Promise<SandboxResult<object>>;
   exec(containerId: string, request: ExecRequest, signal: AbortSignal): Promise<SandboxResult<{ result: ExecResult }>>;
   /** Replaces the list of hosts with an equal or smaller one. A connection to a removed host closes. */
   setNetwork(containerId: string, hosts: readonly string[]): Promise<SandboxResult<object>>;

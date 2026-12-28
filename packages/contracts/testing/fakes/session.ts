@@ -150,24 +150,26 @@ export class FakeSessionEnvironment implements SessionEnvironment {
   }
 }
 
-/** Follows links in memory. The rule for the location comes from the final target. */
+/** Follows links in memory, one part of the path after the other, as a file system does: `link/..` is the parent of the target. */
 function resolveIn(files: ReadonlyMap<string, ArchiveEntry>, asked: string): PathResolution {
-  let path = asked.startsWith(`${SANDBOX_WORKSPACE}/`) ? asked.slice(SANDBOX_WORKSPACE.length + 1) : asked;
-  for (let n = 0; n < 10; n++) {
-    if (path.startsWith("/")) return { status: "resolved", location: "outside" };
-    const parts: string[] = [];
-    for (const p of path.split("/")) {
-      if (p === "..") { if (parts.pop() === undefined) return { status: "resolved", location: "outside" }; }
-      else if (p !== "." && p !== "") parts.push(p);
+  const outside: PathResolution = { status: "resolved", location: "outside" };
+  const rest = (asked.startsWith(`${SANDBOX_WORKSPACE}/`) ? asked.slice(SANDBOX_WORKSPACE.length + 1) : asked).split("/");
+  if (rest.length > 1 && rest[0] === "") return outside;
+  const at: string[] = [];
+  let links = 0;
+  for (let part = rest.shift(); part !== undefined; part = rest.shift()) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (at.pop() === undefined) return outside;
+      continue;
     }
-    path = parts.join("/");
-    const at = linkInPath(files, path);
-    if (at === undefined) return path === "" ? { status: "unresolved", reason: "error" } : { status: "resolved", location: "worktree", path };
-    const link = files.get(at);
-    if (link?.type !== "link") break;
-    path = link.target.startsWith("/") ? link.target : [...at.split("/").slice(0, -1), link.target, path.slice(at.length + 1)].filter((p) => p !== "").join("/");
+    const entry = files.get([...at, part].join("/"));
+    if (entry?.type !== "link") at.push(part);
+    else if (entry.target.startsWith("/")) return outside;
+    else if (++links > 10) return { status: "unresolved", reason: "loop" };
+    else rest.unshift(...entry.target.split("/"));
   }
-  return { status: "unresolved", reason: "loop" };
+  return at.length === 0 ? { status: "unresolved", reason: "error" } : { status: "resolved", location: "worktree", path: at.join("/") };
 }
 
 export function makeFakeSession(): SessionSubject {

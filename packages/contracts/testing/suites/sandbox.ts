@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type ArchiveEntry, type ExecRequest, PROTECTED_PATHS, type SandboxPort, type SandboxSpec, hashBytes } from "../../src/index.ts";
+import { type ArchiveEntry, type ExecRequest, PROTECTED_PATHS, type SandboxPort, type SandboxSpec, SANDBOX_VERIFY, hashBytes } from "../../src/index.ts";
 import { archiveOf, file, filesOf, fromText, link } from "../archive.ts";
 import { type ContractSuite, contractCase } from "../contract.ts";
 import { POLICY, commit } from "../samples.ts";
@@ -35,8 +35,8 @@ async function output(s: SandboxPort, id: string) {
 }
 
 /**
- * The commands that each implementation must have: `echo`, `sleep`, `cat` with a path or with the standard input, and
- * `write <path> <text>`, which writes a file and ends with a code that is not 0 if it cannot.
+ * The commands that each implementation must have: `echo`, `sleep`, `cat` with a path or with the standard input,
+ * `mv <from> <to>`, and `write <path> <text>`, which writes a file and ends with a code that is not 0 if it cannot.
  */
 export const sandboxSuite: ContractSuite<SandboxPort> = {
   port: "sandbox",
@@ -132,6 +132,34 @@ export const sandboxSuite: ContractSuite<SandboxPort> = {
         assert.notEqual((await run(s, id, ["write", ".env", "x"])).exit_code, 0);
         assert.deepEqual((await output(s, id)).masked, [".env"]);
       }
+    }),
+    contractCase("POL-22 the masks of each new container apply to the volume that exists, also to a folder", async (s) => {
+      const first = await withFiles(s, [file(".env", "KEY=1"), file("secrets/k", "KEY=2"), file("a", "1")]);
+      await s.remove(first);
+      const id = await created(s, { masked_paths: [".env", "secrets"] });
+      for (const path of [".env", "secrets/k"]) assert.equal((await run(s, id, ["cat", path])).stdout.length, 0, path);
+      assert.notEqual((await run(s, id, ["write", "secrets/new", "x"])).exit_code, 0);
+      const { files, masked } = await output(s, id);
+      assert.deepEqual([...masked].sort(), [".env", "secrets"]);
+      assert.ok(!JSON.stringify(files).includes("KEY="));
+    }),
+    contractCase("SBX-2 no rename moves a protected or masked path, also not with its parent folder", async (s) => {
+      const id = await withFiles(s, [file("config/.env", "KEY=1"), file("config/a", "1"), file(".github/workflows/ci.yml", "on: push"), file("src/a", "1")], { masked_paths: ["config/.env"] });
+      for (const [from, to] of [["config", "other"], ["config/.env", "b"], [".github", "other"], ["src/a", ".github/workflows/b.yml"]] as const)
+        assert.notEqual((await run(s, id, ["mv", from, to])).exit_code, 0, from);
+      assert.equal((await run(s, id, ["mv", "src/a", "src/b"])).exit_code, 0);
+      const { files } = await output(s, id);
+      assert.deepEqual([files["src/b"], files[".github/workflows/ci.yml"], files["src/a"]], ["1", "on: push", undefined]);
+    }),
+    contractCase("VER-1 the verify scripts are outside the worktree and read-only, and only in a verification", async (s) => {
+      const id = await created(s, VERIFICATION);
+      assert.deepEqual(await s.copyIn(id, archiveOf([link("verify", "/verify"), file("a", "1")]), never()), { ok: true });
+      assert.deepEqual(await s.copyIn(id, archiveOf([file("check.sh", "target")]), never(), "verify"), { ok: true });
+      assert.equal(fromText((await run(s, id, ["cat", `${SANDBOX_VERIFY}/check.sh`])).stdout), "target");
+      assert.notEqual((await run(s, id, ["write", `${SANDBOX_VERIFY}/check.sh`, "x"])).exit_code, 0);
+      assert.equal((await output(s, id)).files["check.sh"], undefined);
+      const other = await created(s, { run_id: "0043" });
+      assert.deepEqual(await s.copyIn(other, archiveOf([file("check.sh")]), never(), "verify"), { ok: false, reason: "invalid" });
     }),
     contractCase("RUN-3 with no write access, no file changes", async (s) => {
       const id = await withFiles(s, [file("a", "1")], { writable: false });

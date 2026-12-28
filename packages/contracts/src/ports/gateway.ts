@@ -1,7 +1,7 @@
 // @req GW-1, GW-2, GW-3, GW-7, GW-8, GW-9, GW-10, GW-11, RUN-13
 import { type MicroUsd, callCost, fromStored } from "../formats/money.ts";
 import type { Payload, TokenUse } from "../schemas/events.ts";
-import type { ModelAlias, ModelsFile } from "../schemas/models.ts";
+import type { ModelAlias, ModelFormat, ModelsFile } from "../schemas/models.ts";
 import type { Revocation, ServerTool } from "../schemas/policy.ts";
 
 /** Prices for one million tokens. The three kinds of input do not overlap. */
@@ -64,11 +64,25 @@ export type RedactionHook = (request: ModelRequest) => ModelRequest | Promise<Mo
 /** The hook of the local profile. It changes nothing. */
 export const emptyRedactionHook: RedactionHook = (request) => request;
 
+/** `limit`: the run stops with `limit_reached`. `model-blocked`: no run can use the alias until a person examines it. */
+export type GatewayNotice =
+  | { readonly type: "limit"; readonly run_id: string; readonly limit: "cost" | "daily_cost" }
+  | { readonly type: "model-blocked"; readonly run_id: string; readonly model_alias: string; readonly cause: "different-model" | "cost-above-reservation" };
+
+/** The HTTP paths of the gateway, one for each format. The server of a provider has the same ones. */
+export const MODEL_PATHS = { "anthropic-messages": "/v1/messages", "openai-responses": "/v1/responses" } as const satisfies Record<ModelFormat, string>;
+/** The run key is at the place where a client of the format puts its provider key: `x-api-key: <key>` or `authorization: Bearer <key>`. */
+export const RUN_KEY_HEADERS = { "anthropic-messages": "x-api-key", "openai-responses": "authorization" } as const satisfies Record<ModelFormat, string>;
+/** A decimal number for `supplied_context_tokens` of `model.call` (CTX-5). The gateway removes it before the call goes to the provider. */
+export const CONTEXT_TOKENS_HEADER = "x-harness-context-tokens";
+
 export interface GatewayConfig {
   /** Each alias has exactly one model snapshot (GW-8) and a data label (GW-6). */
   readonly models: ModelsFile;
   readonly redact: RedactionHook;
   readonly journal: BudgetJournal;
+  /** For the run control. A refused call has only an HTTP answer, and the run control does not see it. */
+  readonly notify: (notice: GatewayNotice) => void;
   /** Milliseconds. The gateway sets the day of the daily budget, and not the caller. */
   readonly now: () => number;
 }
@@ -113,24 +127,31 @@ export type GatewayRefusal =
   | "unknown-run" | "unknown-model" | "unknown-reservation" | "run-limit" | "daily-limit"
   | "model-not-permitted" // the snapshot does not name the alias, or a revocation removed it or its key
   | "out-of-range" // the amount cannot be represented, or the token numbers are not valid
+  | "model-blocked" // an earlier call had a different model or a cost above its reservation
   | "log-refused" // the log did not store the reservation, so nothing is sent
   | "recovery-necessary"; // open reservations of before a crash
 
 type Result<T> = { ok: true; event: T } | { ok: false; reason: GatewayRefusal };
 
-/** What the gateway knows about a call. `unknown`: for example, an interrupted stream. */
-export type CallEnd = { type: "used"; use: TokenUse } | { type: "no-work" } | { type: "unknown" };
+/**
+ * What the gateway knows about a call. `unknown`: for example, an interrupted stream. If `reported_model` is not the
+ * snapshot of the alias, the highest price applies.
+ */
+export type CallEnd = { type: "used"; use: TokenUse; reported_model?: string } | { type: "no-work" } | { type: "unknown" };
 
 /**
  * The ledger of the gateway. Only its HTTP server uses these operations. Each one changes the ledger, and then appends
  * its event to the journal. Exception: `beginSend` has no event.
  */
 export interface BudgetLedger {
-  /** Atomic: parallel calls together do not go above a limit. */
+  /**
+   * Atomic: parallel calls together do not go above a limit. If a different process closes the reservation before its
+   * event is in the log, this operation appends the end also, and refuses.
+   */
   reserve(request: ReserveRequest): Promise<Result<Payload<"budget.reserved">>>;
   /** Immediately before the call goes to the provider. `false`: the reservation is closed, so nothing can be sent. */
   beginSend(reservationId: string): Promise<boolean>;
-  /** Settles or releases one reservation, one time. */
+  /** Settles or releases one reservation, one time. A cost above the reservation is settled in full and blocks the alias. */
   close(reservationId: string, end: CallEnd): Promise<Result<Payload<"budget.settled"> | Payload<"budget.released">>>;
   /** Corrects a settlement that was not certain. */
   reconcile(reservationId: string, settledEventId: string, use: TokenUse): Promise<Result<Payload<"budget.reconciled">>>;

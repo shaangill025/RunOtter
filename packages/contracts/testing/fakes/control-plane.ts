@@ -1,7 +1,7 @@
 import {
   AGENT_SCOPES, type Action, type ApiRefusal, type ApiResult, COMMAND_RULES, type Claims, type CompileInput, type ControlPlaneClient,
   type DecisionInput, type DecisionValue, type GateDecision, type Organization, type PolicySnapshot, type PublicationDecisionInput, type Revocation,
-  type TokenScope, activeWaiver, defaultDecision, excessPermissions, exclusionOf, exclusionRuleId, isProtectedPath, matchesRule, policyFormat,
+  type TokenScope, activeWaiver, defaultDecision, excessPermissions, exclusionOf, exclusionRuleId, isAtLeast, isProtectedPath, matchesRule, policyFormat,
 } from "../../src/index.ts";
 import type { ControlPlaneSubject } from "../suites/control-plane.ts";
 import { START, makePolicy } from "../samples.ts";
@@ -11,9 +11,11 @@ const no = (reason: ApiRefusal, detail?: string) => ({ ok: false as const, reaso
 const yes = <T>(value: T) => ({ ok: true as const, value });
 
 /** The decision table of the plan, with the first line that applies. */
-export function sampleDecision(action: Action, policy: PolicySnapshot, revocations: readonly Revocation[], phase?: DecisionInput["phase"], secretFound = false): GateDecision {
+export function sampleDecision(action: Action, policy: PolicySnapshot, revocations: readonly Revocation[], session?: Pick<DecisionInput, "phase" | "engine">, secretFound = false): GateDecision {
   const deny = (rule_id: string): GateDecision => ({ decision: "deny", rule_id });
   const { kind, resolution } = action;
+  // A layer can make the class more strict, and never less strict (POL-20).
+  const actionClass = policy.layers.reduce((c, { policy: { actions } }) => { const own = actions?.[kind]?.class; return own !== undefined && isAtLeast(own, c) ? own : c; }, action.class);
   const path = resolution?.status === "resolved" && resolution.location === "worktree" ? resolution.path : undefined;
   if (kind === "fs.read" && resolution !== undefined) {
     const excluded = exclusionOf(resolution, secretFound);
@@ -23,12 +25,14 @@ export function sampleDecision(action: Action, policy: PolicySnapshot, revocatio
     if (path === undefined) return deny(`baseline.${kind}.path`);
     if (isProtectedPath(path)) return deny(`baseline.${kind}.protected`);
   }
-  if (phase === "planning" && action.class !== "read") return deny(`phase.planning.${kind}`);
+  if (session?.phase === "planning" && actionClass !== "read") return deny(`phase.planning.${kind}`);
   const target = path ?? action.target;
+  for (const { revocation_id, effect } of revocations)
+    if (effect.type === "remove-engine" && effect.engine === session?.engine) return deny(`revocation.${revocation_id}`);
   for (const { revocation_id, effect } of revocations)
     if (effect.type === "deny" && effect.action === kind && effect.patterns.some((p) => matchesRule(kind, p, target, "deny"))) return deny(`revocation.${revocation_id}`);
   for (const decision of ["deny", "ask", "allow"] as const satisfies readonly DecisionValue[]) {
-    if (decision === "allow" && action.class === "destructive") continue;
+    if (decision === "allow" && actionClass === "destructive") continue;
     for (const { scope, policy: layer } of policy.layers)
       for (const p of layer.actions?.[kind]?.[decision] ?? []) if (matchesRule(kind, p, target, decision)) return { decision, rule_id: `${scope}.${kind}.${decision}.${p}` };
   }
@@ -67,7 +71,7 @@ export class FakeControlPlane implements ControlPlaneClient {
     const c = await this.#claims(agentToken, "gate.decide");
     if (!c.ok) return c;
     if (c.claims.kind !== "agent") return no("scope");
-    return yes(sampleDecision(i.action, i.policy, i.revocations, i.phase, i.secret_found));
+    return yes(sampleDecision(i.action, i.policy, i.revocations, i, i.secret_found));
   }
 
   async decidePublication(personToken: string, i: PublicationDecisionInput): Promise<ApiResult<GateDecision>> {

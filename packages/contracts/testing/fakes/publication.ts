@@ -1,6 +1,10 @@
 import { type PublicationInput, type PublicationPort, canonicalJson } from "../../src/index.ts";
 import type { PublicationSubject } from "../suites/publication.ts";
+import { SAMPLE_SECRET } from "../suites/secret-scan.ts";
 import { FakeGitHost, makeFakeGitHost } from "./git-host.ts";
+
+/** The text of an agent, with no secret, no active mention, and no HTML. */
+const harmless = (s: string) => s.replaceAll(SAMPLE_SECRET, "[secret]").replaceAll("@", "(at)").replaceAll("<", "&lt;");
 
 /** Uses the fake Git host. The text of the PR is only the data of the input. */
 export class FakePublication implements PublicationPort {
@@ -13,11 +17,15 @@ export class FakePublication implements PublicationPort {
 
   /** What the PR shows. It has no time and no random value, so a repeated publication gives the same text. */
   text(i: PublicationInput): string {
-    return canonicalJson({
-      goal: i.task.goal, plan: i.plan.id, assumptions: i.plan.assumptions, non_goals: i.plan.non_goals, history: i.history, changed_paths: i.changed_paths,
-      results: i.results.map((r) => [r.check_id, r.result]), open_criteria: i.open_criteria, questions: i.unanswered_questions, masked: i.masked_paths,
-      explanation: i.explanation ?? "The agent gave no explanation.", assurance: i.assurance.status, cost: i.cost.toString(), policy: i.policy_hash,
-    });
+    const recorded = {
+      goal: i.task.goal, plan: i.plan.id, non_goals: i.plan.non_goals, history: i.history, changed_paths: i.changed_paths, cost: i.cost.toString(), policy: i.policy_hash,
+      "open criteria": i.open_criteria, "unanswered questions": i.unanswered_questions, "masked files": i.masked_paths, "assurance level": "not calculated",
+    };
+    const explanation = (i.explanation === undefined ? "The agent gave no explanation." : harmless(i.explanation)).slice(0, 10_000);
+    return [
+      "## Recorded by the harness", canonicalJson(recorded), "## Verification", canonicalJson(i.results.map((r) => [r.check_id, r.result])),
+      "## Stated by the agent, not verified", canonicalJson({ assumptions: i.plan.assumptions.map(harmless) }), explanation,
+    ].join("\n\n");
   }
 
   async publish(i: PublicationInput, signal: AbortSignal): ReturnType<PublicationPort["publish"]> {
@@ -51,6 +59,7 @@ export function makeFakePublication(): PublicationSubject {
   return {
     port, ...persons,
     readBranch: (b) => host.readBranch(b),
+    readText: (id) => { const p = port.host.prs.get(id); return Promise.resolve(`${p?.title ?? ""}\n${p?.body ?? ""}`); },
     countPullRequests: () => Promise.resolve(port.host.prs.size),
     moveBranch: (b, c) => { port.host.branches.set(b, c); return Promise.resolve(); },
     setAvailable: (v) => { port.available = v; },

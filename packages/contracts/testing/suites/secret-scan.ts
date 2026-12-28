@@ -52,5 +52,15 @@ export const secretScanSuite: ContractSuite<SecretScanSubject> = {
       assert.equal((await s.scanner.scan(input(await s.folder(FILES)), stop.signal)).result, "error");
       assert.equal((await s.scanner.scan(input("/absent/folder"), never())).result, "error");
     }),
+    contractCase("SEC-6 no file and no comment of the repository can hide a secret", async (s) => {
+      const hidden = { "src/key.ts": FILES["src/key.ts"].replace(";", "; // gitleaks:allow") };
+      const first = await s.scanner.scan(input(await s.folder(hidden)), never());
+      assert.equal(first.result, "found");
+      const folder = await s.folder({
+        ...hidden, ".gitleaksignore": first.findings.map((f) => f.fingerprint).join("\n"), ".gitleaks.toml": '[allowlist]\npaths = [".*"]\n', ".gitignore": "src/\n",
+      });
+      const r = await s.scanner.scan(input(folder), never());
+      assert.deepEqual([r.result, r.findings.map((f) => f.path)], ["found", ["src/key.ts"]]);
+    }),
   ],
 };

@@ -38,5 +38,5 @@ export class FakeContext implements ContextPort {
 }
 
 export function makeFakeContext(): ContextSubject {
-  return { context: new FakeContext(["/organization"]), input: { git_folder: "/fake/git", organization_repository: "/organization" } };
+  return { context: new FakeContext(["/organization"]), target_text: "Rules of the repository", never_texts: ["Rules of the agent", "KEY="], input: { git_folder: "/fake/git", organization_repository: "/organization" } };
 }
