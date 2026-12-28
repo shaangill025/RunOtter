@@ -1,11 +1,16 @@
-// @req REPO-2, REPO-3, VER-19
-import { type ChecksFile, SchemaVersionError, checksFormat, describeInvalid } from "@harness/contracts";
+// @req REPO-2, REPO-3, REPO-7, VER-19
+import { type ChecksFile, SchemaVersionError, checksFormat, describeInvalid, foldPath, matchesPath } from "@harness/contracts";
 import { type GitReader, IncorrectInputError, isFile } from "@harness/verification";
 import { parseDocument } from "yaml";
 
 export const CHECKS_PATH = ".harness/checks.yaml";
 export const VERIFY_FOLDER = ".harness/verify";
 const MAX_BYTES = 1024 * 1024;
+
+/** A path of a module includes all files below it. Capital letters have no effect. */
+export function isInModule(m: ChecksFile["modules"][number], path: string): boolean {
+  return m.paths.some((p) => [p, `${p}/**`].some((q) => matchesPath(foldPath(q), foldPath(path))));
+}
 
 export function parseChecks(text: string, where: string): ChecksFile {
   const document = parseDocument(text, { version: "1.2", uniqueKeys: true });

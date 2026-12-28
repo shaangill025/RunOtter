@@ -1,0 +1,92 @@
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { policyFormat } from "@harness/contracts";
+import { type Files, SampleRepo, markerProgram, tempFolder } from "@harness/verification/testing";
+import { initRepository, parseChecks } from "../src/index.ts";
+
+const ALL = [".harness/policy.yaml", ".harness/checks.yaml", "AGENTS.md", "CLAUDE.md", ".harness/verify", ".harness/skills", ".harness/tasks"];
+const read = (repo: SampleRepo, path: string) => readFileSync(join(repo.dir, path), "utf8");
+const checksOf = (repo: SampleRepo) => parseChecks(read(repo, ".harness/checks.yaml"), "x");
+async function init(files: Files, target?: string) {
+  const repo = new SampleRepo();
+  repo.commit(files);
+  return { repo, outcome: await initRepository({ repository: repo.dir, ...(target === undefined ? {} : { target }) }) };
+}
+
+describe("harness repo init", () => {
+  it("REPO-1 makes files that obey their schemas, with tier 0, and changes nothing the second time", async () => {
+    const { repo, outcome } = await init({ a: "1" });
+    expect(outcome.created).toEqual(ALL);
+    expect(policyFormat.read(parse(read(repo, ".harness/policy.yaml")))).toEqual({ schema_version: 1, tier: 0 });
+    expect(checksOf(repo).checks).toHaveLength(1);
+    const tree = () => { repo.git("add", "-A"); return repo.git("write-tree"); };
+    const before = tree();
+    const again = await initRepository({ repository: repo.dir });
+    expect([again.created, [...again.kept].sort()]).toEqual([[], [...ALL].sort()]);
+    expect(tree()).toBe(before);
+  });
+
+  it("REPO-1 changes no file that exists, also a link with no target", async () => {
+    const { repo, outcome } = await init({ "AGENTS.md": "mine", "CLAUDE.md": { link: "absent" }, ".harness/checks.yaml": "not: valid", ".harness/verify/a.mjs": "1" });
+    expect(outcome.created).toEqual([".harness/policy.yaml", ".harness/skills", ".harness/tasks"]);
+    expect([read(repo, "AGENTS.md"), read(repo, ".harness/checks.yaml"), readdirSync(join(repo.dir, ".harness/verify"))]).toEqual(["mine", "not: valid", ["a.mjs"]]);
+    expect(outcome.notes.join()).toContain("CLAUDE.md exists and was not changed");
+  });
+
+  it("REPO-1 a link or a file in the place of a folder stops the command before it writes", async () => {
+    const outside = tempFolder();
+    for (const files of [{ ".harness": { link: outside } }, { ".harness/verify": { link: outside } }, { ".harness": "x" }] satisfies Files[]) {
+      await expect(init(files)).rejects.toThrow("is not a folder");
+      expect(readdirSync(outside)).toEqual([]);
+    }
+  });
+
+  it.each<[string, Files, string[][], string[] | undefined]>([
+    ["pnpm", { "package.json": '{"scripts":{"test":"x","lint":"y","deploy":"z"}}', "pnpm-lock.yaml": "" }, [["pnpm", "run", "lint"], ["pnpm", "run", "test"]], ["pnpm", "install", "--frozen-lockfile"]],
+    ["npm with no lock file", { "package.json": '{"scripts":{"test":"x"}}' }, [["npm", "run", "test"]], undefined],
+    ["npm", { "package.json": '{"scripts":{"test":"x"}}', "package-lock.json": "{}" }, [["npm", "run", "test"]], ["npm", "ci"]],
+    ["new yarn", { "package.json": '{"packageManager":"yarn@4.1.0","scripts":{"test":"x"}}', "yarn.lock": "__metadata:\n" }, [["yarn", "run", "test"]], ["yarn", "install", "--immutable"]],
+    ["make", { Makefile: "VAR := 1\ntest: build\n\ttrue\n" }, [["make", "test"]], undefined],
+  ])("REPO-1 uses the check commands that it finds: %s", async (_, files, checks, setup) => {
+    const { repo } = await init(files);
+    expect(checksOf(repo).checks.map((c) => c.run)).toEqual(checks);
+    expect(checksOf(repo).setup[0]?.run).toEqual(setup);
+    for (const c of checks) expect(read(repo, "AGENTS.md")).toContain(c.join(" "));
+  });
+
+  it("REPO-1 with no check command, the check always fails and a note tells the person", async () => {
+    for (const files of [{ a: "1" }, { "package.json": '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}' }, { "package.json": "{" }, { Makefile: "test := 1\n" }] satisfies Files[]) {
+      const { repo, outcome } = await init(files);
+      expect(checksOf(repo).checks.map((c) => [c.id, c.run.at(-1)?.endsWith("exit 1"), c.exit])).toEqual([["replace-this-check", true, 0]]);
+      expect(outcome.notes.join()).toContain("Replace it");
+    }
+  });
+
+  it("REPO-11 the pointer file contains one line that points to AGENTS.md", async () => {
+    expect(read((await init({ a: "1" })).repo, "CLAUDE.md")).toBe("@AGENTS.md\n");
+  });
+
+  it("VER-20 --target writes the setting, and a branch that does not exist stops the command before it writes", async () => {
+    const { repo, outcome } = await init({ a: "1" }, "main");
+    expect(repo.git("config", "--get-all", "harness.targetBranch")).toBe("main");
+    expect(outcome.notes.join()).not.toContain("No target branch");
+    expect((await init({ a: "1" })).outcome.notes.join()).toContain("--target");
+    for (const target of ["absent", "../../HEAD", ""]) {
+      const other = new SampleRepo();
+      other.commit({ a: "1" });
+      await expect(initRepository({ repository: other.dir, target })).rejects.toThrow();
+      expect([existsSync(join(other.dir, ".harness")), other.git("config", "--list").includes("harness")]).toEqual([false, false]);
+    }
+  });
+
+  it("VER-22 starts no program of the repository", async () => {
+    const repo = new SampleRepo();
+    repo.commit({ "package.json": '{"scripts":{"test":"touch EXECUTED"}}' });
+    const { program, marker } = markerProgram(tempFolder());
+    for (const key of ["core.fsmonitor", "core.editor", "core.pager", "filter.x.clean"]) repo.git("config", key, program);
+    await initRepository({ repository: repo.dir, target: "main" });
+    expect([existsSync(marker), existsSync(join(repo.dir, "EXECUTED"))]).toEqual([false, false]);
+  });
+});
