@@ -76,7 +76,7 @@ M0 has contracts and fakes only. Nothing in M0 stops a real agent. The table sho
 | Storage suite and replay | Durable storage | T17, T18, T24 |
 | Implemented fully | None | T19, T21 |
 | Gateway suite, with parallel calls and recovery | A gateway that calls a provider | T20 |
-| Locked versions, audit, and secret scan in CI | CI did not operate yet: no push was permitted | T26 |
+| Locked versions, audit, and secret scan in CI | Branch protection on `main` that makes the CI jobs necessary | T26 |
 | Git host suite | The connection to a real host | T27, T28 |
 | Identity suite | The token issuer and its key storage | T29 |
 

@@ -1,13 +1,13 @@
 # M0 acceptance report
 
-Date: 2026-12-27. Branch: `m0-contracts`. **Result: complete locally. CI on GitHub is pending, because no push is permitted yet.**
+Date: 2026-12-27. Branch: `m0-contracts`. **Result: complete, locally and in CI.** Pull request: [shaangill025/RunOtter#1](https://github.com/shaangill025/RunOtter/pull/1).
 
 ## Definition of done (SPEC.md, section 13)
 
 | Item | Result | Evidence |
 | --- | --- | --- |
 | `pnpm lint` and `pnpm test` locally | Satisfactory | 456 tests in 14 files, also in a clean clone of commit `54bc2dd` |
-| `pnpm lint` and `pnpm test` in CI | **Pending** | `.github/workflows/ci.yml` exists. It did not operate yet |
+| `pnpm lint` and `pnpm test` in CI | Satisfactory | [run 52203694969](https://github.com/shaangill025/RunOtter/actions/runs/52203694969) for commit `2d40c03`: the jobs `verify` and `supply-chain` pass |
 | One storage suite, two fakes, the same results | Satisfactory | `test/ports/contracts.test.ts`: 12 cases. Six storages with a defect fail the suite |
 | Each transition, refusal of others, replay | Satisfactory | `test/run/transitions.test.ts`, `test/run/rebuild.test.ts` |
 | Assurance level for each combination | Satisfactory | `test/engine/assurance.test.ts`: 393216 combinations of all conditions, and 18750 of the operation controls. A status other than `verified` never increases the level, for each of the 13 capabilities |
@@ -25,9 +25,9 @@ Date: 2026-12-27. Branch: `m0-contracts`. **Result: complete locally. CI on GitH
 | `pnpm install --frozen-lockfile` in a clean clone | Pass |
 | Built entry points `.` and `./testing` | Import correctly. The storage suite passes on the built files. The main entry point contains no fake |
 | `pnpm audit --audit-level high` | No known vulnerabilities |
-| Secret scan with gitleaks | **Not done.** The tool is not on this computer. A search for four common key formats found nothing |
-| Validation of the CI file with actionlint | **Not done.** The tool is not on this computer |
-| Tests on the pinned Node 26.15.1 | **Not done.** The local version is 26.10.0, which the package permits |
+| Secret scan with gitleaks | Pass in CI, for the full history. The tool is not on the local computer |
+| Validation of the CI file with actionlint | **Not done.** The tool is not on the local computer. GitHub accepted the file and ran the two jobs |
+| Tests on the pinned Node 26.15.1 | Pass in CI. The local version is 26.10.0, which the package permits |
 
 ## What M0 contains
 
@@ -48,7 +48,7 @@ M0 does not contain an engine, an adapter, a policy evaluator, a repo command, a
 3. The reader has only version 1 of each real schema. The test for an earlier version uses a sample schema with two versions.
 4. `org.yaml` has no schema. SPEC.md does not define its fields.
 5. One lint-configuration test exceeded its time limit of 5 seconds while the computer had a high load. The limit is now 30 seconds.
-6. The branch has no parent branch, because `main` has no commit. The first merge must decide how `main` starts.
+6. `main` started with the specification commit `bcb4893` only, after the work of M0 was complete. The pull request contains all other work.
 
 ## Risks that are not resolved
 
@@ -62,7 +62,7 @@ The engine interfaces are provisional. No statement about the capabilities of Cl
 
 ## Recommended next steps
 
-1. Permit a push, and let CI operate. Correct what it finds. Then decide how `main` starts.
+1. Examine and merge the pull request. Then make the jobs `verify` and `supply-chain` necessary for a merge into `main`. No branch protection exists now.
 2. Approve three small changes to SPEC.md: requirements for R1 and R2, and the rule for R5. Recommended for R5: `harness repo verify` operates only on commits that a person trusts, or in CI, until M2.
 3. Do M1 in this order: evidence store on the file system (with the M0 suite), check runner, diff guard, `repo verify`, then `repo init` and `repo audit`.
 4. Do the engine experiment after M1 and before M2.
