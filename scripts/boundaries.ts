@@ -42,7 +42,7 @@ export function checkFile(pkg: string, path: string, text: string, dependencies:
   return errors;
 }
 
-const TEST_TOOLS = ["vitest", "fast-check", "eslint", "typescript-eslint", "yaml"];
+const TEST_TOOLS = ["vitest", "fast-check", "eslint", "typescript-eslint"];
 
 export function checkManifest(pkg: string, json: PackageJson): string[] {
   const permitted = PERMITTED[pkg.split("/")[0] ?? ""];

@@ -1,6 +1,7 @@
 export * from "./formats/canonical.ts";
 export * from "./formats/money.ts";
 export * from "./formats/version.ts";
+export * from "./formats/paths.ts";
 export * from "./schemas/common.ts";
 export * from "./schemas/action.ts";
 export * from "./schemas/read-exclusions.ts";
@@ -8,6 +9,8 @@ export * from "./schemas/policy.ts";
 export * from "./schemas/task.ts";
 export * from "./schemas/plan.ts";
 export * from "./schemas/evidence.ts";
+export * from "./schemas/checks.ts";
+export * from "./schemas/verify-report.ts";
 export * from "./schemas/manifest.ts";
 export * from "./schemas/config-identity.ts";
 export * from "./schemas/decision.ts";

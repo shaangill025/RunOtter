@@ -1,9 +1,8 @@
 // @req SBX-1, SBX-2, SBX-3, SBX-4, SBX-7, POL-5
+import { PROTECTED_PATHS } from "../formats/paths.ts";
 import { z } from "zod";
 import { zId, zPathPattern, zPositive, zSha256, zText } from "../schemas/common.ts";
 
-/** The paths that an agent must never write (POL-5). A policy can add paths, but cannot remove these. */
-export const PROTECTED_PATHS: readonly string[] = [".harness/**", ".github/workflows/**"];
 
 export const zSandboxSpec = z
   .strictObject({

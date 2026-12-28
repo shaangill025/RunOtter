@@ -13,7 +13,7 @@
     "check:trace": "node scripts/trace.ts --check",
     "check:boundaries": "node scripts/boundaries.ts",
     "trace": "node scripts/trace.ts --write",
-    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:trace && pnpm check:boundaries"
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm check:trace && pnpm check:boundaries"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

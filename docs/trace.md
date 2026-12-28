@@ -6,7 +6,7 @@ An ID in this table has its **contract part** in the code: a type, a validator, 
 that the contract suite examines on a fake. It does not state that the runtime behaviour exists.
 Production behaviour starts at the milestone that SPEC.md gives.
 
-Implemented IDs: 93
+Implemented IDs: 102
 
 | ID | Code | Tests |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Implemented IDs: 93
 | ORG-4 | `packages/contracts/src/ports/identity.ts` | `packages/contracts/test/ports/invariants.test.ts: ORG-3 ORG-4 names each permission that the person does not have`<br>`packages/contracts/testing/suites/identity.ts: ORG-4 an agent cannot have more permissions than the person`<br>`packages/contracts/testing/suites/identity.ts: ORG-4 an agent token cannot make a different agent token` |
 | POL-2 | `packages/contracts/src/schemas/action.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-2 POL-13 action` |
 | POL-3 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-3 POL-19 deny is the most strict decision, and only a read in the worktree has the default allow` |
-| POL-5 | `packages/contracts/src/ports/sandbox.ts` | `packages/contracts/test/ports/invariants.test.ts: POL-5 the protected paths contain the policy, the checks, and the CI workflows` |
+| POL-5 | `packages/contracts/src/formats/paths.ts`<br>`packages/contracts/src/ports/sandbox.ts` | `packages/contracts/test/formats/paths.test.ts: POL-5 %j is protected`<br>`packages/contracts/test/formats/paths.test.ts: POL-5 %j is not protected`<br>`packages/contracts/test/formats/paths.test.ts: POL-5 each combination of capital and small letters is protected`<br>`packages/contracts/test/ports/invariants.test.ts: POL-5 the protected paths contain the policy, the checks, and the CI workflows` |
 | POL-7 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/run/rebuild.test.ts: POL-7 a counter can get to its limit, but not above it`<br>`packages/contracts/test/schemas/formats.test.ts: POL-7 limits are whole numbers, and amounts are exact USD` |
 | POL-8 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-8 POL-14 has the assurance minimum, the engines, the models, and the PR limit` |
 | POL-13 | `packages/contracts/src/schemas/action.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-13 no rule can allow a destructive action`<br>`packages/contracts/test/schemas/formats.test.ts: POL-2 POL-13 action` |
@@ -49,9 +49,14 @@ Implemented IDs: 93
 | RUN-35 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: RUN-35 the first event has the full start data`<br>`packages/contracts/test/schemas/events.test.ts: RUN-35 only the cause limit_reached names a limit, and it must name one` |
 | RUN-36 | `packages/contracts/src/run/rebuild.ts` | `packages/contracts/test/run/publication.test.ts: RUN-36 checks, then publication, then pr_open`<br>`packages/contracts/test/run/publication.test.ts: RUN-36 results belong to one commit and one cycle`<br>`packages/contracts/test/run/publication.test.ts: RUN-36 RUN-29 a denial of a person`<br>`packages/contracts/test/run/publication.test.ts: RUN-36 EVT-12 all orders` |
 | VER-4 | `packages/contracts/src/ports/evidence.ts`<br>`packages/contracts/src/schemas/evidence.ts` | `packages/contracts/test/schemas/formats.test.ts: VER-4 evidence has the candidate commit and a content hash, and is stale for a different commit`<br>`packages/contracts/test/schemas/formats.test.ts: VER-13 VER-4 evidence states its origin and its environment, and has no default for them`<br>`packages/contracts/testing/suites/evidence.ts: VER-4 refuses an item with no full candidate commit, and a second item with the same ID` |
+| VER-6 | `packages/contracts/src/formats/paths.ts` | `packages/contracts/test/formats/paths.test.ts: VER-6 %s is %s` |
 | VER-7 | `packages/contracts/src/ports/evidence.ts` | `packages/contracts/testing/suites/evidence.ts: VER-7 calculates the hash of the content, and gives back the same bytes` |
 | VER-11 | `packages/contracts/src/ports/evidence.ts` | `packages/contracts/testing/suites/evidence.ts: VER-11 a different run or organization cannot read an item, also with the correct ID`<br>`packages/contracts/testing/suites/evidence.ts: VER-11 removes old items, but keeps a file that a newer item uses` |
 | VER-13 | `packages/contracts/src/schemas/evidence.ts` | `packages/contracts/test/schemas/formats.test.ts: VER-13 VER-4 evidence states its origin and its environment, and has no default for them`<br>`packages/contracts/testing/suites/evidence.ts: VER-13 keeps the origin and the environment as the caller stated them, and refuses an item without them` |
+| VER-15 | `packages/contracts/src/schemas/verify-report.ts` | `packages/contracts/test/schemas/checks.test.ts: VER-15 a condition with no decision has priority, and no code can have operated` |
+| VER-17 | `packages/contracts/src/schemas/verify-report.ts` | `packages/contracts/test/schemas/checks.test.ts: VER-17 only code 0 is a success, and each result has its code` |
+| VER-18 | `packages/contracts/src/schemas/verify-report.ts` | `packages/contracts/test/schemas/checks.test.ts: VER-18 each command that is not passed makes the result failed, and no report can state a different result` |
+| VER-19 | `packages/contracts/src/schemas/verify-report.ts` | `packages/contracts/test/schemas/checks.test.ts: VER-19 checks of the commit itself never give the result passed` |
 | ENG-2 | `packages/contracts/src/engine/assurance.ts` | `packages/contracts/test/engine/assurance.test.ts: ASR-10 ENG-2 level for each combination of effective capabilities and profile controls` |
 | ENG-10 | `packages/contracts/src/engine/adapter.ts` | `packages/contracts/test/engine/adapter.test.ts: ENG-10 a delivery agrees with its phase` |
 | ENG-11 | `packages/contracts/src/engine/adapter.ts` | `packages/contracts/test/engine/adapter.test.ts: ENG-11 resumes only with a verified capability and existing session state` |
@@ -96,6 +101,10 @@ Implemented IDs: 93
 | DAT-6 | `packages/contracts/src/formats/money.ts` | `packages/contracts/test/formats/money.test.ts: DAT-6 stored money` |
 | DAT-7 | `packages/contracts/src/formats/money.ts` | `packages/contracts/test/formats/money.test.ts: DAT-7 cost of a call` |
 | DAT-8 | `packages/contracts/src/formats/money.ts` | `packages/contracts/test/formats/money.test.ts: DAT-8 range of money` |
+| REPO-2 | `packages/contracts/src/schemas/checks.ts` | `packages/contracts/test/schemas/checks.test.ts: REPO-2 the example of SPEC.md is valid, and the optional lists are empty by default`<br>`packages/contracts/test/schemas/checks.test.ts: REPO-2 refuses a file with no root check, no test files, or an unknown field`<br>`packages/contracts/test/schemas/checks.test.ts: REPO-2 a command is a list of words with an exit code and a time limit` |
+| REPO-3 | `packages/contracts/src/schemas/checks.ts` | `packages/contracts/test/schemas/checks.test.ts: REPO-3 a verify script is a file in the folder verify` |
+| REPO-7 | `packages/contracts/src/formats/paths.ts`<br>`packages/contracts/src/schemas/checks.ts` | `packages/contracts/test/formats/paths.test.ts: REPO-7 %s with %s gives %s`<br>`packages/contracts/test/formats/paths.test.ts: REPO-7 agrees with a second implementation for generated patterns`<br>`packages/contracts/test/formats/paths.test.ts: REPO-7 a pattern with many stars does not need exponential time`<br>`packages/contracts/test/schemas/checks.test.ts: REPO-7 a module has a name, paths, and its own checks, and each ID is used one time` |
+| REPO-12 | `packages/contracts/src/schemas/checks.ts` | `packages/contracts/test/schemas/checks.test.ts: REPO-12 the variables that the harness sets cannot be in the list` |
 | EVAL-9 | `packages/contracts/src/schemas/config-identity.ts` | `packages/contracts/test/schemas/formats.test.ts: EVAL-9 each part of the configuration changes its hash, and an unknown model is a stated fact` |
 | QLT-1 | `eslint.config.js` | `scripts/checks.test.ts: QLT-1 strict mode is on and the lint rules refuse the type any` |
 | QLT-2 | `scripts/trace.ts` | `scripts/checks.test.ts: QLT-2 trace check` |
