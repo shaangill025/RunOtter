@@ -1,5 +1,5 @@
 // @req REPO-1, REPO-10, REPO-11
-import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type ChecksFile, checksFormat, policyFormat } from "@harness/contracts";
 import { GitReader, IncorrectInputError, targetBranch, textOf } from "@harness/verification";
@@ -12,7 +12,10 @@ export const POINTER_FILES: Readonly<Record<string, { path: string; line: string
 const FOLDERS = [".harness/verify", ".harness/skills", ".harness/tasks"];
 /** In this order. Only the names are used, so no text of the manifest goes into a file. */
 const SCRIPTS = ["typecheck", "lint", "test"];
-const TEST_FILES = ["**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/test_*.py", "**/tests/**", "**/__tests__/**"];
+const TEST_FILES = [
+  "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/*_spec.*", "**/test_*.py", "**/tests/**", "**/__tests__/**",
+  "**/*Test.java", "**/*Tests.java", "**/*Test.kt", "**/*Test.cs", "**/*Tests.cs", "**/*Tests.swift",
+];
 const LOCKS: Readonly<Record<string, readonly string[]>> = {
   pnpm: ["pnpm-lock.yaml"], yarn: ["yarn.lock"], bun: ["bun.lock", "bun.lockb"], npm: ["package-lock.json", "npm-shrinkwrap.json"],
 };
@@ -60,8 +63,13 @@ export async function initRepository(a: { readonly repository: string; readonly 
     if (!existing.has(CHECKS_PATH)) {
       if (found.checks.length === 0) notes.push(`No check command was found. ${CHECKS_PATH} contains a check that always fails. Replace it.`);
       else notes.push(`Examine the commands in ${CHECKS_PATH}. A program that is not in a system folder needs --tool-path during the verification.`);
-      if (found.setup === undefined) notes.push("No lock file was found, so there is no setup command. A clean checkout has no installed dependencies.");
+      if (found.setup === undefined) notes.push(`${CHECKS_PATH} contains no setup command: ${found.noSetup}. A clean checkout has no installed dependencies.`);
     }
+    const actual = readdirSync(root);
+    for (const f of files.filter((x) => existing.has(x.path) && !x.path.includes("/") && !actual.includes(x.path)))
+      notes.push(`A file with the name ${f.path}, but with different capital letters, exists. Change its name to ${f.path}.`);
+    const isLink = existing.has(RULES_FILE) && lstatSync(join(root, RULES_FILE)).isSymbolicLink();
+    if (isLink) notes.push(`${RULES_FILE} is a link. Make it a normal file that contains the rules.`);
     for (const p of Object.values(POINTER_FILES))
       if (existing.has(p.path) && textOf(join(root, p.path))?.trim() !== p.line) notes.push(`${p.path} exists and was not changed. If it contains rules, move them to ${RULES_FILE}, and keep the line ${p.line}.`);
     return { created: paths.map((p) => p.path).filter((p) => !existing.has(p)), kept: [...existing], notes };
@@ -90,12 +98,14 @@ function exists(root: string, path: string, folder: boolean): boolean {
 
 interface Found {
   readonly setup: string[] | undefined;
+  readonly noSetup: string;
   readonly checks: { id: string; run: string[] }[];
 }
 
 /** Only commands that the repository contains: scripts of package.json, or the target `test` of a Makefile. */
 function findCommands(root: string): Found {
   const has = (file: string) => textOf(join(root, file)) !== undefined;
+  let setup: string[] | undefined, noSetup = "the command makes one only for package.json with a lock file of npm, pnpm, yarn, or bun";
   const manifest = readManifest(textOf(join(root, "package.json")));
   if (manifest !== undefined) {
     const named = /^(npm|pnpm|yarn|bun)@/.exec(typeof manifest["packageManager"] === "string" ? manifest["packageManager"] : "")?.[1];
@@ -106,11 +116,12 @@ function findCommands(root: string): Found {
       // npm writes this script into each new manifest.
       return typeof s === "string" && s.trim() !== "" && !s.includes("no test specified");
     });
-    const setup = LOCKS[manager]?.some(has) === true ? install(manager, textOf(join(root, "yarn.lock")) ?? "") : undefined;
-    if (names.length > 0) return { setup, checks: names.map((n) => ({ id: n, run: [manager, "run", n] })) };
+    setup = LOCKS[manager]?.some(has) === true ? install(manager, textOf(join(root, "yarn.lock")) ?? "") : undefined;
+    noSetup = `package.json uses ${manager}, but no lock file of ${manager} was found`;
+    if (names.length > 0) return { setup, noSetup, checks: names.map((n) => ({ id: n, run: [manager, "run", n] })) };
   }
   const makefile = ["GNUmakefile", "makefile", "Makefile"].map((f) => textOf(join(root, f))).find((t) => t !== undefined);
-  return { setup: undefined, checks: /^test[ \t]*:(?!=)/m.test(makefile ?? "") ? [{ id: "test", run: ["make", "test"] }] : [] };
+  return { setup, noSetup, checks: /^test[ \t]*:(?!=)/m.test(makefile ?? "") ? [{ id: "test", run: ["make", "test"] }] : [] };
 }
 
 function install(manager: string, yarnLock: string): string[] {

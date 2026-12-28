@@ -51,6 +51,11 @@ describe("harness repo audit", () => {
     expect(await missing(change)).toEqual(rules);
   });
 
+  it("REPO-13 a name or a command in a comment does not count", async () => {
+    const text = AGENTS.replace("`pnpm test`, and `pnpm test billing` for billing", "<!-- `pnpm test`, and `pnpm test billing` for billing -->").replace("Procedure: migration", "<!-- migration -->");
+    expect(await missing({ "AGENTS.md": text })).toEqual(["1.3", "2.3", "4.3"]);
+  });
+
   it("REPO-13 a module can have its own AGENTS.md", async () => {
     const text = AGENTS.replace(" for billing", "").replace("`pnpm test billing`", "nothing");
     expect(await missing({ "AGENTS.md": text })).toEqual(["1.3", "2.3"]);
@@ -60,9 +65,9 @@ describe("harness repo audit", () => {
   it("REPO-11 reports a second file with its own rules, but not a pointer or a link to AGENTS.md", async () => {
     for (const change of [
       { "CLAUDE.md": "@AGENTS.md\n- Use tabs.\n" }, { "CLAUDE.md": "Never use tabs, and see AGENTS.md\n" }, { "claude.md": "Use tabs.", "CLAUDE.md": null },
-      { ".cursor/rules/a.mdc": "Use tabs." }, { "packages/billing/GEMINI.md": "Use tabs." }, { ".github/copilot-instructions.md": "Use tabs." }, { "CLAUDE.md": { link: "RULES.md" } },
+      { ".cursor/rules/a.mdc": "Use tabs." }, { ".claude/rules/a.md": "Use tabs." }, { "packages/billing/GEMINI.md": "Use tabs." }, { ".github/copilot-instructions.md": "Use tabs." }, { "CLAUDE.md": { link: "RULES.md" } },
     ] satisfies Files[]) expect(await missing(change), JSON.stringify(change)).toEqual(["3.3"]);
-    for (const change of [{ "CLAUDE.md": { link: "AGENTS.md" } }, { "CLAUDE.md": "See [the rules](./AGENTS.md).\n" }, { "CLAUDE.md": "" }] satisfies Files[])
+    for (const change of [{ "CLAUDE.md": { link: "AGENTS.md" } }, { "CLAUDE.md": "See [the rules](./AGENTS.md).\n" }, { "CLAUDE.md": "Read AGENTS.md first." }, { "CLAUDE.md": "See AGENTS.md for the rules." }, { "CLAUDE.md": "" }] satisfies Files[])
       expect(await missing(change), JSON.stringify(change)).toEqual([]);
   });
 

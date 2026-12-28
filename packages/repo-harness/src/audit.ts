@@ -8,7 +8,7 @@ const SKILLS = ".harness/skills/";
 const MANIFESTS = ["package.json", "cargo.toml", "pyproject.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts", "composer.json", "gemfile"];
 /** Files that a coding agent reads as rules. A module can have its own AGENTS.md (REPO-7), so it is not in the list. */
 const OTHER_RULES = [
-  "**/CLAUDE.md", "**/CLAUDE.local.md", "**/GEMINI.md", "**/AGENT.md", "**/.cursorrules", "**/.cursor/rules/**", "**/.windsurfrules",
+  "**/CLAUDE.md", "**/CLAUDE.local.md", "**/.claude/rules/**", "**/GEMINI.md", "**/AGENT.md", "**/.cursorrules", "**/.cursor/rules/**", "**/.windsurfrules",
   "**/.windsurf/rules/**", "**/.clinerules", "**/.clinerules/**", ".github/copilot-instructions.md", ".github/instructions/**", "**/.junie/guidelines.md",
 ];
 
@@ -132,10 +132,10 @@ const nameOf = (path: string) => (path.slice(SKILLS.length).split("/")[0] ?? "")
 /** The part of a pattern before the first `*` or `?`. */
 const folderOf = (pattern: string) => pattern.split("/").slice(0, Math.max(0, pattern.split("/").findIndex((p) => /[*?]/.test(p))) || undefined).join("/");
 
-/** True if the text contains the name as full words. */
+/** True if the visible text contains the name as full words. A comment is not visible: init writes examples in comments. */
 function names(text: string, name: string): boolean {
   if (name === "" || /^[*?]/.test(name)) return false;
-  return new RegExp(`(?<![\\w-])${name.replaceAll(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")}(?![\\w-])`).test(text);
+  return new RegExp(`(?<![\\w-])${name.replaceAll(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")}(?![\\w-])`).test(withoutComments(text));
 }
 
 const withoutComments = (text: string) => text.replaceAll(/<!--[\s\S]*?(?:-->|$)/g, "");
@@ -144,7 +144,7 @@ const contentLines = (text: string) => withoutComments(text).split("\n").map((l)
 /** One line that only names a different file. A sentence with a rule is not a pointer. */
 function isPointer(text: string, file: string): boolean {
   const lines = withoutComments(text).split("\n").map((l) => l.trim()).filter((l) => l !== "");
-  return lines.length === 1 && new RegExp(`^(?:(?:see|read|follow|use)\\s+(?:the\\s+)?(?:file\\s+)?)?(?:@|\`|\\[[^\\]]*\\]\\()?[\\w./-]*?${file}\\.md[\`)]?\\.?$`, "i").test(lines[0] ?? "");
+  return lines.length === 1 && new RegExp(`^(?:(?:see|read|follow|use)\\s+(?:the\\s+)?(?:file\\s+)?)?(?:@|\`|\\[[^\\]]*\\]\\()?[\\w./-]*?${file}\\.md[\`)]?(?:\\s+(?:first|for\\s+(?:(?:the|all)\\s+)?rules))?\\.?$`, "i").test(lines[0] ?? "");
 }
 
 /** The text below each heading, with the headings of a lower level in it. A heading in a code block is text. */

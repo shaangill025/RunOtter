@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { policyFormat } from "@harness/contracts";
+import { matchesPath, policyFormat } from "@harness/contracts";
 import { type Files, SampleRepo, markerProgram, tempFolder } from "@harness/verification/testing";
 import { initRepository, parseChecks } from "../src/index.ts";
 
@@ -62,6 +62,26 @@ describe("harness repo init", () => {
       expect(checksOf(repo).checks.map((c) => [c.id, c.run.at(-1)?.endsWith("exit 1"), c.exit])).toEqual([["replace-this-check", true, 0]]);
       expect(outcome.notes.join()).toContain("Replace it");
     }
+  });
+
+  it("REPO-1 the note gives the correct reason for an absent setup command", async () => {
+    const scripts = '"scripts":{"test":"x"}';
+    const notes = async (files: Files) => (await init(files)).outcome.notes.join();
+    expect(await notes({ "package.json": `{"packageManager":"pnpm@10.0.0",${scripts}}`, "package-lock.json": "{}" })).toContain("no lock file of pnpm was found");
+    expect(await notes({ "Cargo.lock": "" })).toContain("only for package.json");
+    expect(await notes({ "package.json": "{}", "package-lock.json": "{}" })).not.toContain("no setup command");
+  });
+
+  it("RUN-8 the default patterns find the test files of the usual languages", async () => {
+    const { test_files } = checksOf((await init({ a: "1" })).repo);
+    for (const p of ["a.test.ts", "x/a_spec.rb", "x/FooTest.java", "x/FooTests.cs", "a_test.go", "x/test_a.py"]) expect(test_files.some((t) => matchesPath(t, p)), p).toBe(true);
+  });
+
+  it("REPO-11 a rules file that is a link, or that has different capital letters, gives a note", async () => {
+    expect((await init({ "AGENTS.md": { link: "CLAUDE.md" }, "CLAUDE.md": "rule" })).outcome.notes.join()).toContain("AGENTS.md is a link");
+    const { outcome } = await init({ "agents.md": "rule" });
+    // Only a file system that ignores capital letters has this problem.
+    if (outcome.kept.includes("AGENTS.md")) expect(outcome.notes.join()).toContain("different capital letters");
   });
 
   it("REPO-11 the pointer file contains one line that points to AGENTS.md", async () => {
