@@ -1,6 +1,6 @@
 # M1 acceptance report
 
-Date: 2026-12-27. **Result: the code is complete. Two items need a person, see below.** Pull requests: [4](https://github.com/shaangill025/RunOtter/pull/4), [5](https://github.com/shaangill025/RunOtter/pull/5), and the pull request that adds this file.
+Date: 2026-12-27. **Result: the code is complete and merged. One item needs a person, see below.** Pull requests: [4](https://github.com/shaangill025/RunOtter/pull/4), [5](https://github.com/shaangill025/RunOtter/pull/5), and [6](https://github.com/shaangill025/RunOtter/pull/6).
 
 ## Acceptance conditions (SPEC.md, section 11)
 
@@ -21,7 +21,7 @@ Date: 2026-12-27. **Result: the code is complete. Two items need a person, see b
 | Item | Result |
 | --- | --- |
 | The acceptance test passes with one command, locally and in CI | Satisfactory |
-| RunOtter examines its own pull requests with the build of the target branch | **Not fully shown.** The workflow operates, but this pull request can only get code 2. The checks of `.harness/checks.yaml` passed with `repo verify` on a computer, for a small change in a copy. The first pull request after the merge is the test in CI |
+| RunOtter examines its own pull requests with the build of the target branch | Satisfactory. Pull request 6 got code 2, and a person decided about its merge (VER-19). [Pull request 7](https://github.com/shaangill025/RunOtter/pull/7) changed no protected file and got code 0 with the checks of `main`: [run 52234352588](https://github.com/shaangill025/RunOtter/actions/runs/52234352588) for commit `e2ed11e` |
 | Each ID of the plan has a test in the trace | Satisfactory. The trace has 119 IDs in total, with the IDs of M0 |
 | The M0 evidence suite passes for the file system store | Satisfactory |
 | The report states what M1 does not protect | See below |
@@ -30,8 +30,7 @@ Date: 2026-12-27. **Result: the code is complete. Two items need a person, see b
 
 | Item | Reason |
 | --- | --- |
-| The merge of the pull request that adds `.harness/` and the workflows | It is the first repo harness, and it changes protected files (VER-19, VER-21). Its check `harness-verify` fails with code 2. This is correct |
-| One use of `harness-accept.yml` | GitHub starts a manual workflow only if the default branch contains it. Thus it was examined with actionlint and tests, but it did not operate before the merge |
+| One use of `harness-accept.yml` | GitHub starts a manual workflow only if the default branch contains it. It is on `main` now. It was examined with actionlint and tests, but it did not operate yet. The next pull request with a protected change is the test |
 
 ## Cross-model review
 
