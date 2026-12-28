@@ -62,6 +62,8 @@ The column "From" gives the milestone where the control starts to operate. A con
 
 | T28 | A push removes a commit that a person added to the branch | A1 | The push names the commit that the caller read. A different commit stops the push | GIT-2 | M0, M1 |
 | T29 | A changed, expired, or incomplete token gets permissions | A3, B6 | Signature first, then each claim, then the expiry time. An agent token has no more permissions than its person | IDN-1, IDN-3, ORG-4 | M0, M2 |
+| T30 | A workflow or an agent accepts a protected change with no decision of a person | A3 | The PR workflow never contains `--accept`. A person starts a separate workflow from the target branch, and the report names the record. **Partial**: the harness cannot examine who gave an argument | VER-15, VER-21 | M1 |
+| T31 | A commit defines its own checks or selects its own base, and the result looks independent | A3, A4 | The checks come from the base commit. Its own checks give code 4, not a success. The commit cannot select the base | VER-2, VER-19, VER-20 | M1 |
 
 ## What M0 contains
 
@@ -88,5 +90,5 @@ M0 has contracts and fakes only. Nothing in M0 stops a real agent. The table sho
 | R2 | **Candidate code in the verification container.** A test showed that the code can write a proof and end with code 0, and that `node --test` then reports success. VER-12 and VER-13 make this visible, but do not prevent it: a unit test imports the changed code, so its result always has the origin `candidate`. A person must examine it | M2 |
 | R3 | **Permitted hosts.** An allowlist by host name does not stop a push to a different account on `github.com` | M2 |
 | R4 | **Local owner.** On one computer, the owner of the files can change the log. The digest shows a change only if a copy of it is somewhere else | M5 |
-| R5 | **M1 has no sandbox.** `harness repo verify` executes candidate code before the container of M2 exists. VER-14 needs an argument with the full SHA, so this does not occur by accident. It does not stop an agent that has a shell on the host: the agent can give the argument | M2 |
+| R5 | **M1 has no sandbox.** `harness repo verify` executes candidate code before the container of M2 exists. VER-14 makes the static inspection the default and needs an argument with the full SHA and a basis, so this does not occur by accident. A temporary `HOME` is not an isolation: a test showed that a command can still read `~/.ssh`. It does not stop an agent that has a shell on the host: the agent can give the argument | M2 |
 | R6 | **Pattern exclusions.** A list of names does not find each credential. The secret scan (SEC-6) is necessary too | M2 |
