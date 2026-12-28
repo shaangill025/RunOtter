@@ -2,7 +2,8 @@
 import { z } from "zod";
 import { zCommit, zCount, zId, zSha256, zText, zTimestamp, zVersion1 } from "./common.ts";
 
-export const zEvidenceItem = z.strictObject({
+export const zEvidenceItem = z
+  .strictObject({
   schema_version: zVersion1,
   id: zId,
   org_id: zId,
@@ -19,12 +20,15 @@ export const zEvidenceItem = z.strictObject({
    * `candidate`: all other cases, for example a unit test that imports the changed code.
    */
   origin: z.enum(["harness", "candidate"]),
-  /** `host`: the commit was executed with no container (VER-14). */
-  environment: z.enum(["container", "host"]),
+  /** Where the code of the candidate commit operated. `none`: it did not operate, for example for the diff guard. */
+  environment: z.enum(["none", "container", "host"]),
   /** The position of the acceptance criterion in the task, if this item is a proof. */
   criterion: zCount.optional(),
   created_at: zTimestamp,
-});
+})
+  .refine((e) => e.environment !== "none" || e.origin === "harness", "with no candidate code, the origin is harness")
+  // Code on the host can change each process and file of the user, so nothing after it is independent (VER-13).
+  .refine((e) => e.environment !== "host" || e.origin === "candidate", "an execution on the host always has the origin candidate");
 export type EvidenceItem = z.infer<typeof zEvidenceItem>;
 
 /** Evidence for a different candidate commit does not show anything about this commit. */

@@ -178,8 +178,10 @@ describe("evidence, manifest, configuration, and decision", () => {
   });
   it("VER-13 VER-4 evidence states its origin and its environment, and has no default for them", () => {
     const e = makeEvidence("0042");
-    for (const origin of ["harness", "candidate"]) for (const environment of ["container", "host"])
-      expect(zEvidenceItem.parse({ ...e, origin, environment })).toMatchObject({ origin, environment });
+    const permitted = [["harness", "none"], ["harness", "container"], ["candidate", "container"], ["candidate", "host"]];
+    for (const origin of ["harness", "candidate"]) for (const environment of ["none", "container", "host"])
+      expect(zEvidenceItem.safeParse({ ...e, origin, environment }).success, `${origin} ${environment}`)
+        .toBe(permitted.some(([o, v]) => o === origin && v === environment));
     for (const key of ["origin", "environment"]) {
       expect(zEvidenceItem.safeParse(Object.fromEntries(Object.entries(e).filter(([k]) => k !== key))).success).toBe(false);
       expect(zEvidenceItem.safeParse({ ...e, [key]: "unknown" }).success).toBe(false);
