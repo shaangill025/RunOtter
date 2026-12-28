@@ -13,3 +13,7 @@ export * from "./schemas/config-identity.ts";
 export * from "./schemas/decision.ts";
 export * from "./schemas/events.ts";
 export * from "./run/states.ts";
+export * from "./run/transitions.ts";
+export * from "./run/decisions.ts";
+export * from "./run/chain.ts";
+export * from "./run/rebuild.ts";

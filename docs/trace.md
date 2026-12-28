@@ -6,35 +6,52 @@ An ID in this table has its **contract part** in the code: a type, a validator, 
 that the contract suite examines on a fake. It does not state that the runtime behaviour exists.
 Production behaviour starts at the milestone that SPEC.md gives.
 
-Implemented IDs: 40
+Implemented IDs: 57
 
 | ID | Code | Tests |
 | --- | --- | --- |
 | ORG-1 | `packages/contracts/src/schemas/events.ts`<br>`packages/contracts/src/schemas/evidence.ts` | `packages/contracts/test/schemas/events.test.ts: ORG-1 a run event needs the team, the actor, the run, and the sequence number`<br>`packages/contracts/test/schemas/formats.test.ts: ORG-1 an evidence record names its organization, team, and run` |
 | POL-2 | `packages/contracts/src/schemas/action.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-2 POL-13 action` |
 | POL-3 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-3 POL-19 deny is the most strict decision, and only a read in the worktree has the default allow` |
-| POL-7 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-7 limits are whole numbers, and amounts are exact USD` |
+| POL-7 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/run/rebuild.test.ts: POL-7 a counter can get to its limit, but not above it`<br>`packages/contracts/test/schemas/formats.test.ts: POL-7 limits are whole numbers, and amounts are exact USD` |
 | POL-8 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-8 POL-14 has the assurance minimum, the engines, the models, and the PR limit` |
 | POL-13 | `packages/contracts/src/schemas/action.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-13 no rule can allow a destructive action`<br>`packages/contracts/test/schemas/formats.test.ts: POL-2 POL-13 action` |
 | POL-14 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-8 POL-14 has the assurance minimum, the engines, the models, and the PR limit` |
 | POL-17 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: POL-17 a revocation has no effect that gives a permission` |
 | POL-19 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-3 POL-19 deny is the most strict decision, and only a read in the worktree has the default allow` |
 | POL-20 | `packages/contracts/src/schemas/action.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-20 a policy can only make a class more strict` |
-| POL-21 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-21 the tier is 0 or 1, the lowest applies, and the default is 0` |
+| POL-21 | `packages/contracts/src/run/transitions.ts`<br>`packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/run/transitions.test.ts: RUN-34 POL-21 tier`<br>`packages/contracts/test/schemas/formats.test.ts: POL-21 the tier is 0 or 1, the lowest applies, and the default is 0` |
 | POL-22 | `packages/contracts/src/schemas/read-exclusions.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-22 baseline read exclusions` |
 | RUN-1 | `packages/contracts/src/schemas/task.ts` | `packages/contracts/test/schemas/formats.test.ts: RUN-1 refuses a task with no criterion, or a criterion with no proof` |
+| RUN-6 | `packages/contracts/src/run/decisions.ts` | `packages/contracts/test/run/decisions.test.ts: RUN-6 at each time, exactly one of these is possible: an answer of a person, or the expiry`<br>`packages/contracts/test/run/decisions.test.ts: RUN-6 permission` |
 | RUN-14 | `packages/contracts/src/schemas/task.ts` | `packages/contracts/test/schemas/formats.test.ts: RUN-14 red-green needs a failed assertion on the target commit and a pass on the candidate` |
-| RUN-21 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: RUN-21 an outcome is a revert, a defect, or an incident` |
-| RUN-29 | `packages/contracts/src/schemas/decision.ts` | `packages/contracts/test/schemas/events.test.ts: RUN-29 only an answered question has an answer or a changed task`<br>`packages/contracts/test/schemas/formats.test.ts: RUN-29 a pending decision has a kind, an origin, and an expiry time after the request` |
+| RUN-18 | `packages/contracts/src/run/rebuild.ts` | `packages/contracts/test/run/rebuild.test.ts: RUN-18 a changed task makes the approval not valid, and the new plan is for the new task`<br>`packages/contracts/test/run/rebuild.test.ts: RUN-18 a changed path outside the modules sends the run from checking to planning` |
+| RUN-19 | `packages/contracts/src/run/rebuild.ts` | `packages/contracts/test/run/rebuild.test.ts: RUN-19 a wait for a person does not count` |
+| RUN-21 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/run/rebuild.test.ts: RUN-21 refuses an outcome for a run that is not merged`<br>`packages/contracts/test/schemas/events.test.ts: RUN-21 an outcome is a revert, a defect, or an incident` |
+| RUN-22 | `packages/contracts/src/run/transitions.ts` | `packages/contracts/test/run/transitions.test.ts: RUN-22 transition table`<br>`packages/contracts/test/run/transitions.test.ts: RUN-22 each generated sequence ends in a known state, and an end state stays` |
+| RUN-23 | `packages/contracts/src/run/decisions.ts` | `packages/contracts/test/run/decisions.test.ts: RUN-23 an expired question ends the run only if it blocks` |
+| RUN-24 | `packages/contracts/src/run/decisions.ts` | `packages/contracts/test/run/decisions.test.ts: RUN-24 the scope` |
+| RUN-25 | `packages/contracts/src/run/chain.ts` | `packages/contracts/test/run/chain.test.ts: RUN-25 refuses a second run on the branch in each state that can write or waits` |
+| RUN-26 | `packages/contracts/src/run/chain.ts` | `packages/contracts/test/run/chain.test.ts: RUN-26 the depth has a limit, and a failed child does not use it` |
+| RUN-27 | `packages/contracts/src/run/chain.ts` | `packages/contracts/test/run/chain.test.ts: RUN-27 only a person can start a run` |
+| RUN-28 | `packages/contracts/src/run/chain.ts` | `packages/contracts/test/run/chain.test.ts: RUN-28 a child starts at the candidate of its parent and keeps the target commit of the chain`<br>`packages/contracts/test/run/chain.test.ts: RUN-28 the end of the PR ends each run: pr_open as the PR, others cancelled, end states unchanged` |
+| RUN-29 | `packages/contracts/src/schemas/decision.ts` | `packages/contracts/test/run/decisions.test.ts: RUN-29 an expired permission is a deny, an expired verification ends the run`<br>`packages/contracts/test/schemas/events.test.ts: RUN-29 only an answered question has an answer or a changed task`<br>`packages/contracts/test/schemas/formats.test.ts: RUN-29 a pending decision has a kind, an origin, and an expiry time after the request` |
+| RUN-30 | `packages/contracts/src/run/decisions.ts` | `packages/contracts/test/run/decisions.test.ts: RUN-30 answers use the ID of the decision` |
 | RUN-31 | `packages/contracts/src/schemas/plan.ts` | `packages/contracts/test/schemas/formats.test.ts: RUN-31 a plan needs an ID, a version, a task hash, steps, and modules with paths` |
+| RUN-32 | `packages/contracts/src/run/decisions.ts` | `packages/contracts/test/run/decisions.test.ts: RUN-32 plan commands` |
+| RUN-33 | `packages/contracts/src/run/chain.ts` | `packages/contracts/test/run/chain.test.ts: RUN-33 the parent is the newest run in pr_open, also after a child that failed`<br>`packages/contracts/test/run/chain.test.ts: RUN-33 the branch goes back to the start commit after a child that failed or stopped` |
+| RUN-34 | `packages/contracts/src/run/transitions.ts` | `packages/contracts/test/run/transitions.test.ts: RUN-34 POL-21 tier` |
 | RUN-35 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: RUN-35 the first event has the full start data`<br>`packages/contracts/test/schemas/events.test.ts: RUN-35 only the cause limit_reached names a limit, and it must name one` |
 | VER-4 | `packages/contracts/src/schemas/evidence.ts` | `packages/contracts/test/schemas/formats.test.ts: VER-4 evidence has the candidate commit and a content hash, and is stale for a different commit` |
 | CTX-1 | `packages/contracts/src/schemas/manifest.ts` | `packages/contracts/test/schemas/formats.test.ts: CTX-1 CTX-2 each manifest names the manifest before it` |
 | CTX-2 | `packages/contracts/src/schemas/manifest.ts` | `packages/contracts/test/schemas/formats.test.ts: CTX-1 CTX-2 each manifest names the manifest before it`<br>`packages/contracts/test/schemas/formats.test.ts: CTX-2 refuses an item with no reason, or with lines in the wrong order` |
-| GW-9 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: GW-9 an uncertain settlement releases nothing` |
+| GW-9 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/run/rebuild.test.ts: GW-9 money in the replay`<br>`packages/contracts/test/schemas/events.test.ts: GW-9 an uncertain settlement releases nothing` |
 | EVT-2 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: EVT-2 envelope`<br>`packages/contracts/test/schemas/formats.test.ts: EVT-2 event` |
 | EVT-7 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: EVT-7 event types` |
-| EVT-10 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: EVT-10 digest of the execution record` |
+| EVT-8 | `packages/contracts/src/run/rebuild.ts` | `packages/contracts/test/run/rebuild.test.ts: EVT-8 EVT-9 histories that are not possible` |
+| EVT-9 | `packages/contracts/src/run/rebuild.ts` | `packages/contracts/test/run/rebuild.test.ts: EVT-9 the state from the events only`<br>`packages/contracts/test/run/rebuild.test.ts: EVT-8 EVT-9 histories that are not possible` |
+| EVT-10 | `packages/contracts/src/run/rebuild.ts`<br>`packages/contracts/src/schemas/events.ts` | `packages/contracts/test/run/rebuild.test.ts: EVT-10 end of a run`<br>`packages/contracts/test/schemas/events.test.ts: EVT-10 digest of the execution record` |
+| EVT-11 | `packages/contracts/src/run/rebuild.ts` | `packages/contracts/test/run/rebuild.test.ts: EVT-11 configuration hash` |
 | DAT-1 | `packages/contracts/src/formats/canonical.ts` | `packages/contracts/test/formats/canonical.test.ts: DAT-1 RFC 8785 conformance: %s`<br>`packages/contracts/test/formats/canonical.test.ts: DAT-1 canonical hash` |
 | DAT-2 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-2 data with no version is refused`<br>`packages/contracts/test/schemas/formats.test.ts: DAT-2 %s` |
 | DAT-3 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-3 a writer writes only the newest version and refuses an unknown field`<br>`packages/contracts/test/schemas/formats.test.ts: DAT-3 refuses an unknown field at each depth, so a typing error is not silent` |
