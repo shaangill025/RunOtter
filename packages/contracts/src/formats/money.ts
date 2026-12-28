@@ -44,6 +44,17 @@ export function parseUsd(value: string | number): MicroUsd {
   return microUsd(BigInt(m[1] ?? "0") * MILLION + BigInt((m[2] ?? "").padEnd(6, "0")));
 }
 
+/** An amount in a configuration file. The text stays as the person wrote it. */
+export const zUsd = z.union([z.string(), z.number()]).refine((v) => {
+  try {
+    parseUsd(v);
+    return true;
+  } catch (e) {
+    if (e instanceof MoneyError) return false;
+    throw e;
+  }
+}, "not a USD amount with a maximum of six decimal places");
+
 /** One kind of unit in a call, for example input tokens. The price is for one million units. */
 export interface CostPart {
   units: number;

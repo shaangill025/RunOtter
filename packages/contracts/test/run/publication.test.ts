@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { type EventType, type Payload, ReplayError, planHash, rebuildRun } from "../../src/index.ts";
-import { HISTORIES, type RunDriver, commit, hash, makeEvidence, makePlan } from "../../testing/index.ts";
+import { HISTORIES, type RunDriver, at, commit, hash, makeEvidence, makePlan } from "../../testing/index.ts";
 
 const OPEN = { from: "checking", to: "pr_open", cause: "checks_passed" } as const;
 const REPAIR = { from: "checking", to: "repairing", cause: "checks_failed" } as const;
 const check = (candidate_sha: string, result: "passed" | "failed" = "passed", check_id = "types"): Payload<"check.result"> => ({
-  check_id, candidate_sha, result, source: { type: "check", exit_code: result === "passed" ? 0 : 1, output_hash: hash(check_id) },
+  check_id, candidate_sha, result, source: { type: "check", end: "exited", exit_code: result === "passed" ? 0 : 1, duration_ms: 5, output_hash: hash(check_id) },
 });
 const denial = (candidate_sha: string, decision_id: string): Payload<"check.result"> => ({
-  check_id: "person", candidate_sha, result: "failed", source: { type: "person", decision_id, reason: "The test is too weak." },
+  check_id: `decision-${decision_id}`, candidate_sha, result: "failed", source: { type: "person", decision_id, reason: "The test is too weak." },
 });
 const publication = (candidate_sha: string, pr_id = "17"): Payload<"publication.completed"> => ({ pr_id, branch: "agent/0042", candidate_sha });
 /** Gives the replay of the history with one more event. */
@@ -20,6 +20,7 @@ describe("RUN-36 checks, then publication, then pr_open", () => {
     expect(rebuildRun(d.log.events).checks.size).toBe(0);
     d.check("passed").check("passed", "tests");
     expect(rebuildRun(d.log.events)).toMatchObject({ state: "checking", checks: new Map([["types", "passed"], ["tests", "passed"]]) });
+    d.proof().scan("publication");
     d.log.add("publication.completed", publication(d.candidate));
     expect(rebuildRun(d.log.events)).toMatchObject({ state: "checking", pr_id: "17" });
     d.log.add("run.state", OPEN);
@@ -28,13 +29,13 @@ describe("RUN-36 checks, then publication, then pr_open", () => {
   it("EVT-12 refuses pr_open with a transition of the table, but with no checks or no publication", () => {
     const d = HISTORIES.checking();
     expect(next(d, "run.state", OPEN)).toThrow("no check has a result");
-    d.check("passed");
+    d.verified();
     expect(next(d, "run.state", OPEN)).toThrow("publication.completed is necessary");
   });
   it("refuses a publication with no check, with a failed check, and for a different commit", () => {
     const d = HISTORIES.checking();
     expect(next(d, "publication.completed", publication(d.candidate))).toThrow("no check has a result");
-    d.check("passed");
+    d.verified();
     expect(next(d, "publication.completed", publication(commit("other")))).toThrow("not the candidate commit");
     d.check("failed", "tests");
     expect(next(d, "publication.completed", publication(d.candidate))).toThrow("the check tests failed");
@@ -45,7 +46,7 @@ describe("RUN-36 checks, then publication, then pr_open", () => {
       const d = HISTORIES[state]();
       expect(next(d, "publication.completed", publication(d.candidate || commit("x"))), state).toThrow("only possible in checking");
     }
-    const d = HISTORIES.checking().check("passed");
+    const d = HISTORIES.checking().verified();
     d.log.add("publication.completed", publication(d.candidate));
     expect(next(d, "publication.completed", publication(d.candidate, "18"))).toThrow("one time");
   });
@@ -58,7 +59,7 @@ describe("RUN-36 checks, then publication, then pr_open", () => {
     expect(next(HISTORIES.checking().check("passed"), "run.state", REPAIR)).toThrow("no check failed");
   });
   it("after the publication, refuses each event that could change the result", () => {
-    const d = HISTORIES.checking().check("passed");
+    const d = HISTORIES.checking().verified();
     d.log.add("publication.completed", publication(d.candidate));
     const plan = makePlan("0042");
     expect(next(d, "check.result", check(d.candidate, "failed", "late"))).toThrow("before the publication");
@@ -68,7 +69,7 @@ describe("RUN-36 checks, then publication, then pr_open", () => {
   });
   it("after the publication, a stop or an error is still possible, and the PR stays known", () => {
     for (const [to, cause] of [["cancelled", "stop_command"], ["failed", "error"]] as const) {
-      const d = HISTORIES.checking().check("passed");
+      const d = HISTORIES.checking().verified();
       d.log.add("publication.completed", publication(d.candidate)).add("run.state", { from: "checking", to, cause });
       expect(rebuildRun(d.log.events)).toMatchObject({ state: to, pr_id: "17" });
     }
@@ -95,11 +96,11 @@ describe("RUN-36 results belong to one commit and one cycle", () => {
     d.log.add("candidate.created", { candidate_sha: same, changed_paths: [] }).add("run.state", { from: "repairing", to: "checking", cause: "session_ended" });
     expect(rebuildRun(d.log.events).checks.size).toBe(0);
     expect(next(d, "publication.completed", publication(same))).toThrow("no check has a result");
-    d.log.add("check.result", check(same)).add("publication.completed", publication(same)).add("run.state", OPEN);
+    d.verified().log.add("publication.completed", publication(same)).add("run.state", OPEN);
     expect(rebuildRun(d.log.events).state).toBe("pr_open");
   });
   it("keeps the results during a decision for the verification", () => {
-    const d = HISTORIES.checking().check("passed").ask("verification").answer("answer");
+    const d = HISTORIES.checking().verified().ask("verification").answer("answer");
     d.log.add("publication.completed", publication(d.candidate)).add("run.state", OPEN);
     expect(rebuildRun(d.log.events).state).toBe("pr_open");
   });
@@ -109,7 +110,7 @@ describe("RUN-36 results belong to one commit and one cycle", () => {
     expect(rebuildRun(d.log.events).state).toBe("checking");
     expect(next(d, "evidence.added", { evidence: makeEvidence("0042") })).toThrow("different commit");
     expect(next(d, "evidence.added", { evidence: makeEvidence("0043", { candidate_sha: d.candidate }) })).toThrow("different run");
-    const comment = { comment_id: "c", pr_id: "17", author: "me", author_kind: "person", text: "x" } as const;
+    const comment = { comment_id: "c", pr_id: "17", author: "me", author_id: "1", author_kind: "person", updated_at: at(9), text: "x" } as const;
     expect(next(HISTORIES.pr_open(), "review.comment", comment)().state).toBe("pr_open");
     expect(next(HISTORIES.pr_open(), "review.comment", { ...comment, pr_id: "18" })).toThrow("open PR");
     expect(next(d, "review.comment", comment)).toThrow("open PR");
@@ -131,6 +132,8 @@ describe("RUN-36 RUN-29 a denial of a person", () => {
       const candidate_sha = sha(d.candidate);
       d.log.add("candidate.created", { candidate_sha, changed_paths: [] }).add("run.state", { from: "repairing", to: "checking", cause: "session_ended" })
         .add("check.result", check(candidate_sha));
+      d.candidate = candidate_sha;
+      d.proof().scan("publication");
       return next(d, "publication.completed", publication(candidate_sha));
     };
     expect(again((old) => old)).toThrow("a person denied");
@@ -152,15 +155,16 @@ describe("RUN-36 EVT-12 all orders", () => {
   function possible(order: readonly Symbol[]): boolean {
     const text = order.join(",");
     if (/\bold\b/.test(text) || /types.*types|tests.*tests/.test(text)) return false;
-    const passed = /^(?:(?:types|tests) passed,){1,2}publish(?:,open)?$/;
+    const passed = /^(?:(?:types|tests) passed,){0,2}publish(?:,open)?$/;
     const checks = /^(?:(?:types|tests) (?:passed|failed)(?:,|$))*$/;
     return checks.test(text) || passed.test(text) || (text.endsWith(",repair") && text.includes("failed") && checks.test(text.slice(0, -"repair".length)));
   }
 
+  // The proof of the criterion and the secret scan are there before each order, so also an order with no other check can be published.
   it("the replay accepts exactly the orders of the rule, for each order of one to four events", () => {
     const counts = { all: 0, opened: 0 };
     const examine = (order: readonly Symbol[]) => {
-      const d = HISTORIES.checking();
+      const d = HISTORIES.checking().proof().scan("publication");
       for (const s of order) {
         const [name = "", result] = s.split(" ");
         if (s === "open") d.log.add("run.state", OPEN);
@@ -183,7 +187,7 @@ describe("RUN-36 EVT-12 all orders", () => {
       if (order.length < 4) for (const s of symbols) extend([...order, s]);
     };
     extend([]);
-    // One or two checks, the publication, and pr_open: two orders each.
-    expect(counts).toEqual({ all: 9 + 9 ** 2 + 9 ** 3 + 9 ** 4, opened: 4 });
+    // No check: one order. One or two checks, the publication, and pr_open: two orders each.
+    expect(counts).toEqual({ all: 9 + 9 ** 2 + 9 ** 3 + 9 ** 4, opened: 5 });
   });
 });

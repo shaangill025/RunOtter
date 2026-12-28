@@ -2,7 +2,7 @@ import {
   type Cause, type Payload, type PendingDecision, type RunInit, type RunState, type Tier, TRANSITIONS, causeAfter, planHash,
   taskHash,
 } from "../src/index.ts";
-import { CHANGED_TASK, CONFIG_HASH, IDENTITY, RunLog, TASK, at, commit, hash, makeDecision, makePlan, makeQuestion, makeVerification } from "./samples.ts";
+import { CHANGED_TASK, CONFIG_HASH, IDENTITY, POLICY, RunLog, SCANNER, TASK, at, commit, hash, makeDecision, makePlan, makeQuestion, makeVerification } from "./samples.ts";
 
 type StatePayload = Extract<Payload<"run.state">, { from: unknown }>;
 
@@ -13,6 +13,7 @@ type StatePayload = Extract<Payload<"run.state">, { from: unknown }>;
 export class RunDriver {
   readonly log: RunLog;
   readonly tier: Tier;
+  readonly startCommit: string;
   state: RunState = "created";
   planVersion = 0;
   task = TASK;
@@ -26,6 +27,7 @@ export class RunDriver {
   constructor(init: Partial<RunInit> = {}, runId = "0042", orgId = "my-co") {
     this.log = new RunLog(runId, orgId).created(init);
     this.tier = init.tier ?? 1;
+    this.startCommit = init.start_commit ?? init.target_commit ?? commit("target");
   }
 
   /** The causes that the table permits now. */
@@ -35,7 +37,9 @@ export class RunDriver {
   }
 
   #move(to: RunState, cause: Cause): this {
-    const limit = cause === "limit_reached" ? { limit: "time" as const } : {};
+    const limit = cause === "limit_reached" ? { limit: "time" as const }
+      : cause === "pr_merged" || cause === "pr_closed" ? { pr_end: { by: "me", by_kind: "person" as const, head_commit: this.candidate || commit("no-candidate") } }
+      : {};
     this.log.add("run.state", { from: this.state, to, cause, ...limit } as StatePayload);
     this.state = to;
     return this;
@@ -51,7 +55,10 @@ export class RunDriver {
     const ref = () => ({ plan_id: this.#plan().id, plan_hash: planHash(this.#plan()) });
     const row = TRANSITIONS.find((t) => t.from === this.state && t.cause === cause && (t.tier === undefined || t.tier === this.tier));
     if (row === undefined) throw new Error(`${cause} is not possible in ${this.state}`);
-    if (cause === "prepared") log.add("config.recorded", { identity: IDENTITY, config_hash: CONFIG_HASH });
+    if (cause === "prepared") {
+      log.add("policy.recorded", { policy: POLICY });
+      this.scan("start").log.add("config.recorded", { identity: IDENTITY, config_hash: CONFIG_HASH, assurance: { status: "not-calculated" } });
+    }
     if (cause === "plan_proposed") {
       this.planVersion++;
       this.approved = false;
@@ -69,14 +76,14 @@ export class RunDriver {
       log.add("candidate.created", { candidate_sha: this.candidate, changed_paths: ["src/billing/total.ts"] });
     }
     if (cause === "checks_passed") {
-      this.check("passed").check("passed", "tests");
+      this.verified().check("passed", "tests");
       log.add("publication.completed", { pr_id: "17", branch: `agent/${log.runId}`, candidate_sha: this.candidate });
     }
     if (cause === "checks_failed") {
       if (this.denied === undefined) this.check("passed").check("failed", "tests");
       else
         log.add("check.result", {
-          check_id: "person", candidate_sha: this.candidate, result: "failed",
+          check_id: `decision-${this.denied}`, candidate_sha: this.candidate, result: "failed",
           source: { type: "person", decision_id: this.denied, reason: "The test does not show the bug." },
         });
     }
@@ -94,9 +101,31 @@ export class RunDriver {
 
   check(result: "passed" | "failed", check_id = "types"): this {
     this.log.add("check.result", {
-      check_id, candidate_sha: this.candidate, result, source: { type: "check", exit_code: result === "passed" ? 0 : 1, output_hash: hash(check_id) },
+      check_id, candidate_sha: this.candidate, result, source: { type: "check", end: "exited", exit_code: result === "passed" ? 0 : 1, duration_ms: 5, output_hash: hash(check_id) },
     });
     return this;
+  }
+
+  /** The proof of the only criterion of the sample tasks. */
+  proof(result: "passed" | "failed" = "passed"): this {
+    this.log.add("check.result", {
+      check_id: "proof-0", candidate_sha: this.candidate, result,
+      source: {
+        type: "proof", criterion: 0, proof_type: "red-green", target_end: "assertion-failed",
+        candidate_end: result === "passed" ? "passed" : "assertion-failed", output_hash: hash("proof"),
+      },
+    });
+    return this;
+  }
+
+  scan(phase: "start" | "publication", result: "clean" | "error" = "clean"): this {
+    this.log.add("secret.scan", { phase, commit_sha: phase === "start" ? this.startCommit : this.candidate, scanner: SCANNER, result, findings: [] });
+    return this;
+  }
+
+  /** All that a publication needs, with one check. */
+  verified(): this {
+    return this.check("passed").proof().scan("publication");
   }
 
   #pending: PendingDecision | undefined;

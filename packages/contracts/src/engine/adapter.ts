@@ -1,9 +1,10 @@
 // @req ENG-10, ENG-11, CTX-1
 // PROVISIONAL. The engine experiment between M1 and M2 examines these interfaces with Claude Code and Codex.
-import type { AssuranceLevel, Phase } from "../schemas/common.ts";
+import type { Phase } from "../schemas/common.ts";
 import type { Action, DecisionValue } from "../schemas/action.ts";
 import type { ContextManifest } from "../schemas/manifest.ts";
 import type { Plan } from "../schemas/plan.ts";
+import type { RunAssurance } from "../schemas/events.ts";
 import type { CompiledPolicy } from "../schemas/policy.ts";
 import type { Task } from "../schemas/task.ts";
 import type { EngineCapabilities } from "./capabilities.ts";
@@ -30,7 +31,7 @@ export interface RunContext {
   /** `planning` gives read-only permissions (RUN-3). */
   readonly phase: Phase;
   readonly policy: CompiledPolicy;
-  readonly assurance: AssuranceLevel;
+  readonly assurance: RunAssurance;
   /** The path of the worktree in the sandbox. */
   readonly workspace: string;
   readonly gate: (action: Action) => Promise<GateDecision>;

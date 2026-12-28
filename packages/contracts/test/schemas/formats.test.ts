@@ -42,7 +42,7 @@ describe("the examples of SPEC.md are valid", () => {
 });
 
 describe("policy", () => {
-  const layer = (over: object): unknown => ({ schema_version: 1, ...over });
+  const layer = (over: object): unknown => ({ schema_version: 2, ...over });
   const ok = (over: object) => {
     try {
       policyFormat.write(layer(over));
@@ -83,7 +83,7 @@ describe("policy", () => {
   });
   it("POL-21 the tier is 0 or 1, the lowest applies, and the default is 0", () => {
     expect(ok({ tier: 2 })).toBe(false);
-    const l = (tier?: 0 | 1): PolicyLayer => ({ schema_version: 1, ...(tier === undefined ? {} : { tier }) });
+    const l = (tier?: 0 | 1): PolicyLayer => ({ schema_version: 2, ...(tier === undefined ? {} : { tier }) });
     expect(effectiveTier([])).toBe(0);
     expect(effectiveTier([l()])).toBe(0);
     expect(effectiveTier([l(1), l()])).toBe(1);

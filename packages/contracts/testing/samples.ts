@@ -1,7 +1,7 @@
 import {
   type Action, type ConfigIdentity, type ContextManifest, type EventType, type EvidenceItem, type Payload,
-  type PendingDecision, type Plan, type RunEvent, type RunInit, type Sha256, type Task, type VerifyReport,
-  actionDigest, configHash, hashData, isRunEvent, manifestHash, planHash, recordDigest, taskHash, zEvent,
+  type PendingDecision, type Plan, type PolicySnapshot, type PolicySnapshotContent, type RunEvent, type RunInit, type Sha256, type Task, type VerifyReport,
+  actionDigest, configHash, hashData, isRunEvent, manifestHash, planHash, policyHash, recordDigest, taskHash, zEvent,
 } from "../src/index.ts";
 
 /** Valid data for tests. Each value is synthetic. */
@@ -27,6 +27,8 @@ export const makePlan = (runId: string, version = 1, task: Task = TASK): Plan =>
   summary: "Read the tax rate from the customer profile.",
   steps: ["Add a failing test.", "Use the tax rate of the customer."],
   modules: [{ name: "billing", paths: ["src/billing/**", "tests/invoice-total.spec.ts"] }],
+  assumptions: ["The customer profile contains the tax rate."],
+  non_goals: ["The layout of the invoice does not change."],
 });
 
 export const MANIFEST: ContextManifest = {
@@ -43,6 +45,26 @@ export const MANIFEST: ContextManifest = {
   }],
 };
 
+export const makePolicy = (over: Partial<PolicySnapshotContent> = {}): PolicySnapshot => {
+  const content: PolicySnapshotContent = {
+    schema_version: 1, tier: 1, minimum_assurance: "A2", engines: ["own-loop"], models: ["default"],
+    limits: {
+      steps: 60, cost_microusd: "5000000", active_minutes: 30, tool_seconds: 120, repair_cycles: 3, plan_revisions: 2, questions: 3,
+      child_depth: 3, person_day_microusd: "20000000", open_agent_prs: 5,
+    },
+    waits: { decision_minutes: 60, question_minutes: 60 },
+    keep_days: 90,
+    sandbox: { image: `sandbox@${hash("image")}`, cpus: 2, memory_mb: 2048, processes: 128, disk_mb: 4096 },
+    network: { hosts: ["registry.npmjs.org"], check_hosts: [] },
+    server_tools: [],
+    layers: [{ scope: "organization", policy: { schema_version: 2, tier: 1 } }],
+    ...over,
+  };
+  return { ...content, hash: policyHash(content) };
+};
+export const POLICY = makePolicy();
+export const SCANNER = { name: "sample-scanner", version: "1.0.0", hash: hash("scanner") };
+
 export const IDENTITY: ConfigIdentity = {
   schema_version: 1,
   engine: { id: "own-loop", version: "1.0.0", adapter_version: "1.0.0" },
@@ -52,7 +74,7 @@ export const IDENTITY: ConfigIdentity = {
   context_strategy: { id: "static", version: "1" },
   skills: {},
   tools: { bash: "1", edit: "1" },
-  policy_hash: hash("policy"),
+  policy_hash: POLICY.hash,
   budget: { steps: 60, cost_microusd: "5000000", minutes: 30, tool_seconds: 120, repair_cycles: 3, plan_revisions: 2, questions: 3 },
   sandbox_image_digest: hash("image"),
   verifier_version: "1",
@@ -163,7 +185,12 @@ const ref = { plan_id: "0042-p1", plan_hash: planHash(makePlan("0042")) };
 /** One valid payload for each event type. */
 export const PAYLOAD_SAMPLES: { [T in EventType]: Payload<T> } = {
   "run.state": { to: "created", init: makeInit() },
-  "config.recorded": { identity: IDENTITY, config_hash: CONFIG_HASH },
+  "policy.recorded": { policy: POLICY },
+  "secret.scan": {
+    phase: "start", commit_sha: commit("target"), scanner: SCANNER, result: "clean",
+    findings: [{ rule: "generic-api-key", path: "tests/keys.ts", line: 3, fingerprint: "tests/keys.ts:generic-api-key:3", permitted: true }],
+  },
+  "config.recorded": { identity: IDENTITY, config_hash: CONFIG_HASH, assurance: { status: "not-calculated" } },
   "plan.proposed": { plan: makePlan("0042"), plan_hash: ref.plan_hash },
   "plan.revision_requested": { ...ref, comment: "Add a test for a rate of 0%." },
   "plan.approved": ref,
@@ -172,21 +199,23 @@ export const PAYLOAD_SAMPLES: { [T in EventType]: Payload<T> } = {
   "context.delivered": { reason: "start", manifest: MANIFEST, manifest_hash: manifestHash(MANIFEST) },
   "engine.session": { event: "started", phase: "planning", session_id: "session-1" },
   "action.requested": { action: READ_ACTION },
-  "action.decision": { action: ACTION, decision: "deny", rule_id: "repo.git.push.deny.main", policy_hash: hash("policy") },
+  "action.decision": { action: ACTION, decision: "deny", rule_id: "repo.git.push.deny.main", policy_hash: POLICY.hash },
   "action.completed": { action_digest: READ_ACTION.digest, duration_ms: 3 },
   "action.failed": { action_digest: READ_ACTION.digest, duration_ms: 3, error: "not found" },
   "decision.requested": { decision: makeDecision("0042") },
   "decision.resolved": { decision_id: "dec-1", kind: "permission", result: "allow" },
-  "model.call": { call_id: "call-1", reservation_id: "res-1", model_alias: "default", result: "completed", input_tokens: 10, output_tokens: 5 },
+  "model.call": { call_id: "call-1", reservation_id: "res-1", model_alias: "default", result: "completed",
+    usage: { fresh: 10, "cache-write": 0, "cache-read": 0, output: 5 }, price_list_version: "2027-01", max_input_tokens: 20, max_output_tokens: 10,
+  },
   "budget.reserved": { reservation_id: "res-1", call_id: "call-1", amount_microusd: "1000", price_list_version: "2027-01" },
   "budget.settled": { reservation_id: "res-1", amount_microusd: "400", released_microusd: "600", certain: true, price_list_version: "2027-01" },
   "budget.released": { reservation_id: "res-1", amount_microusd: "1000" },
   "budget.reconciled": { settled_event_id: "evt-1", difference_microusd: "-100", price_list_version: "2027-01" },
   "candidate.created": { candidate_sha: commit("candidate"), changed_paths: ["src/billing/total.ts"] },
-  "check.result": { check_id: "types", candidate_sha: commit("candidate"), result: "passed", source: { type: "check", exit_code: 0, output_hash: hash("out") } },
+  "check.result": { check_id: "types", candidate_sha: commit("candidate"), result: "passed", source: { type: "check", end: "exited", exit_code: 0, duration_ms: 5, output_hash: hash("out") } },
   "evidence.added": { evidence: makeEvidence("0042") },
   "publication.completed": { pr_id: "17", branch: "agent/0042", candidate_sha: commit("candidate") },
-  "review.comment": { comment_id: "c-1", pr_id: "17", author: "me", author_kind: "person", text: "Use the shared helper." },
+  "review.comment": { comment_id: "c-1", pr_id: "17", author: "me", author_id: "1001", author_kind: "person", updated_at: at(30), text: "Use the shared helper." },
   "revocation.added": { revocation_id: "rev-1", effect: { type: "remove-model", model: "default" } },
   outcome: { outcome: "revert" },
   "run.finalized": { end_state: "merged", digest: hash("digest"), event_count: 40 },

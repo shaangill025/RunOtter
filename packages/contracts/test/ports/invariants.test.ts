@@ -14,7 +14,7 @@ describe("GW-3 GW-9 budget invariants", () => {
   it("a reservation is never below the cost of a call with these limits", async () => {
     await fc.assert(
       fc.property(fc.nat(500_000), fc.nat(500_000), fc.nat(500_000), fc.nat(64_000), fc.nat(1000), (fresh, read, write, text, spare) => {
-        const cost = actualCost(price, { input: { fresh, "cache-read": read, "cache-write": write }, output: { text } });
+        const cost = actualCost(price, { fresh, "cache-read": read, "cache-write": write, output: text });
         expect(maximumCost(price, fresh + read + write + spare, text + spare) >= cost).toBe(true);
       }),
       seeded(2000),
@@ -38,7 +38,7 @@ describe("GW-3 GW-9 budget invariants", () => {
         const spent: Record<string, bigint> = { a: 0n, b: 0n };
         const open = new Map<string, { run: string; amount: bigint; tokens: number }>();
         const uncertain = new Map<string, { run: string; amount: bigint; tokens: number }>();
-        const use = (tokens: number, part: number) => ({ input: { "cache-write": Math.floor((tokens * part) / 100) }, output: { text: Math.floor((tokens * part) / 100) } });
+        const use = (tokens: number, part: number) => ({ fresh: 0, "cache-read": 0, "cache-write": Math.floor((tokens * part) / 100), output: Math.floor((tokens * part) / 100) });
         for (const [i, s] of steps.entries()) {
           if (s.type === "reserve") {
             const r = await gateway.reserve({ run_id: s.run, call_id: `c${i}`, model_alias: "default", max_input_tokens: s.tokens, max_output_tokens: s.tokens, day: "d" });

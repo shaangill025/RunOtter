@@ -140,7 +140,7 @@ function readManifest(text: string | undefined): Record<string, unknown> | undef
 }
 
 function policy(): string {
-  const layer = policyFormat.write({ schema_version: 1, tier: 0 });
+  const layer = policyFormat.write({ schema_version: 2, tier: 0 });
   return `# The rules for agents in this repository. An agent must not change this file.
 # Tier 0: a run makes only a plan. Tier 1: a run can make a PR, and a person merges it.
 # An action with no rule gets the decision deny, but an agent can read the worktree.
@@ -149,12 +149,12 @@ ${stringify(layer)}`;
 
 function checks(found: Found): string {
   const file: ChecksFile = checksFormat.write({
-    schema_version: 1, env: [], test_files: TEST_FILES,
+    schema_version: 2, env: [], test_files: TEST_FILES,
     setup: found.setup === undefined ? [] : [{ id: "install", run: found.setup, seconds: 600 }],
     checks: found.checks.length === 0
       ? [{ id: "replace-this-check", run: ["/bin/sh", "-c", `echo "Replace this check in ${CHECKS_PATH}"; exit 1`], exit: 0, seconds: 10 }]
       : found.checks.map((c) => ({ ...c, exit: 0, seconds: 600 })),
-    verify: [], modules: [],
+    verify: [], proofs: [], modules: [],
   });
   return `# The commands that harness repo verify starts in a clean checkout, without a shell.
 # A failed check blocks the commit. A change to this file needs a decision of a person.

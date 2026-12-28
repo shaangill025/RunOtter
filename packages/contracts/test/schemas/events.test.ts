@@ -14,8 +14,8 @@ const event = (type: EventType, payload: unknown = PAYLOAD_SAMPLES[type], envelo
 const ok = (v: unknown) => zEvent.safeParse(v).success;
 
 describe("EVT-7 event types", () => {
-  it("contains the 28 types of SPEC.md", () => {
-    expect(EVENT_TYPES).toHaveLength(28);
+  it("contains the 30 types of SPEC.md", () => {
+    expect(EVENT_TYPES).toHaveLength(30);
   });
   it.each(EVENT_TYPES)("%s: accepts a valid payload and gives it back unchanged", (type) => {
     expect(zEvent.parse(event(type))).toEqual(event(type));
@@ -24,12 +24,12 @@ describe("EVT-7 event types", () => {
     expect(ok(event(type, { ...PAYLOAD_SAMPLES[type], extra: 1 }))).toBe(false);
     expect(ok(event(type, {}))).toBe(false);
     const accepted = EVENT_TYPES.filter((t) => ok(event(type, PAYLOAD_SAMPLES[t])));
-    // plan.approved and plan.refused have the same fields.
+    // plan.approved can have the fields of plan.refused.
     expect(accepted).toEqual(type === "plan.approved" || type === "plan.refused" ? ["plan.approved", "plan.refused"] : [type]);
   });
   it.each(EVENT_TYPES)("%s: refuses the payload if a necessary field is absent", (type) => {
     const sample = PAYLOAD_SAMPLES[type] as Record<string, unknown>;
-    const optional = ["input_tokens", "output_tokens"];
+    const optional = ["usage"];
     for (const key of Object.keys(sample).filter((k) => !optional.includes(k))) {
       const rest = Object.fromEntries(Object.entries(sample).filter(([k]) => k !== key));
       expect(PAYLOADS[type].safeParse(rest).success, key).toBe(false);
@@ -118,9 +118,90 @@ describe("payload rules", () => {
     expect(ok(event("outcome", { outcome: "good" }))).toBe(false);
   });
   it("a person can fail a check, but cannot make it pass", () => {
-    const c = { check_id: "guard", candidate_sha: commit("c"), source: { type: "person", decision_id: "d", reason: "Keep the test." } };
+    const c = { check_id: "decision-d", candidate_sha: commit("c"), source: { type: "person", decision_id: "d", reason: "Keep the test." } };
     expect(ok(event("check.result", { ...c, result: "failed" }))).toBe(true);
     expect(ok(event("check.result", { ...c, result: "passed" }))).toBe(false);
+  });
+});
+
+describe("EVT-7 rules of the events for M2", () => {
+  const changed = (type: EventType, over: object) => ok(event(type, { ...PAYLOAD_SAMPLES[type], ...over }));
+  const result = (over: object) => changed("check.result", over);
+
+  it("VER-12 VER-18 exactly a command that exited has an exit code, and only such a command can pass", () => {
+    const source = { type: "check", duration_ms: 1, output_hash: hash("o") };
+    for (const end of ["timed-out", "memory-limit", "container-lost", "not-started"]) {
+      expect(result({ result: "failed", source: { ...source, end } }), end).toBe(true);
+      expect(result({ result: "passed", source: { ...source, end } }), end).toBe(false);
+      expect(result({ result: "failed", source: { ...source, end, exit_code: 137 } }), end).toBe(false);
+    }
+    expect(result({ source: { ...source, end: "exited" } })).toBe(false);
+  });
+
+  it("RUN-14 the result of a proof agrees with its ends, for each combination", () => {
+    const ends = ["passed", "assertion-failed", "build-error", "import-error", "other-error"] as const;
+    const proof = (over: object, passed: boolean, check_id = "proof-0") =>
+      result({ check_id, result: passed ? "passed" : "failed", source: { type: "proof", criterion: 0, output_hash: hash("o"), ...over } });
+    for (const candidate_end of ends) {
+      for (const target_end of ends) for (const passed of [true, false])
+        expect(proof({ proof_type: "red-green", target_end, candidate_end }, passed)).toBe(passed === (target_end === "assertion-failed" && candidate_end === "passed"));
+      expect(proof({ proof_type: "test", candidate_end }, true)).toBe(candidate_end === "passed");
+    }
+    expect(proof({ proof_type: "red-green", candidate_end: "passed" }, true)).toBe(false);
+    expect(proof({ proof_type: "test", candidate_end: "passed", target_end: "passed" }, true)).toBe(false);
+    expect(proof({ proof_type: "test", candidate_end: "passed" }, true, "proof-1")).toBe(false);
+  });
+
+  it("EVT-7 a check cannot have the ID of a proof or of a decision", () => {
+    for (const check_id of ["proof-0", "decision-d"]) expect(result({ check_id }), check_id).toBe(false);
+    for (const check_id of ["setup-install", "verify-view"]) expect(result({ check_id }), check_id).toBe(true);
+  });
+
+  it("SEC-6 clean means that each finding is permitted, and the event has no place for the value", () => {
+    const finding = { rule: "key", path: "a.ts", line: 1, fingerprint: "f", permitted: false };
+    const scan = (over: object) => changed("secret.scan", over);
+    expect(scan({ findings: [finding] })).toBe(false);
+    expect(scan({ findings: [finding], result: "found" })).toBe(true);
+    expect(scan({ findings: [], result: "found" })).toBe(false);
+    expect(scan({ findings: [{ ...finding, permitted: true }], result: "found" })).toBe(false);
+    expect(scan({ findings: [], result: "error" })).toBe(true);
+    expect(scan({ findings: [{ ...finding, value: "x" }], result: "found" })).toBe(false);
+  });
+
+  it("GIT-3 exactly the end of a PR names the person and the head commit", () => {
+    const pr_end = { by: "me", by_kind: "person", head_commit: commit("h") };
+    const move = (cause: string, to: string, over: object) => ok(event("run.state", { from: "pr_open", to, cause, ...over }));
+    for (const [cause, to] of [["pr_merged", "merged"], ["pr_closed", "closed"]] as const) {
+      expect(move(cause, to, { pr_end })).toBe(true);
+      expect(move(cause, to, {})).toBe(false);
+    }
+    expect(move("stop_command", "cancelled", { pr_end })).toBe(false);
+  });
+
+  it("RUN-10 only a completed session that can change files has an explanation, with a size limit", () => {
+    const end = { event: "ended", phase: "running", session_id: "s", result: "completed", explanation: "I changed the total." };
+    expect(ok(event("engine.session", end))).toBe(true);
+    for (const bad of [{ phase: "planning" }, { result: "stopped" }, { result: "error" }, { explanation: "" }, { explanation: "x".repeat(20_001) }])
+      expect(ok(event("engine.session", { ...end, ...bad })), Object.keys(bad)[0]).toBe(false);
+  });
+
+  it("ASR-2 a run in M2 cannot record a level", () => {
+    for (const assurance of [{ status: "confirmed", level: "A2" }, "A2", {}]) expect(changed("config.recorded", { assurance })).toBe(false);
+  });
+
+  it("GW-3 the output includes the reasoning tokens, and a use that is not known is absent", () => {
+    const usage = { fresh: 1, "cache-write": 0, "cache-read": 0, output: 5 };
+    expect(changed("model.call", { usage: { ...usage, reasoning: 5 } })).toBe(true);
+    expect(changed("model.call", { usage: { ...usage, reasoning: 6 } })).toBe(false);
+    expect(changed("model.call", { usage: undefined, result: "interrupted" })).toBe(true);
+  });
+
+  it("ORG-6 an approval shows the waiver that it used", () => {
+    const waiver = { rule: "approver-differs-from-requester", owner: "me", expires: "2027-06-30" };
+    expect(changed("plan.approved", { waiver })).toBe(true);
+    expect(changed("plan.approved", { waiver: { ...waiver, expires: "June" } })).toBe(false);
+    expect(changed("decision.resolved", { waiver })).toBe(true);
+    expect(changed("decision.resolved", { result: "deny", waiver })).toBe(false);
   });
 });
 

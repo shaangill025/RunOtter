@@ -20,7 +20,8 @@ describe("harness repo init", () => {
   it("REPO-1 makes files that obey their schemas, with tier 0, and changes nothing the second time", async () => {
     const { repo, outcome } = await init({ a: "1" });
     expect(outcome.created).toEqual(ALL);
-    expect(policyFormat.read(parse(read(repo, ".harness/policy.yaml")))).toEqual({ schema_version: 1, tier: 0 });
+    expect(policyFormat.read(parse(read(repo, ".harness/policy.yaml")))).toEqual({ schema_version: 2, tier: 0 });
+    for (const f of [".harness/policy.yaml", ".harness/checks.yaml"]) expect(parse(read(repo, f)), f).toMatchObject({ schema_version: 2 });
     expect(checksOf(repo).checks).toHaveLength(1);
     const tree = () => { repo.git("add", "-A"); return repo.git("write-tree"); };
     const before = tree();

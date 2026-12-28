@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { VERIFY_EXIT, checksFormat, verifyReportFormat, verifyResult } from "../../src/index.ts";
+import { VERIFY_EXIT, checksFormat, reservedCheckIds, verifyReportFormat, verifyResult } from "../../src/index.ts";
 import { makeVerifyReport } from "../../testing/index.ts";
 
 const spec = readFileSync(join(import.meta.dirname, "../../../../SPEC.md"), "utf8");
@@ -12,19 +12,19 @@ const example = () => {
   return parse(block) as Record<string, unknown>;
 };
 const check = { id: "types", run: ["pnpm", "typecheck"], exit: 0, seconds: 300 };
-const minimal = { schema_version: 1, test_files: ["**/*.test.ts"], checks: [check] };
+const minimal = { schema_version: 2, test_files: ["**/*.test.ts"], checks: [check] };
 const accepts = (v: unknown) => { try { checksFormat.write(v); return true; } catch { return false; } };
 
 describe("checks.yaml", () => {
   it("REPO-2 the example of SPEC.md is valid, and the optional lists are empty by default", () => {
     expect(checksFormat.write(example()).verify[0]?.script).toBe("invoice-view.mjs");
-    expect(checksFormat.write(minimal)).toMatchObject({ env: [], setup: [], verify: [], modules: [] });
+    expect(checksFormat.write(minimal)).toMatchObject({ env: [], setup: [], verify: [], proofs: [], modules: [] });
   });
 
   it("REPO-2 refuses a file with no root check, no test files, or an unknown field", () => {
     const module = { name: "m", paths: ["a/**"], checks: [check] };
     expect(accepts(minimal)).toBe(true);
-    for (const bad of [{ checks: [] }, { checks: [], modules: [module] }, { test_files: [] }, { skip: true }, { schema_version: 2 }])
+    for (const bad of [{ checks: [] }, { checks: [], modules: [module] }, { test_files: [] }, { skip: true }, { schema_version: 3 }])
       expect(accepts({ ...minimal, ...bad }), JSON.stringify(bad)).toBe(false);
   });
 
@@ -54,6 +54,32 @@ describe("checks.yaml", () => {
   it("REPO-12 the variables that the harness sets cannot be in the list", () => {
     expect(accepts({ ...minimal, env: ["CI", "MY_TOKEN"] })).toBe(true);
     for (const v of ["PATH", "HOME", "TMPDIR", "HARNESS_EVIDENCE_DIR", "Path", "A=B", ""]) expect(accepts({ ...minimal, env: [v] }), v).toBe(false);
+  });
+});
+
+describe("checks.yaml, version 2", () => {
+  const proof = { id: "unit", run: ["pnpm", "vitest", "run"], seconds: 120, report: "vitest-json" };
+  it("RUN-14 a proof command has an ID that no other command uses, a time limit, and a known report format", () => {
+    expect(accepts({ ...minimal, proofs: [proof] })).toBe(true);
+    for (const bad of [{ id: "types" }, { run: [] }, { seconds: 0 }, { report: "junit" }, { exit: 0 }])
+      expect(accepts({ ...minimal, proofs: [{ ...proof, ...bad }] }), JSON.stringify(bad)).toBe(false);
+  });
+  it("DAT-4 reads version 1, writes only version 2, and does not change the meaning of version 1", () => {
+    const v1 = { ...minimal, schema_version: 1 };
+    expect(checksFormat.read(v1)).toEqual(checksFormat.read(minimal));
+    expect(accepts(v1)).toBe(false);
+    expect(() => checksFormat.read({ ...v1, proofs: [proof] })).toThrow();
+  });
+  it("RUN-14 an ID with a prefix of the harness is refused, and is found in a file with version 1", () => {
+    const own = ["proof-0", "setup-a", "verify-a", "decision-1"];
+    for (const id of own) {
+      const checks = [{ ...check, id }];
+      expect(accepts({ ...minimal, checks }), id).toBe(false);
+      expect(accepts({ ...minimal, modules: [{ name: "m", paths: ["a"], checks }] }), id).toBe(false);
+      expect(reservedCheckIds(checksFormat.read({ ...minimal, schema_version: 1, checks }))).toEqual([id]);
+    }
+    expect(reservedCheckIds(checksFormat.read(minimal))).toEqual([]);
+    expect(accepts({ ...minimal, checks: [{ ...check, id: "proofs" }] })).toBe(true);
   });
 });
 

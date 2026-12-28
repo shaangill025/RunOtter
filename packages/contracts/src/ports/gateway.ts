@@ -1,16 +1,18 @@
 // @req GW-2, GW-3, GW-7, GW-8, GW-9, GW-10, GW-11
-import { type MicroUsd, callCost } from "../formats/money.ts";
-import type { Payload } from "../schemas/events.ts";
+import { type MicroUsd, callCost, fromStored } from "../formats/money.ts";
+import type { Payload, TokenUse } from "../schemas/events.ts";
+import type { ModelAlias } from "../schemas/models.ts";
 
-/** Prices for one million units, by kind, for example `fresh`, `cache-read`, and `cache-write` for the input. */
-export interface ModelPrice {
-  readonly input: Readonly<Record<string, MicroUsd>>;
-  readonly output: Readonly<Record<string, MicroUsd>>;
+/** Prices for one million tokens. The three kinds of input do not overlap. */
+export interface TokenPrices {
+  readonly fresh: MicroUsd;
+  readonly "cache-write": MicroUsd;
+  readonly "cache-read": MicroUsd;
+  readonly output: MicroUsd;
 }
-
-export interface TokenUse {
-  readonly input: Readonly<Record<string, number>>;
-  readonly output: Readonly<Record<string, number>>;
+export interface ModelPrice extends TokenPrices {
+  /** The prices of the full call, if its input has this number of tokens or more. */
+  readonly long_input?: { readonly from_tokens: number; readonly prices: TokenPrices };
 }
 
 export interface PriceList {
@@ -18,32 +20,41 @@ export interface PriceList {
   readonly models: Readonly<Record<string, ModelPrice>>;
 }
 
-function highest(prices: Readonly<Record<string, MicroUsd>>): MicroUsd {
-  const all = Object.values(prices);
-  const first = all[0];
-  if (first === undefined) throw new Error("a model needs at least one input price and one output price");
-  return all.reduce((a, b) => (b > a ? b : a), first);
+/** The prices of the file have the stored form of an amount. */
+export function modelPrice(alias: Pick<ModelAlias, "prices" | "long_input">): ModelPrice {
+  const read = (p: ModelAlias["prices"]): TokenPrices => ({
+    fresh: fromStored(p.fresh), "cache-write": fromStored(p["cache-write"]), "cache-read": fromStored(p["cache-read"]), output: fromStored(p.output),
+  });
+  const { long_input: long } = alias;
+  return { ...read(alias.prices), ...(long === undefined ? {} : { long_input: { from_tokens: long.from_tokens, prices: read(long.prices) } }) };
 }
+
+const highest = (all: readonly [MicroUsd, ...MicroUsd[]]): MicroUsd => all.reduce((a, b) => (b > a ? b : a));
 
 /**
- * The maximum cost of a call: all input at the highest input price, and all output at the highest output price.
- * `maxInputTokens` must be exact or an upper limit.
+ * The maximum cost of a call: all input at the highest input price, and all output at the output price.
+ * `maxInputTokens` must be exact or an upper limit. The real input can be shorter, so the usual prices count too.
  */
 export function maximumCost(price: ModelPrice, maxInputTokens: number, maxOutputTokens: number): MicroUsd {
-  return callCost([
-    { units: maxInputTokens, pricePerMillion: highest(price.input) },
-    { units: maxOutputTokens, pricePerMillion: highest(price.output) },
-  ]);
+  const { long_input: long } = price;
+  const lists = long !== undefined && maxInputTokens >= long.from_tokens ? ([price, long.prices] as const) : ([price] as const);
+  const costs = lists.map((p) => callCost([
+    { units: maxInputTokens, pricePerMillion: highest([p.fresh, p["cache-write"], p["cache-read"]]) },
+    { units: maxOutputTokens, pricePerMillion: p.output },
+  ]));
+  return highest(costs as [MicroUsd, ...MicroUsd[]]);
 }
 
+/** `reasoning` is a part of `output` and has no price of its own. */
 export function actualCost(price: ModelPrice, use: TokenUse): MicroUsd {
-  const parts = (units: Readonly<Record<string, number>>, prices: Readonly<Record<string, MicroUsd>>) =>
-    Object.entries(units).map(([kind, n]) => {
-      const pricePerMillion = prices[kind];
-      if (pricePerMillion === undefined) throw new Error(`there is no price for ${kind}`);
-      return { units: n, pricePerMillion };
-    });
-  return callCost([...parts(use.input, price.input), ...parts(use.output, price.output)]);
+  const input = use.fresh + use["cache-write"] + use["cache-read"];
+  const p = price.long_input !== undefined && input >= price.long_input.from_tokens ? price.long_input.prices : price;
+  return callCost([
+    { units: use.fresh, pricePerMillion: p.fresh },
+    { units: use["cache-write"], pricePerMillion: p["cache-write"] },
+    { units: use["cache-read"], pricePerMillion: p["cache-read"] },
+    { units: use.output, pricePerMillion: p.output },
+  ]);
 }
 
 export interface ModelRequest {

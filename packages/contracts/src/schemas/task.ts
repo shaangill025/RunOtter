@@ -37,7 +37,8 @@ export function taskHash(task: Task): Sha256 {
 }
 
 /** How a test ended. `red` needs an assertion: a build or import error does not show the bug. */
-export type TestEnd = "passed" | "assertion-failed" | "build-error" | "import-error" | "other-error";
+export const zTestEnd = z.enum(["passed", "assertion-failed", "build-error", "import-error", "other-error"]);
+export type TestEnd = z.infer<typeof zTestEnd>;
 
 export function redGreenProves(onTarget: TestEnd, onCandidate: TestEnd): boolean {
   return onTarget === "assertion-failed" && onCandidate === "passed";

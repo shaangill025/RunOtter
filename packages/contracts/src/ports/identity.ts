@@ -1,10 +1,7 @@
 // @req IDN-1, IDN-2, IDN-3, ORG-3, ORG-4
 import { z } from "zod";
 import { zId, zPositive } from "../schemas/common.ts";
-
-export const ROLES = ["requester", "approver", "policy-owner", "operator", "budget-owner"] as const;
-export const zRole = z.enum(ROLES);
-export type Role = z.infer<typeof zRole>;
+import { type Role, zRole } from "../schemas/organization.ts";
 
 const common = {
   subject: zId,

@@ -214,7 +214,7 @@ The policy gate gives a decision in code for each action before the action occur
 
 ```yaml
 # .harness/policy.yaml
-schema_version: 1
+schema_version: 2
 tier: 1            # 0 plan only, 1 PR with a human merge
 assurance: { minimum: A2 }
 engines: [own-loop, claude-code, codex]
@@ -232,8 +232,13 @@ actions:                   # no match: allow for fs.read in the worktree, deny f
   git.push:
     allow: ["agent/*"]
     deny:  ["main", "release/*"]
+  pr.open:
+    allow: ["main"]        # the target is the target branch
   net.fetch:
-    allow: ["registry.npmjs.org", "github.com"]
+    allow: ["registry.npmjs.org"]
+network:                   # the lists of the proxy (SBX-3): exact names only
+  hosts: ["registry.npmjs.org"]
+  check_hosts: []          # hosts that a check can use after `setup` (VER-3)
 budgets:
   steps: 60
   usd: 5
@@ -376,13 +381,15 @@ id: "0042-p1"
 run_id: "0042"
 version: 1
 task_hash: "sha256:<task>"
-summary: Read the tax rate from the customer profile.
+summary: The invoice total ignores the tax rate of the customer. After the change, the total uses this rate.
 steps:
   - Add a failing test for a customer with a 5% tax rate.
   - Use the tax rate of the customer in the calculation.
 modules:
   - name: billing
     paths: ["src/billing/**", "tests/invoice-total.spec.ts"]
+assumptions: [Each customer has one tax rate.]
+non_goals: [The tax rates of old invoices do not change.]
 ```
 
 **Procedure for the developer**
@@ -803,7 +810,7 @@ AGENTS.md          # short rules for agents; a module can have its own file
 
 ```yaml
 # .harness/checks.yaml
-schema_version: 1
+schema_version: 2
 env: [CI]                      # added to PATH, HOME, and TMPDIR (REPO-12)
 test_files: ["**/*.test.ts"]
 setup:
@@ -812,6 +819,8 @@ checks:                        # one or more
   - { id: types, run: [pnpm, typecheck], exit: 0, seconds: 300 }
 verify:
   - { id: invoice-view, run: [node], script: invoice-view.mjs, seconds: 120 }
+proofs:                        # commands for one test file (RUN-14)
+  - { id: unit, run: [pnpm, vitest, run], seconds: 120, report: vitest-json }
 modules:
   - name: billing
     paths: ["src/billing/**"]

@@ -19,7 +19,7 @@ const COST = maximumCost(price, 1000, 100);
 const times = (n: number) => microUsd(COST * BigInt(n));
 const open = (g: GatewayPort, runs: number, daily: number, run_id = "0042") =>
   g.openRun({ run_id, person_id: "me", run_limit: times(runs), daily_limit: times(daily) });
-const used = { type: "used", use: { input: { "cache-read": 1000 }, output: { text: 10 } } } as const;
+const used = { type: "used", use: { fresh: 0, "cache-write": 0, "cache-read": 1000, output: 10 } } as const;
 
 async function reserved(g: GatewayPort, r: ReserveRequest) {
   const result = await g.reserve(r);

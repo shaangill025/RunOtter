@@ -6,6 +6,7 @@ export type AppendRefusal =
   | "sequence" // the sequence number exists, or there is a gap
   | "finalized" // only `outcome` and `budget.reconciled` are possible after `run.finalized`
   | "duplicate-id"
+  | "secret" // the event contains a known secret: the caller did not hide it before the hash (EVT-4)
   | "idempotency-conflict"; // the key exists with different content
 
 export type AppendResult =

@@ -5,8 +5,7 @@ export const SAMPLE_PRICES: PriceList & { models: { default: PriceList["models"]
   version: "sample-1",
   models: {
     default: {
-      input: { fresh: microUsd(3_000_000n), "cache-read": microUsd(300_000n), "cache-write": microUsd(3_750_000n) },
-      output: { text: microUsd(15_000_000n) },
+      fresh: microUsd(3_000_000n), "cache-read": microUsd(300_000n), "cache-write": microUsd(3_750_000n), output: microUsd(15_000_000n),
     },
   },
 };
