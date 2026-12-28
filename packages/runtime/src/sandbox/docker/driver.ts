@@ -344,7 +344,7 @@ export class DockerSandbox implements SandboxPort {
     if (!box.filled) await this.#fillTree(box, noFiles(), new AbortController().signal, () => undefined);
     // Again, immediately before the start: only this shows a link that came after `create`.
     const { mounts } = await this.#prepare(box);
-    const labels = (role: string) => this.#labels(spec.run_id, spec.purpose, { [LABEL.sandbox]: id, [LABEL.role]: role });
+    const labels = (role: string) => this.#labels(spec.run_id, spec.purpose, { [LABEL.sandbox]: id, [LABEL.role]: role, [LABEL.image]: spec.image });
     // With no host and nobody who answers a question, the container needs no sidecar, and then it has no network at all.
     const hosts = box.hosts, withNetwork = box.ask !== undefined || hosts.length > 0;
     const internal = withNetwork ? this.#name(id, "internal") : undefined, external = hosts.length > 0 ? this.#name(id, "external") : undefined;
@@ -637,7 +637,7 @@ export class DockerSandbox implements SandboxPort {
     if (box !== undefined) await this.#finish(box);
     // By label, so that this also operates for a container of a process that crashed.
     const all = await this.#find([LABEL.sandbox, containerId]);
-    if (all.length === 0) return no("unknown-container");
+    if (all.length === 0 && (await this.#findOther("networks", [LABEL.sandbox, containerId])).length === 0) return no("unknown-container");
     await Promise.all(all.filter((c) => c.Labels[LABEL.role] !== "keeper").map((c) => this.#kill(c.Id)));
     return OK;
   }
@@ -717,14 +717,26 @@ export class DockerSandbox implements SandboxPort {
     await Promise.all((await this.#findOther("networks", own)).map((n) => this.#docker.delete(`/networks/${n.name}`)));
     // The keeper is last: while it exists, `list` shows the container, so a crash here loses nothing.
     await Promise.all(all.filter(isKeeper).map(deleteContainer));
+    // After a crash, Docker can end a request of the earlier process only now. Such a container uses the volume.
+    await Promise.all((await this.#find(own)).map(deleteContainer));
     await Promise.all((await this.#findOther("volumes", own)).map((v) => this.#docker.delete(`/volumes/${v.name}`)));
     this.#boxes.delete(containerId);
   }
 
+  /**
+   * By each object and not only by the keeper: a request that Docker still executes when the harness crashes can make a
+   * network or a container after a recovery removed the keeper.
+   */
   async list(): Promise<readonly ContainerInfo[]> {
-    return (await this.#find([LABEL.role, "keeper"])).map(({ Labels: l }) => ({
-      container_id: l[LABEL.sandbox] ?? "", run_id: l[LABEL.run] ?? "", purpose: l[LABEL.purpose] === "verification" ? "verification" : "implementation", image: l[LABEL.image] ?? "",
-    }));
+    const [containers, networks] = await Promise.all([this.#find(), this.#findOther("networks")]);
+    const found = new Map<string, ContainerInfo>();
+    for (const l of [...containers.map((c) => c.Labels), ...networks.map((n) => n.labels)]) {
+      const container_id = l[LABEL.sandbox];
+      // A reader belongs to a run and not to a container. `removeVolumes` removes it.
+      if (container_id === undefined) continue;
+      found.set(container_id, { container_id, run_id: l[LABEL.run] ?? "", purpose: l[LABEL.purpose] === "verification" ? "verification" : "implementation", image: l[LABEL.image] ?? "" });
+    }
+    return [...found.values()];
   }
 
   async listVolumes(): Promise<readonly string[]> {

@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { type SandboxPort, type SandboxSpec, hashBytes } from "@harness/contracts";
+import type { SandboxPort, SandboxSpec } from "@harness/contracts";
 import { POLICY, makeSandboxSpec } from "@harness/contracts/testing";
 import { DockerSandbox, type DockerSandboxOptions } from "@harness/runtime/sandbox";
 import { DockerEngine } from "../../src/sandbox/docker/engine.ts";
@@ -74,4 +74,3 @@ export function forSuite(port: DockerSandbox, image: string): SandboxPort {
   });
 }
 export const never = (): AbortSignal => new AbortController().signal;
-export const hashOf = (text: string) => hashBytes(new TextEncoder().encode(text));

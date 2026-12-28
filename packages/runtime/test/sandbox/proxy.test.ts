@@ -181,7 +181,7 @@ describe("the proxy (SBX-3)", () => {
 describe("the first message of a TLS client (SBX-3)", () => {
   it("SBX-3 reads the message of a real client, at each point where it can stop", async () => {
     const wire = new PassThrough();
-    const client = tlsConnect({ socket: Object.assign(new PassThrough(), { write: (c: Buffer) => wire.write(c) }) as unknown as Socket, servername: "registry.example.com" });
+    const client = tlsConnect({ socket: Object.assign(new PassThrough(), { write: (c: Buffer) => wire.write(c) }), servername: "registry.example.com" });
     client.on("error", () => undefined);
     const [data] = await once(wire, "data") as [Buffer];
     client.destroy();
