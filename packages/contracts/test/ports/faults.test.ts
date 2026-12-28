@@ -109,4 +109,23 @@ describe("the wrapper for faults", () => {
     await refused;
     expect(await storage.readRun("my-co", events[0]?.envelope.run_id ?? "")).toHaveLength(events.length);
   });
+
+  it("a stop ends a read that waits, and a break closes the source", async () => {
+    let closed = 0;
+    const source = {
+      stop: () => Promise.resolve(),
+      endless: (async function* () { try { yield 1; await new Promise(() => undefined); } finally { closed++; } })(),
+      short: (async function* () { try { await Promise.resolve(); yield 1; yield 2; } finally { closed++; } })(),
+    };
+    const s = new FaultyProcess([{ at: "source.stop", effect: { type: "stop-before" } }]).wrap("source", source);
+    for await (const n of s.short) if (n === 1) break;
+    expect(closed).toBe(1);
+    const seen: number[] = [];
+    const reader = (async () => { for await (const n of s.endless) seen.push(n); })();
+    const refused = expect(reader).rejects.toThrow(ProcessStopped);
+    await new Promise((done) => setTimeout(done, 1));
+    await expect(s.stop()).rejects.toThrow(ProcessStopped);
+    await refused;
+    expect(seen).toEqual([1]);
+  });
 });

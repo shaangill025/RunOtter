@@ -37,7 +37,7 @@ const LAYER: PolicyLayer = {
 const POLICY = makePolicy({ layers: [{ scope: "repository", policy: LAYER }] });
 const input = (action: Action, over: Partial<DecisionInput> = {}): DecisionInput => ({ action, policy: POLICY, phase: "running", engine: "own-loop", secret_found: false, revocations: [], ...over });
 const publication = (action: Action, over: Partial<PublicationDecisionInput> = {}): PublicationDecisionInput =>
-  ({ run_id: "0042", action, candidate_sha: commit("c"), policy: POLICY, revocations: [], ...over });
+  ({ run_id: "0042", action, candidate_sha: commit("c"), engine: "own-loop", policy: POLICY, revocations: [], ...over });
 
 function value<T>(r: ApiResult<T>): T {
   assert.ok(r.ok, JSON.stringify(r));
@@ -151,6 +151,8 @@ export const controlPlaneSuite: ContractSuite<ControlPlaneSubject> = {
         assert.equal(value(await s.client.decide(token, input(makeAction(kind, target), { revocations }))).decision, "deny", kind);
         assert.equal(value(await s.client.decide(token, input(makeAction(kind, target), { revocations, engine: "other" }))).decision, "allow", kind);
       }
+      for (const [engine, expected] of [["own-loop", "deny"], ["other", "allow"]] as const)
+        assert.equal(value(await s.client.decidePublication(s.personToken(), publication(makeAction("git.push", "agent/0042"), { revocations, engine }))).decision, expected, engine);
     }),
     contractCase("POL-20 the class of a layer applies to the rules of each layer", async (s) => {
       const token = await agentToken(s);

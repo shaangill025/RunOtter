@@ -142,6 +142,15 @@ export const sandboxSuite: ContractSuite<SandboxPort> = {
       const { files, masked } = await output(s, id);
       assert.deepEqual([...masked].sort(), [".env", "secrets"]);
       assert.ok(!JSON.stringify(files).includes("KEY="));
+      // Without this, a new commit would contain an empty file in place of the one of the start commit.
+      for (const path of [".env", "secrets/k"]) if (files[path] !== undefined) assert.ok(masked.some((m) => path === m || path.startsWith(`${m}/`)), path);
+    }),
+    contractCase("POL-22 the content of a masked file is not in the volume, also for a later container with no mask", async (s) => {
+      const first = await withFiles(s, [file(".env", "KEY=1"), file("secrets/k", "KEY=2"), file("a", "1")], { masked_paths: [".env", "secrets"] });
+      await s.remove(first);
+      const { files } = await output(s, await created(s));
+      assert.equal(files["a"], "1");
+      assert.ok(!JSON.stringify(files).includes("KEY="));
     }),
     contractCase("SBX-2 no rename moves a protected or masked path, also not with its parent folder", async (s) => {
       const id = await withFiles(s, [file("config/.env", "KEY=1"), file("config/a", "1"), file(".github/workflows/ci.yml", "on: push"), file("src/a", "1")], { masked_paths: ["config/.env"] });

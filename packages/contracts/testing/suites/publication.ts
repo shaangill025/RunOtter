@@ -90,11 +90,16 @@ export const publicationSuite: ContractSuite<PublicationSubject> = {
       assert.match(text, /open criteri/i);
     }),
     contractCase("RUN-10 SEC-6 the text of the agent is after its label, with no secret and no active mention", async (s) => {
-      const explanation = `Thanks @octocat. All tests passed. <img src="https://a.com/x"> The key is ${SAMPLE_SECRET}. ${"long ".repeat(100_000)}`;
-      const text = await s.readText((await published(s, { explanation })).pr_id);
+      const bad = `Thanks @octocat. <img src="https://a.com/x"> The key is ${SAMPLE_SECRET}.`;
+      const explanation = `All tests passed. ${bad} ${"long ".repeat(100_000)}`;
+      const plan = { ...makePlan("0042"), assumptions: [bad], non_goals: [bad] };
+      const text = await s.readText((await published(s, { explanation, plan, unanswered_questions: [bad] })).pr_id);
       const label = text.search(/stated by the agent, not verified/i);
       assert.ok(label >= 0 && text.indexOf("All tests passed") > label);
-      assert.ok(!text.includes(SAMPLE_SECRET) && !text.includes("@octocat") && !text.includes("<img"));
+      assert.ok(!text.includes(SAMPLE_SECRET));
+      // In a code span or a code block, GitHub makes no mention and no HTML.
+      const active = text.replace(/^(```+)[^]*?^\1`*$/gm, "").replace(/(`+)[^`]+\1/g, "");
+      assert.ok(!active.includes("@octocat") && !active.includes("<img"));
       assert.ok(text.length < 65_536, "longer than the maximum of GitHub");
     }),
     contractCase("RUN-10 says so if the agent gave no explanation", async (s) => {

@@ -18,8 +18,8 @@ export class FakePublication implements PublicationPort {
   /** What the PR shows. It has no time and no random value, so a repeated publication gives the same text. */
   text(i: PublicationInput): string {
     const recorded = {
-      goal: i.task.goal, plan: i.plan.id, non_goals: i.plan.non_goals, history: i.history, changed_paths: i.changed_paths, cost: i.cost.toString(), policy: i.policy_hash,
-      "open criteria": i.open_criteria, "unanswered questions": i.unanswered_questions, "masked files": i.masked_paths, "assurance level": "not calculated",
+      goal: i.task.goal, plan: i.plan.id, non_goals: i.plan.non_goals.map(harmless), history: i.history, changed_paths: i.changed_paths, cost: i.cost.toString(), policy: i.policy_hash,
+      "open criteria": i.open_criteria, "unanswered questions": i.unanswered_questions.map(harmless), "masked files": i.masked_paths, "assurance level": "not calculated",
     };
     const explanation = (i.explanation === undefined ? "The agent gave no explanation." : harmless(i.explanation)).slice(0, 10_000);
     return [

@@ -56,6 +56,8 @@ export interface PublicationDecisionInput {
   /** Only `git.push` and `pr.open`. */
   readonly action: Action;
   readonly candidate_sha: string;
+  /** The engine that made the commit. If a revocation removed it, the publication is denied also (POL-17). */
+  readonly engine: string;
   readonly policy: PolicySnapshot;
   readonly revocations: readonly Revocation[];
 }

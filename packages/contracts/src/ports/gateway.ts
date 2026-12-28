@@ -153,7 +153,7 @@ export interface BudgetLedger {
   beginSend(reservationId: string): Promise<boolean>;
   /** Settles or releases one reservation, one time. A cost above the reservation is settled in full and blocks the alias. */
   close(reservationId: string, end: CallEnd): Promise<Result<Payload<"budget.settled"> | Payload<"budget.released">>>;
-  /** Corrects a settlement that was not certain. */
+  /** Corrects a settlement that was not certain. A cost above the reservation blocks the alias, as in `close`. */
   reconcile(reservationId: string, settledEventId: string, use: TokenUse): Promise<Result<Payload<"budget.reconciled">>>;
   openReservations(runId: string): Promise<readonly { reservation_id: string; call_id: string; amount: MicroUsd }[]>;
 }

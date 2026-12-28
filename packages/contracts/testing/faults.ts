@@ -36,6 +36,9 @@ export class FaultyProcess {
   readonly calls: string[] = [];
   stopped = false;
 
+  #tell: () => void = () => undefined;
+  readonly #stopping = new Promise<void>((done) => { this.#tell = done; });
+
   constructor(faults: readonly Fault[] = []) {
     this.#faults = faults;
   }
@@ -70,10 +73,17 @@ export class FaultyProcess {
 
   async *#iterate(at: string, values: AsyncIterable<unknown>): AsyncGenerator {
     const iterator = values[Symbol.asyncIterator]();
-    for (;;) {
-      const r = (await this.#call(at, () => iterator.next())) as IteratorResult<unknown>;
-      if (r.done === true) return;
-      yield r.value;
+    let ended = false;
+    try {
+      for (;;) {
+        const r = (await this.#call(at, () => iterator.next())) as IteratorResult<unknown>;
+        ended = r.done === true;
+        if (ended) return;
+        yield r.value;
+      }
+    } finally {
+      // A process that stopped does not close anything.
+      if (!ended && !this.stopped) await iterator.return?.();
     }
   }
 
@@ -95,16 +105,19 @@ export class FaultyProcess {
   async #call(at: string, next: () => unknown): Promise<unknown> {
     const effect = this.#begin(at);
     if (effect !== undefined && effect.type !== "stop-after" && effect.type !== "late") return this.#instead(at, effect);
-    const answer = await next();
-    if (effect?.type === "stop-after") return this.#stop(at);
-    await effect?.until;
-    // The process can stop at a different call while this one operates. Then nobody gets the answer.
-    if (this.stopped) throw new ProcessStopped(`${at}: the process stopped before the answer`);
-    return answer;
+    const answer = (async () => {
+      const value = await next();
+      if (effect?.type === "stop-after") return this.#stop(at);
+      await effect?.until;
+      return value;
+    })();
+    // The process can stop at a different call while this one operates. Then nobody gets the answer, and nobody waits for it.
+    return Promise.race([this.#stopping.then(() => { throw new ProcessStopped(`${at}: the process stopped before the answer`); }), answer]);
   }
 
   #stop(at: string): never {
     this.stopped = true;
+    this.#tell();
     throw new ProcessStopped(`${at}: the process stopped here`);
   }
 }

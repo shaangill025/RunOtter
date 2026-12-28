@@ -160,6 +160,11 @@ export class FakeGateway implements GatewayPort {
     return actualCost(price, use);
   }
 
+  #block({ run_id, model_alias }: Reservation, cause: "different-model" | "cost-above-reservation"): void {
+    this.#data.blocked.add(model_alias);
+    this.#config.notify({ type: "model-blocked", run_id, model_alias, cause });
+  }
+
   #highestCost(use: TokenUse): MicroUsd {
     return Object.values(this.#config.models.aliases).map((a) => actualCost(modelPrice(a), use)).reduce((a, b) => (a > b ? a : b), ZERO);
   }
@@ -173,10 +178,7 @@ export class FakeGateway implements GatewayPort {
     if (end.type === "no-work") return (r.end = { type: "budget.released", payload: { reservation_id: r.id, amount_microusd: toStored(r.amount) } });
     const different = end.type === "used" && end.reported_model !== undefined && end.reported_model !== this.#config.models.aliases[r.model_alias]?.snapshot;
     const amount = end.type !== "used" ? r.amount : different ? this.#highestCost(end.use) : this.#cost(r, end.use);
-    if (different || amount > r.amount) {
-      this.#data.blocked.add(r.model_alias);
-      this.#config.notify({ type: "model-blocked", run_id: r.run_id, model_alias: r.model_alias, cause: different ? "different-model" : "cost-above-reservation" });
-    }
+    if (different || amount > r.amount) this.#block(r, different ? "different-model" : "cost-above-reservation");
     this.#spend(r, amount);
     if (end.type === "unknown") this.#data.uncertain.add(r.id);
     return (r.end = {
@@ -201,6 +203,7 @@ export class FakeGateway implements GatewayPort {
     if (r === undefined || !this.#data.uncertain.delete(reservationId)) return no("unknown-reservation");
     const difference = this.#cost(r, use) - r.amount;
     this.#spend(r, difference);
+    if (difference > 0n) this.#block(r, "cost-above-reservation");
     const event = { settled_event_id: settledEventId, difference_microusd: difference.toString(), price_list_version: this.#config.models.price_list_version };
     await this.#config.journal.append(r.run_id, { type: "budget.reconciled", payload: event }, `${r.id}-reconciled`);
     return yes(event);

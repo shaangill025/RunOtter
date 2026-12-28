@@ -85,6 +85,8 @@ export class FakeSandbox implements SandboxPort {
       ? PROTECTED_PATHS.map(placeOf).filter((p) => p !== "" && ![...all.keys()].some((k) => k === p || k.startsWith(`${p}/`)))
       : [];
     for (const p of places) all.set(p, file(p));
+    // The content of a masked file never comes into the volume, so a later container with no mask cannot show it.
+    for (const p of all.keys()) if (c.spec.masked_paths.some((m) => p === m || p.startsWith(`${m}/`))) all.set(p, file(p));
     Object.assign(c.volume, { files: all, placeholders: places, filled: true });
     return OK;
   }

@@ -222,7 +222,12 @@ export const gatewaySuite: ContractSuite<GatewaySubject> = {
       assert.ok(s.ok && BigInt(s.event.amount_microusd) > COST);
       assert.deepEqual(await g.reserve(request(2)), { ok: false, reason: "model-blocked" });
       assert.deepEqual(notices, [{ type: "model-blocked", run_id: "0042", model_alias: "default", cause: "cost-above-reservation" }]);
-      await reserved(g, request(3, { model_alias: "other" }));
+      const later = await reserved(g, request(3, { model_alias: "other" }));
+      // The same applies if the gateway learns the cost only at the reconciliation.
+      await g.close(later.reservation_id, { type: "unknown" });
+      assert.equal((await g.reconcile(later.reservation_id, "evt-9", { ...used.use, output: 5000 })).ok, true);
+      assert.deepEqual(await g.reserve(request(4, { model_alias: "other" })), { ok: false, reason: "model-blocked" });
+      assert.equal(notices.length, 2);
     }),
     contractCase("GW-8 a different model gets the highest price, and blocks the alias", async ({ gateway: g, notices }) => {
       await g.openRun(makeAccess(1000, 1000, "0042", { models: ["default", "other"] }));
