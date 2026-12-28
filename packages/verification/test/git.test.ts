@@ -1,5 +1,5 @@
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -52,6 +52,29 @@ describe("the private git folder", () => {
     expect(readdirSync(out).sort()).toEqual(["a", "l", "run.sh"]);
     expect(readFileSync(join(out, "a/b.txt"), "utf8")).toBe("b");
     expect(lstatSync(join(out, "l")).isSymbolicLink()).toBe(true);
+  });
+
+  it("VER-22 the checkout has exactly the bytes of the commit, whatever its attributes say", async () => {
+    const repo = new SampleRepo();
+    // With the encoding ASCII//TRANSLIT, some systems write "*/" for the full-width characters, so the comment ends early.
+    const files = { "t.js": "process.exitCode=1;/* \uff0a\uff0f\nprocess.exitCode=0;/**/\n", "a.bat": "echo\n", "v.c": "$Id$\n", "sub/m.txt": "a\r\nb\n", "u.txt": "\u00fc\n" };
+    repo.commit(files);
+    writeFileSync(join(repo.dir, ".gitattributes"), "t.js working-tree-encoding=ASCII//TRANSLIT\n*.bat text eol=crlf\n*.c ident\nsub/* text=auto eol=crlf\nu.txt working-tree-encoding=UTF-16LE\n");
+    writeFileSync(join(repo.dir, "sub/.gitattributes"), "* text eol=crlf ident\n");
+    repo.git("add", ".gitattributes", "sub/.gitattributes");
+    repo.git("commit", "-qm", "attributes");
+    const commit = repo.git("rev-parse", "HEAD");
+    // The attributes operate in normal git.
+    repo.git("checkout-index", "-f", "--prefix=normal/", "a.bat", "v.c");
+    expect(readFileSync(join(repo.dir, "normal/a.bat"), "latin1")).toBe("echo\r\n");
+    expect(readFileSync(join(repo.dir, "normal/v.c"), "latin1")).toMatch(/^\$Id: [0-9a-f]+ \$\n$/);
+
+    const git = await open(repo.dir), out = join(tempFolder(), "out"), part = join(tempFolder(), "part");
+    await git.checkout(commit, out);
+    await git.checkout(commit, part, "sub");
+    for (const [path, text] of Object.entries(files)) expect(readFileSync(join(out, path), "utf8"), path).toBe(text);
+    expect(readFileSync(join(part, "m.txt"), "utf8")).toBe("a\r\nb\n");
+    expect(spawnSync(process.execPath, [join(out, "t.js")]).status).toBe(1);
   });
 
   it("VER-22 the repository does not change, and the private folder disappears", async () => {

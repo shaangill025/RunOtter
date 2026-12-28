@@ -9,7 +9,7 @@ export type RefusedReason =
   | Extract<ArchiveEntry, { type: "refused" }>["reason"]
   /** A file system or git can use the name as `.git`. */
   | "git-name"
-  /** An entry that stays as in the start commit (a submodule or a masked file) and an entry of the archive exclude each other. */
+  /** An entry that stays as it is (a submodule or a masked file) and an entry of the archive exclude each other. */
   | "path-conflict"
   /** A file system can join a folder with ignore rules, or a folder above it, with a different one. The rules could apply to both. */
   | "name-collision";
@@ -53,7 +53,8 @@ const IGNORE = ".gitignore";
  */
 export async function listFiles(git: PrivateGit, copy: WorkspaceCopy, commits: { start: string; target: string; current: string }, scratch: string): Promise<FileList> {
   const start = await git.entries(commits.start), target = commits.target === commits.start ? start : await git.entries(commits.target);
-  const known = new Set([start, target, ...(commits.current === commits.start ? [] : [await git.entries(commits.current)])].flatMap((m) => [...m.values()].map((e) => e.sha)));
+  const current = commits.current === commits.start ? start : await git.entries(commits.current);
+  const known = new Set([start, target, current].flatMap((m) => [...m.values()].map((e) => e.sha)));
   const store = new ContentStore(join(scratch, "content"), known, commits.start.length === 64 ? "sha256" : "sha1");
   try {
     const tree = new FileTree();
@@ -64,10 +65,10 @@ export async function listFiles(git: PrivateGit, copy: WorkspaceCopy, commits: {
       const node = tree.get(p);
       if (node?.type === "entry" && isFile(node.entry) && node.entry.sha === store.empty && !start.has(p)) tree.remove(p);
     }
-    // These entries come from the start commit, not from the archive.
+    // These entries come from a commit, not from the archive. The agent can have changed a path before it was masked.
     const isMasked = (path: string) => copy.masked_paths.some((m) => path === m || path.startsWith(`${m}/`));
     for (const p of copy.masked_paths) tree.remove(p);
-    const kept = new Map([...start].filter(([path, e]) => isSubmodule(e) || isMasked(path)));
+    const kept = new Map([...[...start].filter(([, e]) => isSubmodule(e)), ...[...current].filter(([path, e]) => !isSubmodule(e) && isMasked(path))]);
 
     const list = new Map<string, TreeEntry>(), refused = new Map<string, RefusedReason>();
     const accept = (path: string, node: Node) => {
