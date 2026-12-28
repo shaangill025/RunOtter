@@ -1,2 +1,3 @@
-// Empty until its stream of M2 is approved (docs/m2/plan-shared.md).
-export {};
+export { DockerSandbox, type DockerSandboxOptions } from "./docker/driver.ts";
+export { type ConnectionRecord } from "./sidecar/proxy.ts";
+export { SandboxSessions, type SandboxSessionsOptions } from "./session.ts";
