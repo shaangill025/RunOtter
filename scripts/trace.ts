@@ -28,7 +28,7 @@ export function reqTags(text: string): string[] {
 
 /** Titles of tests and of contract-suite cases that name an ID. */
 export function testTitles(text: string): string[] {
-  const call = /^[ \t]*(?:it|test|describe|contractCase)(?:\.each\([\s\S]*?\))?\(\s*(["'`])((?:(?!\1).)*)\1/gm;
+  const call = /^[ \t]*(?:it|test|describe|contractCase)(?:<[^>]*>)?(?:\.each\([\s\S]*?\))?\(\s*(["'`])((?:(?!\1).)*)\1/gm;
   return [...text.matchAll(call)].map((m) => m[2] ?? "").filter((t) => t.match(ID) !== null);
 }
 
