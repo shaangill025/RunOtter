@@ -22,6 +22,8 @@ describe("the session environment has the rules of the port (RUN-5, RUN-23, SBX-
     try {
       await c.run({ environment, ask });
       if (errors.length > 0) throw new AggregateError(errors, errors.map(String).join("; "));
+    } catch (e) {
+      throw new Error([e, ...errors, ...i.lost].map(String).join("; "), { cause: e });
     } finally {
       await i.clean();
     }

@@ -31,7 +31,7 @@ async function started(i: Installation, files: readonly ArchiveEntry[], over: Pa
   if (questions) i.sandbox.onQuestion(c.container_id, () => Promise.resolve({ type: "no-answer" }));
   const sh = async (script: string, timeout_ms = 30_000) => {
     const r = await i.sandbox.exec(c.container_id, { command: ["bash", "-c", script], timeout_ms, max_output_bytes: 100_000 }, never());
-    if (!r.ok) throw new Error(r.reason);
+    if (!r.ok) throw new Error([r.reason, ...i.lost].join("; "));
     return r.result;
   };
   return { id: c.container_id, sh };
@@ -294,8 +294,11 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
   }));
 
   it("SBX-4 VER-12 the time limit of the container and a container that is lost are not a result of the command", LONG, () => use(async (i) => {
-    const short = await started(i, [], { limits: { ...i.spec().limits, seconds: 3 } });
-    expect((await short.sh("sleep 100", 60_000)).end).toBe("container-lost");
+    const short = await started(i, [], { limits: { ...i.spec().limits, seconds: 20 } });
+    expect((await short.sh("sleep 100", 90_000)).end).toBe("container-lost");
+    // More than the longest timer of Node.
+    const long = await started(i, [], { run_id: "0044", limits: { ...i.spec().limits, seconds: 3_000_000 } });
+    expect((await long.sh("sleep 1")).end).toBe("exited");
     const lost = await started(i, [], { run_id: "0043" });
     await lost.sh("true");
     const agent = await agentOf(lost.id);

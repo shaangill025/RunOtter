@@ -28,6 +28,8 @@ export interface DockerSandboxOptions {
   readonly socket_path?: string;
   /** What the proxy did. The content of a connection is not known. */
   readonly on_connection?: (runId: string, record: ConnectionRecord) => void;
+  /** Why a container stopped with no request of the caller. The port says only `container-lost` or `stopped`. For the log. */
+  readonly on_lost?: (runId: string, cause: string) => void;
 }
 
 type No = { readonly ok: false; readonly reason: SandboxRefusal };
@@ -37,6 +39,8 @@ const OK = { ok: true as const };
 const MEASURE_MS = 120_000;
 /** After a crash, Docker can still execute the last requests. A recovery waits until no new object came for this time. */
 const QUIET_MS = 4000, SETTLE_MS = 120_000;
+/** A longer timer of Node ends immediately. The first process of the container still has the full limit. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 /** All the time for which one reading of the files can wait for Docker. */
 const ARCHIVE_MS = 300_000, REST_MS = 60_000;
 const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
@@ -394,7 +398,7 @@ export class DockerSandbox implements SandboxPort {
       })(),
     ]);
     // The first process ends at the time limit too. A restart starts its time again, and this timer does not.
-    const timer = setTimeout(() => { void this.#lose(box); }, spec.limits.seconds * 1000);
+    const timer = setTimeout(() => { void this.#lose(box, "the time limit of the container"); }, Math.min(spec.limits.seconds * 1000, MAX_TIMER_MS));
     timer.unref();
     void box.stopped.then(() => { clearTimeout(timer); });
   }
@@ -420,7 +424,7 @@ export class DockerSandbox implements SandboxPort {
     await new Promise<void>((done) => {
       let rest = "";
       // A size that is not known is not a small size.
-      const lost = () => { if (box.meter === socket) void this.#lose(box); done(); };
+      const lost = (cause: string) => { if (box.meter === socket) void this.#lose(box, cause); done(); };
       const streams = new Demultiplexer((_s, part) => {
         const lines = (rest + part.toString("latin1")).split("\n");
         rest = lines.pop() ?? "";
@@ -428,20 +432,21 @@ export class DockerSandbox implements SandboxPort {
           const m = /^(\d+) (\d+) (\d+) (\d+)$/.exec(line);
           socket.setTimeout(MEASURE_MS);
           // A file with no content also uses space.
-          if (m === null || Math.max(Number(m[1]), Number(m[2])) + 512 * Number(m[3]) > limit || Number(m[4]) < MIN_FREE_BYTES) lost();
+          if (m === null || Math.max(Number(m[1]), Number(m[2])) + 512 * Number(m[3]) > limit || Number(m[4]) < MIN_FREE_BYTES) lost(`the disk: ${JSON.stringify(line.slice(0, 200))}, limit ${limit}`);
           else done();
         }
       });
-      socket.on("data", (b) => { streams.add(b); }).on("error", lost).on("close", lost).on("timeout", lost);
+      socket.on("data", (b) => { streams.add(b); }).on("error", (e) => { lost(`the meter: ${e.message}`); }).on("close", () => { lost("the meter ended"); }).on("timeout", () => { lost("the meter gave no size"); });
       socket.setTimeout(MEASURE_MS);
-      this.#docker.json("POST", `/containers/${meter}/start`).catch(lost);
+      this.#docker.json("POST", `/containers/${meter}/start`).catch((e: unknown) => { lost(`the meter: ${String(e)}`); });
     });
   }
 
   /** The container is at a limit or it is not controlled any more. No command operates after this. */
-  async #lose(box: Box): Promise<void> {
+  async #lose(box: Box, cause: string): Promise<void> {
     if (box.ended !== false) return;
     box.ended = "lost";
+    this.#options.on_lost?.(box.spec.run_id, cause);
     if (box.agent !== undefined) await this.#kill(box.agent).catch(() => undefined);
     box.end();
   }
@@ -521,7 +526,7 @@ export class DockerSandbox implements SandboxPort {
     if (end === "not-started" && (await this.#operates(container))) return { end, ...output };
     // 137 is also the code of a process that stopped itself. Only a container that still operates shows this.
     if (end === "exited" && exit_code !== undefined && (exit_code !== 137 || (await this.#operates(container)))) return { end, exit_code, ...output };
-    await this.#lose(box);
+    await this.#lose(box, `the container did not operate after a command: ${end} ${exit_code ?? ""}`);
     const memory = before === 0 && (await this.#inspect(container))?.State.OOMKilled === true;
     return { end: memory ? "memory-limit" : "container-lost", ...output };
   }
@@ -586,8 +591,8 @@ export class DockerSandbox implements SandboxPort {
       await this.#docker.json("POST", `/containers/${container}/start`);
       box.ooms = 0;
       await this.#measure(box);
-    } catch {
-      await this.#lose(box);
+    } catch (e) {
+      await this.#lose(box, `the processes did not end: ${String(e)}`);
     }
   }
 

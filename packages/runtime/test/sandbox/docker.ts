@@ -39,6 +39,8 @@ export const inspect = <T>(path: string, query: Record<string, string> = {}) => 
 export interface Installation {
   readonly id: string;
   readonly image: string;
+  /** Each cause for which the driver stopped a container. */
+  readonly lost: readonly string[];
   readonly sandbox: DockerSandbox;
   /** A second process of the same installation, for example after a crash. */
   readonly again: (options?: Partial<DockerSandboxOptions>) => DockerSandbox;
@@ -49,7 +51,8 @@ export interface Installation {
 export async function installation(options: Partial<DockerSandboxOptions> = {}): Promise<Installation> {
   const { sandbox: image, sidecar } = await testImages();
   const id = `test-${randomBytes(6).toString("hex")}`;
-  const again = (more: Partial<DockerSandboxOptions> = {}) => new DockerSandbox({ installation_id: id, sidecar_image: sidecar, ...options, ...more });
+  const lost: string[] = [];
+  const again = (more: Partial<DockerSandboxOptions> = {}) => new DockerSandbox({ installation_id: id, sidecar_image: sidecar, on_lost: (_run, cause) => lost.push(cause), ...options, ...more });
   const sandbox = again();
   const rest = async () => {
     const filters = JSON.stringify({ label: [`runotter.installation=${id}`] });
@@ -64,7 +67,7 @@ export async function installation(options: Partial<DockerSandboxOptions> = {}):
     const left = await rest();
     if (left.length > 0) throw new Error(`objects stay: ${left.join(", ")}`);
   };
-  return { id, image, sandbox, again, rest, clean, spec: (over = {}) => makeSandboxSpec({ image, limits: { cpus: 1, memory_mb: 256, processes: 64, disk_mb: 256, seconds: 300 }, ...over }) };
+  return { id, image, lost, sandbox, again, rest, clean, spec: (over = {}) => makeSandboxSpec({ image, limits: { cpus: 1, memory_mb: 256, processes: 64, disk_mb: 256, seconds: 300 }, ...over }) };
 }
 
 /**

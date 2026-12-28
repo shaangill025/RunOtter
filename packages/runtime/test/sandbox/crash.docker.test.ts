@@ -80,10 +80,10 @@ describe.concurrent("a stop of the harness after each operation of Docker (SBX-1
         const at = next++, i = await installation(), other = await i.again({ installation_id: `${i.id}-other` }).create(i.spec(), never());
         const point = await crashAfter(at);
         try {
-          const failed = await life(i.again({ socket_path: point.path }), i.spec({ hosts: ["registry.npmjs.org"], ...over })).then(() => false, () => true);
-          expect(failed || !point.isDown(), `operation ${at}: the crash gave no error`).toBe(true);
+          const failed = await life(i.again({ socket_path: point.path }), i.spec({ hosts: ["registry.npmjs.org"], ...over })).then(() => undefined, (e: unknown) => e ?? "error");
+          expect(failed !== undefined || !point.isDown(), `operation ${at}: the crash gave no error`).toBe(true);
           if (point.isDown()) seen.push(at);
-          else { expect(failed).toBe(false); isComplete = true; counts.push(point.operations.length); }
+          else { expect([failed, i.lost]).toEqual([undefined, []]); isComplete = true; counts.push(point.operations.length); }
           // The new process knows only what Docker shows.
           const recovery = i.again();
           // One recovery is sufficient, also if Docker still executes a request of the stopped process.
@@ -101,7 +101,7 @@ describe.concurrent("a stop of the harness after each operation of Docker (SBX-1
       }
     };
     // The workers mostly wait: a recovery of a container of a different process needs some seconds.
-    await Promise.all([worker(), worker(), worker(), worker()]);
+    await Promise.all([worker(), worker()]);
     // Nothing came later.
     for (const i of done) expect(await i.rest()).toEqual([]);
     // Each number was a crash, so no operation is without a test. One parallel operation more or less is possible.
