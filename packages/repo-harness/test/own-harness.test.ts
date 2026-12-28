@@ -61,6 +61,8 @@ describe("the CI workflows", () => {
     const { status, verify } = named("harness-accept.yml").jobs;
     expect([status?.steps.length, status?.steps[0]?.uses, status?.needs, status?.if]).toEqual([1, undefined, ["examine-input", "verify"], "always() && needs.examine-input.result == 'success'"]);
     expect(verify?.needs).toBe("examine-input");
+    expect(status?.steps[0]?.env).toEqual({ GH_TOKEN: "${{ github.token }}", RESULT: "${{ needs.verify.result }}" });
+    expect(parse(read(`${FOLDER}/harness-accept.yml`))).toMatchObject({ env: { PR: "${{ inputs.pull_request }}", SHA: "${{ inputs.sha }}" } });
     for (const { name, text } of workflows) expect(text, name).not.toContain("continue-on-error");
   });
 
@@ -82,7 +84,10 @@ describe("the CI workflows", () => {
 
   it("VER-21 the workflow of the person stops if the SHA is not the head of an open pull request for the default branch", () => {
     const start = (env: Record<string, string>) => shell("harness-accept.yml", "examine-input", /^Stop if/, { PR: "6", SHA, DEFAULT: "main", GH_ANSWER: `open ${SHA} refs/heads/main`, ...env });
-    expect(start({}).code).toBe(0);
+    const good = start({});
+    expect(good.code).toBe(0);
+    // The false gh gives a fixed answer, so the question must be correct too.
+    expect(good.args).toEqual(["api", "repos/o/r/pulls/6", "--jq", '.state + " " + .head.sha + " refs/heads/" + .base.ref']);
     for (const env of [
       { GH_ANSWER: `open ${"b".repeat(40)} refs/heads/main` }, { GH_ANSWER: `closed ${SHA} refs/heads/main` }, { GH_ANSWER: `open ${SHA} refs/heads/other` }, { GH_ANSWER: "" },
       { GITHUB_REF: "refs/heads/other", GH_ANSWER: `open ${SHA} refs/heads/other` }, { SHA: "aaaaaaa" }, { SHA: "" }, { PR: "" }, { PR: "6/../7" },

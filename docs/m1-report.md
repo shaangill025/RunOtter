@@ -22,7 +22,7 @@ Date: 2026-12-27. **Result: the code is complete. Two items need a person, see b
 | --- | --- |
 | The acceptance test passes with one command, locally and in CI | Satisfactory |
 | RunOtter examines its own pull requests with the build of the target branch | **Not fully shown.** The workflow operates, but this pull request can only get code 2. The checks of `.harness/checks.yaml` passed with `repo verify` on a computer, for a small change in a copy. The first pull request after the merge is the test in CI |
-| Each ID of the plan has a test in the trace | Satisfactory: 119 IDs |
+| Each ID of the plan has a test in the trace | Satisfactory. The trace has 119 IDs in total, with the IDs of M0 |
 | The M0 evidence suite passes for the file system store | Satisfactory |
 | The report states what M1 does not protect | See below |
 
@@ -35,7 +35,7 @@ Date: 2026-12-27. **Result: the code is complete. Two items need a person, see b
 
 ## Cross-model review
 
-A different Claude model examined each pull request, with one security review and one conformance review. The reviews found defects that the tests did not find, for example a changed object of git that hid a change, and a changed `.git` that made `init` write to a different repository. The corrections of the blocking findings have regression tests. Some small corrections do not.
+A different Claude model examined each pull request, with one security review and one conformance review. The reviews found defects that the tests did not find, for example a changed object of git that hid a change, and a changed `.git` that made `init` write to a different repository. The corrections of the blocking findings have regression tests. Some small corrections do not, and the acceptance script was examined with deliberate faults by hand.
 
 ## What M1 does not protect
 
