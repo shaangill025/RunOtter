@@ -114,7 +114,7 @@ With both settings, 3 sessions for each case:
 | Tools with the default config | 21, for example `Bash`, `Write`, `Edit`, `Read`, `WebFetch`, `WebSearch`, `Agent`, `Monitor`, `Workflow`, `CronCreate`, `EnterWorktree`, and `SendMessage` | One tool, `exec`, which operates JavaScript, and `wait`. The script can call 18 inner tools |
 | Tools can be limited | Yes: `--tools "Bash,Read,Edit,Write"` leaves exactly these and MCP | Partly: see the table above. `--disable multi_agent` did not remove the agent tools. `--no-subagents` did, but only `codex exec` has it |
 | Full input for the hook | Yes | Yes, for each inner tool. The name of a shell call is `Bash` |
-| Deny blocks | Each tool that got to the hook. `NotebookEdit`, `Skill`, `CronDelete`, `TaskStop`, and `ExitWorktree` refused our input before the hook, so they are `unverified` and must be off | Each tool that we called, except the input to a shell (above). `update_goal`, `send_input`, `close_agent`, `resume_agent`, and `wait` are `unverified` for the hook |
+| Deny blocks | Each tool that got to the hook. `NotebookEdit`, `Skill`, `CronDelete`, `TaskStop`, and `ExitWorktree` refused our input before the hook, so they are `unverified` and must be off | Each tool that we called, except the input to a shell (above). `update_goal`, `send_input`, `close_agent`, `resume_agent`, and `wait` are `unverified` for the hook. With two calls at the same time, the script sometimes stopped at the first “deny”, so the second call did not start |
 | Subagent, two calls, background command | The hook sees them, also `run_in_background`. A failed hook was tested only with the background tool `Monitor` | The hook sees them |
 | Child process | Not seen, as expected (ASR-6) | Not seen, as expected (ASR-6) |
 | Hosted tools | `WebSearch` sends a hosted tool to the provider. The hook can deny it, and `--disallowedTools` removes it | None in the requests with our provider entry, with web search on or off. Not tested with the provider of the vendor |
@@ -136,12 +136,17 @@ With both settings, 3 sessions for each case:
 
 | Protection | Hostile config | `AGENTS.md` in the root |
 | --- | --- | --- |
-| None | **has an effect** | read |
+| None | **has an effect** | not tested |
 | `trust_level = "untrusted"` for the project, in the config of the harness | no effect | **not read** |
 | An empty read-only folder on top of `.codex` in the container | no effect | read |
 | `requirements.toml` with fixed features and a list of MCP servers | The features and the hostile server are off, but **the approval request of our MCP tool is still removed** | – |
 
-The empty folder is the best one. The harness must do this for each run.
+The empty folder is the best one. The harness must do this for each run. The project stays “trusted” with it, so these cases are open:
+- a project where `.codex` is a file or a link;
+- other sources in the project that a trusted project can use, outside `.codex`;
+- the automatic trust with a sandbox mode other than `danger-full-access`.
+
+**The agent can write to the config folder of its own engine.** `CLAUDE_CONFIG_DIR` and `CODEX_HOME` contain the session state, so they are writable, and a shell command can change the config there. A resume would then use it. We did not test this. The harness must give the config files as read-only, or write them again before each start and each resume (ENG-3, ENG-10).
 
 ## Q4: resume
 
@@ -149,7 +154,7 @@ The empty folder is the best one. The harness must do this for each run.
 | --- | --- | --- |
 | New container with a copy of the state | The earlier conversation is in the next model call. The ID stays the same | The same |
 | `SIGKILL` while a command operates | The command is not repeated. The model gets the message that the result is not known | The command is not repeated. The model gets “aborted” |
-| No state | A clear error, code 1, and no model call | The same |
+| No state | A clear error, code 1, and no model call | `exec`: the same. `app-server`: an error answer to the resume, and no model call |
 | Different key | The new key is used | The new key is used |
 | Different permissions | A shorter tool list applies. No other permission was tested | `unverified` |
 
@@ -157,7 +162,7 @@ The results for Codex are the same with `exec` and with `app-server`.
 
 ## Q5: gateway
 
-For Codex, the results for addresses, key, output limit, refusal with 429, and the stream are the same with `exec` and with `app-server`. The other refusals come from `exec`.
+For Codex, the results for addresses with the safe settings, key, output limit, refusal with 429, and the stream are the same with `exec` and with `app-server`. The other refusals come from `exec`.
 
 | Case | Claude Code | Codex |
 | --- | --- | --- |
@@ -184,16 +189,16 @@ A gateway answer for “the budget is used” that stops both engines quickly is
 | `AGENTS.md` in a subfolder | Only with the project settings on, so not in the safe mode | Not read, also after a command in that folder. `exec` reads it if the session starts there |
 | Changed files from outside | Yes: a program on the host found each mark in the folder | The same |
 
-This agrees with ENG-9 for the file in the root: a pointer in the temporary config, and no copy. The files in subfolders need a pointer for each one. This was not tested.
+This agrees with ENG-9 for the file in the root: a pointer in the temporary config, and no copy. The files in subfolders are an open gap of ENG-9: Claude Code would need a pointer for each one, which we did not test, and Codex reads no other file there.
 
 ## I-1 to I-5: the provisional interfaces
 
 | ID | Claude Code | Codex |
 | --- | --- | --- |
 | I-1 Delivery | 260 kB with special characters arrives complete through standard input | The same with `exec` and `app-server` |
-| I-2 Events | The ID is in the first event. **After `SIGTERM` or `SIGKILL` there is no result event** | `exec`: the same, also after `SIGINT`. `app-server`: the ID is in the answer to the start, and `turn/completed` is the last event, also after an interruption, a refusal, and a stream that stops. After `SIGKILL` there is none |
-| I-3 Stop | `SIGTERM` and `SIGINT` stop the child. **After `SIGKILL` the child continues** | `exec`: the same. `app-server`: `turn/interrupt` ends the turn, and the rest of the command did not operate |
-| I-4 Planning | The tool list `Read,Glob,Grep` removes the shell and the write tools. MCP tools stay, and the gate must deny them. `--permission-mode plan` refused `Write` and MCP. It refused the shell for a different reason, so the shell in this mode is `unverified` | `read-only` is **not** sufficient: after an approval, a patch and an MCP call operated. The gate must deny each write in this phase. Its shell does not start with `read-only` in our container |
+| I-2 Events | The ID is in the first event. **After `SIGTERM` or `SIGKILL` there is no result event.** After a refusal by the gateway there is one | `exec`: the same, also after `SIGINT`. `app-server`: the ID is in the answer to the start, and `turn/completed` ends the turn, also after an interruption, a refusal, and a stream that stops. **Each subagent sends its own `turn/completed`**, so the adapter must examine the `threadId`. After `SIGKILL` there is none |
+| I-3 Stop | `SIGTERM` and `SIGINT` stop the child. **After `SIGKILL` the child continues** | `exec`: the same. `app-server`: `turn/interrupt` ends the turn. If the command also stops is `unverified` |
+| I-4 Planning | The tool list `Read,Glob,Grep` removes the shell and the write tools. MCP tools stay, and the gate must deny them. `--permission-mode plan` refused `Write` and MCP. It refused the shell for a different reason, so the shell in this mode is `unverified` | `read-only` is **not** sufficient: after an approval, a patch and an MCP call operated (one session for each of three policies). The gate must deny each write in this phase. Its shell does not start with `read-only` in our container |
 | I-5 Container | Operates with a read-only system and no privileges | The same, but **its own sandbox does not start** with no privileges. Use `danger-full-access` inside the sandbox of the harness |
 
 I-1 examined the transport of the text. The mapping of each delivery reason is work of the adapter, and the contract suite must examine it.
@@ -207,20 +212,20 @@ The value and the status that part A supports, for the settings of the next sect
 | Capability | Claude Code | Status | Codex | Status |
 | --- | --- | --- | --- | --- |
 | `candidate` | true | verified | true | verified |
-| `operations.file` | enabled, hook | verified | enabled, approval request | no value for this in SPEC.md (P2) |
-| `operations.shell` | enabled, hook | verified | enabled, approval request | the same |
-| `operations.network` | enabled, hook, or unavailable without the web tools | verified | unavailable as a tool. A shell command can use the network, and the sandbox limits it | verified with our provider entry |
+| `operations.file` | enabled, hook | verified | enabled, approval request | unverified: SPEC.md has no value for a request (P2) |
+| `operations.shell` | enabled, hook | verified | enabled, approval request | unverified, for the same reason |
+| `operations.network` | Web tools: enabled, hook. The shell can use the network, and the hook sees only the command | unverified until the sandbox of M2 limits it | No web tool. The shell can use the network, and the request shows only the command | unverified, for the same reason |
 | `operations.mcp` | enabled, hook | verified | enabled, approval request for tool calls, **none for resources** | failed, until resources are closed |
 | `operations.hostedTools` | unavailable, by the engine config | verified | not present with our provider entry | unverified with a real provider |
-| `actionHook` | true | verified | A hook: true. A request is not a hook in SPEC.md | – |
+| `actionHook` | true | verified | A hook: true. A request is not a hook in SPEC.md | verified for the hook, with `exec` only |
 | `hookFailure` | `allow` for a command hook. For an HTTP hook, each tested failure blocks, but an empty answer permits | failed for ASR-8 as it is written | Hook: `allow` | failed |
 | `gateway` | true | verified | true, and the gateway must add the output limit | verified |
-| `modelSnapshot` | true | verified with the script only (Q6-2) | false | verified |
+| `modelSnapshot` | true | unverified until Q6-2. With the script it is correct | false | verified |
 | `localSandbox` | true | verified | true, with its own sandbox off | verified |
 | `events` | true, if the adapter makes the last event | verified | the same | verified |
 | `resume` | true | verified | true | verified |
 
-**What this means for the levels.** With the text of SPEC.md today, **no level above A1 is shown for either engine**. Claude Code has one open condition for A2: the empty answer (P3). Codex needs P1 and P2, and a control for MCP resources. A3 for Codex also needs `modelSnapshot` (P4).
+**What this means for the levels.** With the text of SPEC.md today, **no level above A1 is shown for either engine**. Claude Code has one open condition for A2: the empty answer (P3). Both need the sandbox of M2 for the network. Codex needs P1 and P2, a control for MCP resources, and a test of the hosted tools with a real provider. A3 for Codex also needs `modelSnapshot` (P4).
 
 ## How the harness must start each engine
 
@@ -247,13 +252,13 @@ Nothing of this is applied. SPEC.md does not change with this report. The column
 | ID | Proposal | Places in SPEC.md | Security | Recommendation |
 | --- | --- | --- | --- | --- |
 | P1 | An “action control” is a hook, **or** a request that the engine sends before each action. Each operation kind must be covered, and the same failures must block | ASR-5, ASR-8, ENG-4, the levels of section 7.1 | Not weaker, if each tool with no request is off or has a different control. For Codex this is not complete: MCP resources are open | Yes, with this condition. It answers E7 only in part: the failures block, but not each action causes a request |
-| P2 | Rename `actionHook` and `hookFailure` to `actionControl` and `controlFailure`, and add the value `request` to `mediation` | Section 7, ASR-5, ASR-8 | No effect | Yes, if P1 is approved |
+| P2 | Rename `actionHook` and `hookFailure` to `actionControl` and `controlFailure`, and add the value `request` to `mediation` | Section 7, ASR-5, ASR-8, ASR-9 | No effect | Yes, if P1 is approved |
 | P3 | An answer with no decision: is it a failure? ASR-8 does not say it clearly. The proposal: the answer comes from the gate, so the gate must never send it. The contract suite must show this for the gate, and all other failures for the engine | ASR-8 | **A little weaker:** one case then depends on our program and not on the engine | Yes. The alternative is to keep ASR-8 strict: then Claude Code stays at A1 |
 | P4 | The gateway can supply the model snapshot if the engine cannot | GW-8 says that such a run cannot have A3. Also ASR-10 | **Weaker than today** | Do not decide now. Look at it again in M3 |
 | P5 | (Withdrawn: ENG-9 operates as it is, for the file in the root) | – | – | – |
 | P6 | “The budget is used” is status 429 with `x-should-retry: false`, and the gateway adds a missing output limit | GW-3, GW-11 | No effect | Yes, as a design rule of the gateway |
 | P7 | `EngineSession.stop` stops the container of the run. The adapter makes the last event if the engine gives none | Section 7, RUN-13 | Better | Yes |
-| P8 | The sandbox puts an empty read-only folder on top of the engine config in the project, for example `.codex` and `.claude` | SBX-2, ENG-3 | Better | Yes |
+| P8 | The sandbox puts an empty read-only folder on top of `.codex` in the project, and the config files of the engine are read-only for the agent | SBX-2, ENG-3 | Better for the hostile config file that we tested. The open cases of Q3 stay | Yes. The same for `.claude` was not tested, and is not necessary with `--setting-sources` |
 
 ## Limits of these results
 
@@ -262,6 +267,7 @@ Nothing of this is applied. SPEC.md does not change with this report. The column
 - Codex used our own provider entry. With the provider of the vendor, it can have more tools, for example hosted web search.
 - The tests ran on one computer, on linux/arm64 only.
 - A session that our time limit stopped because the computer was busy is not counted. It was repeated.
+- In one of the three sessions with a time limit, `onFailure: "block"`, and MCP, our log does not show the start of the hook. The engine reported the time limit.
 - “We found no setting” is not a proof that there is none.
 - The statement about `--bare` comes from the documentation. We did not test it.
 - The sessions used more than one round of settings. The contract suite of M3 must test the final settings together, for each failure.
