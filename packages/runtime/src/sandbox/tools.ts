@@ -1,6 +1,6 @@
 // @req RUN-5, SBX-4, SBX-6, POL-22
 import { type CommandResultText, type ExecRequest, type ExecResult, type ToolPort, type ToolRefusal, type ToolResult, zRepoPath } from "@harness/contracts";
-import type { DockerSandbox } from "./docker/driver.ts";
+import type { DockerSandbox, ExecOptions } from "./docker/driver.ts";
 import { type FileRequest, type FileResponse, MAX_READ_BYTES } from "./inside/files.ts";
 
 /** The place of the program in the image. The image of an organization must start from the image of the harness. */
@@ -27,9 +27,9 @@ export class SandboxTools implements ToolPort {
     this.#stopped = true;
   }
 
-  async #run(request: ExecRequest, signal: AbortSignal, folder?: string): Promise<ExecResult | undefined> {
+  async #run(request: ExecRequest, signal: AbortSignal, options?: ExecOptions): Promise<ExecResult | undefined> {
     if (this.#stopped || signal.aborted) return undefined;
-    const r = await (folder === undefined ? this.#sandbox.exec(this.#id, request, signal) : this.#sandbox.execIn(this.#id, request, signal, folder));
+    const r = await this.#sandbox.execWith(this.#id, request, signal, options);
     return r.ok ? r.result : undefined;
   }
 
@@ -39,7 +39,7 @@ export class SandboxTools implements ToolPort {
     if (signal.aborted) return undefined;
     const r = await this.#run({
       command: ["node", FILES_PROGRAM], stdin: new TextEncoder().encode(JSON.stringify(request)), timeout_ms: FILE_MS, max_output_bytes: 8 * MAX_READ_BYTES,
-    }, new AbortController().signal, "/");
+    }, new AbortController().signal, { folder: "/" });
     if (r?.end !== "exited" || r.exit_code !== 0 || r.truncated) return undefined;
     try {
       return JSON.parse(new TextDecoder().decode(r.stdout)) as FileResponse;
@@ -72,9 +72,8 @@ export class SandboxTools implements ToolPort {
 
   async bash({ command, timeout_ms }: Parameters<ToolPort["bash"]>[0], signal: AbortSignal): Promise<CommandResultText> {
     // One stream, so the text has the order in which the program wrote it.
-    const r = await this.#run({ command: ["bash", "-c", `exec 2>&1\n${command}`], timeout_ms, max_output_bytes: BASH_OUTPUT_BYTES }, signal);
+    const r = await this.#run({ command: ["bash", "-c", `exec 2>&1\n${command}`], timeout_ms, max_output_bytes: BASH_OUTPUT_BYTES }, signal, { end_processes: true });
     if (r === undefined) return refuse("stopped");
-    await this.#sandbox.endProcesses(this.#id);
     return { ok: true, end: r.end, ...(r.exit_code !== undefined && { exit_code: r.exit_code }), text: new TextDecoder().decode(r.stdout), truncated: r.truncated };
   }
 }

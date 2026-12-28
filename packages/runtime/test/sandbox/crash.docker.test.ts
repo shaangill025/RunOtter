@@ -7,15 +7,16 @@ import { describe, expect, it } from "vitest";
 import type { SandboxSpec } from "@harness/contracts";
 import { archiveOf, commit, file, filesOf } from "@harness/contracts/testing";
 import type { DockerSandbox } from "@harness/runtime/sandbox";
-import { installation, never } from "./docker.ts";
+import { type Installation, installation, never } from "./docker.ts";
 
 const DOCKER = "/var/run/docker.sock";
 
 /**
  * A socket in front of Docker. After the daemon answers operation `at`, each connection closes and no new one opens.
- * This is what Docker sees when the process of the harness stops.
+ * This is what Docker sees when the process of the harness stops. `held`: the crash comes with this request, and Docker
+ * gets it only later, as a daemon with much other work does.
  */
-async function crashAfter(at: number) {
+async function crashAfter(at: number, held?: { readonly request: RegExp; readonly ms: number }) {
   const folder = mkdtempSync(join(tmpdir(), "rt-")), path = join(folder, "d.sock"), sockets = new Set<Socket>();
   const operations: string[] = [];
   let isDown = false;
@@ -24,7 +25,16 @@ async function crashAfter(at: number) {
     const daemon = connect({ path: DOCKER, allowHalfOpen: true });
     for (const s of [client, daemon]) sockets.add(s.on("error", () => undefined).on("close", () => { client.destroy(); daemon.destroy(); }));
     let isLast = false;
+    const late: Buffer[] = [];
     client.on("data", (b) => {
+      if (late.length > 0 || (!isDown && held?.request.test(b.toString("latin1")) === true)) {
+        if (late.push(Buffer.from(b)) > 1) return;
+        sockets.delete(daemon);
+        // The rest of the request comes in this time.
+        setTimeout(() => { isDown = true; for (const s of sockets) if (s !== client) s.destroy(); client.pause(); }, 100);
+        setTimeout(() => { daemon.write(Buffer.concat(late)); client.removeAllListeners("close").destroy(); daemon.on("data", () => { daemon.destroy(); }); }, held?.ms);
+        return;
+      }
       const line = /^(?:POST|PUT|DELETE) \S+/.exec(b.toString("latin1"));
       if (line !== null && operations.push(line[0]) === at) isLast = true;
       daemon.write(b);
@@ -54,12 +64,17 @@ async function life(s: DockerSandbox, spec: SandboxSpec): Promise<void> {
   known(await s.removeVolumes(spec.run_id));
 }
 
+async function recover(s: DockerSandbox): Promise<void> {
+  for (const c of await s.list()) { expect(c.run_id).toBe("0042"); await s.stop(c.container_id); await s.remove(c.container_id); }
+  for (const r of await s.listVolumes()) expect(await s.removeVolumes(r)).toEqual({ ok: true });
+}
+
 describe.concurrent("a stop of the harness after each operation of Docker (SBX-1, RUN-12)", () => {
   it.each([
     ["implementation", {}], ["verification", { purpose: "verification", candidate_sha: commit("c") }],
   ] as const)("SBX-1 RUN-12 a new process finds and removes each object of the run: %s", { timeout: 600_000 }, async (_name, over) => {
     let next = 1, isComplete = false;
-    const seen: number[] = [], counts: number[] = [];
+    const seen: number[] = [], counts: number[] = [], done: Installation[] = [];
     const worker = async () => {
       while (!isComplete) {
         const at = next++, i = await installation(), other = await i.again({ installation_id: `${i.id}-other` }).create(i.spec(), never());
@@ -71,24 +86,10 @@ describe.concurrent("a stop of the harness after each operation of Docker (SBX-1
           else { expect(failed).toBe(false); isComplete = true; counts.push(point.operations.length); }
           // The new process knows only what Docker shows.
           const recovery = i.again();
-          // Docker can still execute a request of the stopped process, so an object can come during the first recovery.
-          // A recovery can then fail with a known cause. A later one must find each object and must have no error.
-          let problem: unknown;
-          for (let n = 0, clean = 0; n < 20 && clean < 2; n++) {
-            problem = undefined;
-            try {
-              for (const c of await recovery.list()) { expect(c.run_id).toBe("0042"); await recovery.stop(c.container_id); await recovery.remove(c.container_id); }
-              for (const r of await recovery.listVolumes()) expect(await recovery.removeVolumes(r)).toEqual({ ok: true });
-              clean = (await i.rest()).length === 0 ? clean + 1 : 0;
-            } catch (e) {
-              problem = e;
-              clean = 0;
-            }
-            if (!point.isDown()) break;
-            await new Promise((done) => setTimeout(done, 250));
-          }
-          expect(problem).toBeUndefined();
+          // One recovery is sufficient, also if Docker still executes a request of the stopped process.
+          await recover(recovery);
           expect(await i.rest(), `after operation ${at}: ${point.operations[at - 1] ?? "none"}`).toEqual([]);
+          done.push(i);
           expect(other.ok && (await i.again({ installation_id: `${i.id}-other` }).list()).map((c) => c.container_id)).toEqual([other.ok && other.container_id]);
         } finally {
           point.close();
@@ -99,9 +100,27 @@ describe.concurrent("a stop of the harness after each operation of Docker (SBX-1
         }
       }
     };
-    await Promise.all([worker(), worker()]);
+    // The workers mostly wait: a recovery of a container of a different process needs some seconds.
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    // Nothing came later.
+    for (const i of done) expect(await i.rest()).toEqual([]);
     // Each number was a crash, so no operation is without a test. One parallel operation more or less is possible.
     expect(seen.length).toBeGreaterThanOrEqual(Math.min(...counts) - 2);
     expect([...seen].sort((a, b) => a - b).slice(0, 20)).toEqual(Array.from({ length: 20 }, (_, n) => n + 1));
+  });
+
+  it.each(["networks/create[^]*-internal", "networks/create[^]*-external", "containers/create.*-sidecar", "containers/create.*-agent", "containers/create.*-meter"])("SBX-1 RUN-12 one recovery is sufficient if Docker executes this request later: %s", { timeout: 180_000 }, async (request) => {
+    const i = await installation(), point = await crashAfter(0, { request: new RegExp(`POST [^]*${request}`), ms: 2500 });
+    try {
+      await expect(life(i.again({ socket_path: point.path }), i.spec({ hosts: ["registry.npmjs.org"] }))).rejects.toThrow();
+      expect(point.isDown()).toBe(true);
+      await recover(i.again());
+      expect(await i.rest()).toEqual([]);
+      await new Promise((r) => setTimeout(r, 3000));
+      expect(await i.rest()).toEqual([]);
+    } finally {
+      point.close();
+      await i.clean();
+    }
   });
 });

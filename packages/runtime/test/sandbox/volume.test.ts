@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ArchiveEntry, PROTECTED_PATHS } from "@harness/contracts";
 import { READ_EXCLUSION_CASES, archiveOf, file, link } from "@harness/contracts/testing";
-import { type Kind, layoutOf, placeOf } from "../../src/sandbox/docker/layout.ts";
+import { type Kind, layoutOf, maskedBy, placeOf, spellingsOf } from "../../src/sandbox/docker/layout.ts";
 import { type RawEntry, type TarFile, readTar, writeTar } from "../../src/sandbox/docker/tar.ts";
 import { checkedFiles, readWorkspace } from "../../src/sandbox/docker/workspace.ts";
 import { resolvePath } from "../../src/sandbox/inside/files.ts";
@@ -65,12 +65,33 @@ describe("the archive of a volume (SBX-10, VER-12)", () => {
     await expect(read(bad)).rejects.toThrow("invalid header");
   });
 
-  const workspace = (b: Buffer, masked: string[] = [], sockets: ArchiveEntry[] = []) => all(readWorkspace(parts(b), masked, (p) => Promise.resolve(Buffer.from(`content of ${p}`)), sockets));
+  const workspace = (b: Buffer, masked: string[] = [], sockets: ArchiveEntry[] = []) => all(readWorkspace((p) => (p === "tree" ? Promise.resolve(parts(b)) : tarOf([{ type: "file", path: "x", content: Buffer.from(`content of ${p}`) }]).then((c) => parts(c))), masked, sockets, limits));
+  const limits = { bytes: 1_000_000, wait_ms: 5000 };
   it("SBX-10 a hard link gets the content of its target, and a target that is absent is an error", async () => {
     const b = await tarOf([{ type: "file", path: "tree/a", content: Buffer.from("1") }, { type: "link", path: "tree/b", target: "tree/a" }]);
     const hard = change(b, 1024, (h) => { h.write("1", 156); });
-    expect((await workspace(hard))[1]).toMatchObject({ type: "file", path: "b", content: Buffer.from("content of a") });
+    expect((await workspace(hard))[1]).toMatchObject({ type: "file", path: "b", content: Uint8Array.from(Buffer.from("content of tree/a")) });
     await expect(workspace(hard.subarray(1024))).rejects.toThrow("hard link");
+  });
+
+  it("SBX-10 reads a hard link after the end of the first archive, and has a limit for the time and the size", async () => {
+    const b = await tarOf([{ type: "file", path: "tree/a", content: Buffer.from("1") }, { type: "link", path: "tree/b", target: "tree/a" }, { type: "file", path: "tree/c", content: Buffer.alloc(50_000) }]);
+    const hard = change(b, 1024, (h) => { h.write("1", 156); });
+    // As Docker does: the second archive waits for the end of the first one.
+    let free: () => void = () => undefined;
+    const first = new Promise<void>((r) => { free = r; });
+    const locked = async (p: string) => {
+      if (p !== "tree") { await first; return parts(await tarOf([{ type: "file", path: "a", content: Buffer.from("1") }])); }
+      return (async function* () { try { yield* parts(hard); } finally { free(); } })();
+    };
+    expect((await all(readWorkspace(locked, [], [], { ...limits, wait_ms: 1000 }))).map((e) => e.path)).toEqual(["a", "c", "b"]);
+    const silent = () => Promise.resolve((async function* () { yield hard.subarray(0, 100); await new Promise(() => undefined); })());
+    await expect(all(readWorkspace(silent, [], [], { ...limits, wait_ms: 100 }))).rejects.toThrow("time limit");
+    await expect(all(readWorkspace(() => new Promise(() => undefined), [], [], { ...limits, wait_ms: 100 }))).rejects.toThrow("time limit");
+    // The content of a link counts each time, and each entry counts.
+    const size = (bytes: number) => all(readWorkspace((p) => Promise.resolve(parts(p === "tree" ? hard : b.subarray(0, 1024))), [], [], { bytes, wait_ms: 1000 }));
+    await expect(size(50_002 + 3 * 512 - 1)).rejects.toThrow("disk limit");
+    await expect(size(50_000)).rejects.toThrow("disk limit");
   });
 
   it("POL-22 the content of a masked path is not in the result, and a socket is", async () => {
@@ -117,6 +138,18 @@ describe("the mounts (SBX-2, POL-5, POL-22)", () => {
   });
   it.each(["Jenkinsfile", ".harness", ".github", ".github/workflows", "config", "config/.env"])("SBX-2 a link at %s refuses the start", (path) => {
     expect(layout({ [path]: "link" }, ["config/.env"])).toEqual({ ok: false, reason: "link-in-path" });
+  });
+  it("POL-5 SBX-2 a different spelling of a protected path is protected, and a link with such a name refuses the start", () => {
+    const kinds = (k: Record<string, Kind>) => new Map(Object.entries(k));
+    const names = (k: Record<string, Kind>) => spellingsOf(read_only, kinds(k)).map((p) => p.path);
+    expect(names({ ".GitHub": "folder", ".GitHub/Workflows": "folder", ".GitHub/Workflows/ci.yml": "file", ".GitHub/x": "file", jenkinsfile: "file", ".Harness": "folder", ".github": "folder", Jenkinsfile: "file", src: "folder" }))
+      .toEqual([".GitHub/Workflows", "jenkinsfile", ".Harness"]);
+    expect(names({ ".GitHub": "file" })).toEqual([".GitHub"]);
+    for (const path of [".Harness", ".GitHub", "JENKINSFILE"]) {
+      const k = kinds({ [path]: "link" });
+      expect(layoutOf({ read_only: [...read_only, ...spellingsOf(read_only, k)], masked: [], places: [], kinds: k, writable: true, verify: false }), path).toEqual({ ok: false, reason: "link-in-path" });
+    }
+    expect([maskedBy(["config/.env", "Keys"], "Config/.ENV"), maskedBy(["Keys"], "keys/a"), maskedBy(["a"], "b/a")]).toEqual(["Config/.ENV", "keys", undefined]);
   });
   it("POL-22 a mask is an empty and read-only mount, and its folder cannot move", () => {
     const l = layout({ config: "folder", "config/a": "folder", "config/a/.env": "file", keys: "folder" }, ["config/a/.env", "keys", "keys/k", "absent.pem"]), m = mounts(l);

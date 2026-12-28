@@ -11,14 +11,14 @@ import type { Reply } from "../sidecar/questions.ts";
 import { type CommandOutcome, type Interruption, runInContainer } from "./command.ts";
 import { Demultiplexer, DockerEngine, hasStatus } from "./engine.ts";
 import {
-  EMPTY_FILE, EMPTY_FOLDER, type Kind, type Layout, type Place, STATE, STATE_FILE, TREE, VERIFY, type VolumeState, covers, examinedPaths, isBelow, layoutOf, placeOf,
+  EMPTY_FILE, EMPTY_FOLDER, type Kind, type Layout, type Place, STATE, STATE_FILE, TREE, VERIFY, type VolumeState, covers, examinedPaths, layoutOf, maskedBy, placeOf, spellingsOf,
 } from "./layout.ts";
 import { SidecarLink } from "./link.ts";
 import {
-  AGENT_UID, LABEL, type Labels, VOLUME_PLACE, agentContainer, externalNetwork, internalNetwork, keeperContainer, readerContainer, sidecarContainer,
+  AGENT_UID, LABEL, type Labels, VOLUME_PLACE, agentContainer, externalNetwork, internalNetwork, keeperContainer, readerContainer, meterContainer, sidecarContainer, MIN_FREE_BYTES,
 } from "./settings.ts";
 import { type TarFile, readTar, writeTar } from "./tar.ts";
-import { Refusal, checkedFiles, noFiles, placeFiles, readWorkspace } from "./workspace.ts";
+import { Patience, Refusal, checkedFiles, noFiles, placeFiles, readWorkspace } from "./workspace.ts";
 
 export interface DockerSandboxOptions {
   /** Each object has this ID. The driver never touches an object of a different installation. */
@@ -33,23 +33,40 @@ export interface DockerSandboxOptions {
 type No = { readonly ok: false; readonly reason: SandboxRefusal };
 const no = (reason: SandboxRefusal): No => ({ ok: false, reason });
 const OK = { ok: true as const };
-/** The keeper measures each second. A silent keeper is a failure. */
+/** The meter measures each second. A silent meter is a failure. */
 const MEASURE_MS = 120_000;
+/** After a crash, Docker can still execute the last requests. A recovery waits until no new object came for this time. */
+const QUIET_MS = 4000, SETTLE_MS = 120_000;
+/** All the time for which one reading of the files can wait for Docker. */
+const ARCHIVE_MS = 300_000, REST_MS = 60_000;
 const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** The signal can change during each wait. */
 const isAborted = (signal: AbortSignal): boolean => signal.aborted;
 
+export interface ExecOptions {
+  readonly folder?: string;
+  /** Ends each process of the agent after the command, before a different operation can start. */
+  readonly end_processes?: boolean;
+}
+
+/** As `Promise.all`, but an error waits for the others. An object that Docker makes later would have no owner. */
+async function allSettled(work: readonly (Promise<unknown> | false)[]): Promise<void> {
+  for (const r of await Promise.allSettled(work.filter((w) => w !== false))) if (r.status === "rejected") throw r.reason;
+}
+
 type Ask = (text: string, blocking: boolean) => Promise<Reply> | undefined;
 
-/** One container of the port. In Docker it is a keeper, and after the first command also the agent container, a sidecar, and networks. */
+/** One container of the port. In Docker it is a keeper, and after the first command also the agent container, a meter, a sidecar, and networks. */
 interface Box {
   readonly id: string;
   readonly spec: SandboxSpec;
   readonly read_only: readonly Place[];
   readonly image: string;
   readonly volume: string;
+  /** The protected paths of the files with a different spelling. */
+  spellings: readonly Place[];
   keeper: string;
   agent: string | undefined;
   sidecar: string | undefined;
@@ -133,8 +150,12 @@ export class DockerSandbox implements SandboxPort {
       const digest = reference.slice(reference.indexOf("@") + 1);
       for (const name of [reference, digest]) {
         try {
-          const image = await this.#docker.json<{ Id: string; RepoDigests?: string[] | null }>("GET", `/images/${name}/json`);
-          if (image.Id === digest || image.RepoDigests?.some((d) => d.endsWith(`@${digest}`)) === true) return image.Id;
+          const image = await this.#docker.json<{ Id: string; RepoDigests?: string[] | null; Config?: { Volumes?: object | null } | null }>("GET", `/images/${name}/json`);
+          if (image.Id !== digest && image.RepoDigests?.some((d) => d.endsWith(`@${digest}`)) !== true) continue;
+          // Docker makes a writable volume for each one. It has no limit and no label.
+          const volumes = Object.keys(image.Config?.Volumes ?? {});
+          if (volumes.length > 0) throw new Error(`the image ${reference} has a VOLUME (${volumes.join(", ")}). The harness does not accept such an image`);
+          return image.Id;
         } catch (e) {
           if (!hasStatus(e, 404)) throw e;
         }
@@ -162,7 +183,7 @@ export class DockerSandbox implements SandboxPort {
     let end: () => void = () => undefined;
     const stopped = new Promise<"stopped">((done) => { end = () => { done("stopped"); }; });
     const box: Box = {
-      id, spec, image, volume, read_only: read_only.filter((p) => p !== undefined), keeper: "", agent: undefined, sidecar: undefined, external: undefined, link: undefined, meter: undefined,
+      id, spec, image, volume, spellings: [], read_only: read_only.filter((p) => p !== undefined), keeper: "", agent: undefined, sidecar: undefined, external: undefined, link: undefined, meter: undefined,
       hosts: spec.hosts, filled: false, verifyFilled: false, layout: undefined, starting: undefined, ended: false, stopped, end, ooms: 0,
       queue: Promise.resolve(), network: Promise.resolve(), ask: undefined,
     };
@@ -192,7 +213,7 @@ export class DockerSandbox implements SandboxPort {
     const volumeLabels = this.#labels(spec.run_id, spec.purpose, spec.purpose === "verification" ? { [LABEL.sandbox]: box.id } : {});
     try {
       const { Id } = await this.#docker.json<{ Id: string }>("POST", "/containers/create", {
-        query: { name: this.#name(short(spec.run_id), spec.purpose) }, body: keeperContainer(image, box.volume, labels, volumeLabels, spec.limits.seconds + 60),
+        query: { name: this.#name(short(spec.run_id), spec.purpose) }, body: keeperContainer(image, box.volume, labels, volumeLabels),
       });
       box.keeper = Id;
       return true;
@@ -261,19 +282,19 @@ export class DockerSandbox implements SandboxPort {
   async #prepare(box: Box): Promise<Extract<Layout, { ok: true }>> {
     const before = await this.#readState(box);
     if (before === undefined) throw new Error("the volume of the run has no complete copy of the files");
-    const input = { read_only: box.read_only, masked: [...new Set([...before.masked, ...box.spec.masked_paths])], places: before.places };
+    const input = { read_only: [...box.read_only, ...before.spellings], masked: [...new Set([...before.masked, ...box.spec.masked_paths])], places: before.places };
     const kinds = await this.#kinds(box, examinedPaths(input));
     const layout = layoutOf({ ...input, kinds, writable: box.spec.writable, verify: box.spec.purpose === "verification" });
     if (!layout.ok) throw new Refusal(layout.reason);
     const added = layout.places.slice(before.places.length);
     if (added.length > 0) await this.#put(box, placeFiles(added, (p) => kinds.has(p)));
-    if (added.length > 0 || layout.masked.length !== before.masked.length) await this.#putState(box, layout);
+    if (added.length > 0 || layout.masked.length !== before.masked.length) await this.#putState(box, { ...layout, spellings: before.spellings });
     box.layout = layout;
     return layout;
   }
 
-  async #putState(box: Box, { places, masked }: Pick<VolumeState, "places" | "masked">): Promise<void> {
-    const state: VolumeState = { version: 1, places, masked };
+  async #putState(box: Box, { places, masked, spellings }: Omit<VolumeState, "version">): Promise<void> {
+    const state: VolumeState = { version: 1, places, masked, spellings };
     await this.#put(box, [{ type: "folder", path: STATE, uid: 0 }, { type: "file", path: `${STATE}/${STATE_FILE}`, content: Buffer.from(JSON.stringify(state)), uid: 0 }]);
   }
 
@@ -309,7 +330,7 @@ export class DockerSandbox implements SandboxPort {
     const kinds = new Map<string, Kind>(), { spec } = box;
     const masked = new Set(spec.masked_paths);
     const verify = spec.purpose === "verification";
-    const list: { places: readonly Place[]; masked: readonly string[] } = { places: [], masked: [] };
+    const list: Omit<VolumeState, "version"> = { places: [], masked: [], spellings: [] };
     const all = async function* (): AsyncGenerator<TarFile> {
       yield { type: "folder", path: "empty", uid: 0 };
       yield { type: "file", path: EMPTY_FILE, mode: 0o444, uid: 0 };
@@ -317,13 +338,14 @@ export class DockerSandbox implements SandboxPort {
       if (verify && !box.verifyFilled) yield { type: "folder", path: VERIFY, uid: 0 };
       yield { type: "folder", path: TREE };
       yield* checkedFiles(files, signal, TREE, kinds, (path) => {
-        const mask = maskOf(path) ?? spec.masked_paths.find((m) => path === m || isBelow(path, m));
+        const mask = maskOf(path) ?? maskedBy(spec.masked_paths, path);
         if (mask !== undefined) masked.add(mask);
         return mask;
       });
-      const layout = layoutOf({ read_only: box.read_only, masked: [...masked], places: [], kinds, writable: spec.writable, verify });
+      const spellings = spellingsOf(box.read_only, kinds);
+      const layout = layoutOf({ read_only: [...box.read_only, ...spellings], masked: [...masked], places: [], kinds, writable: spec.writable, verify });
       if (!layout.ok) throw new Refusal(layout.reason);
-      Object.assign(list, { places: layout.places, masked: layout.masked });
+      Object.assign(list, { places: layout.places, masked: layout.masked, spellings });
       yield* placeFiles(layout.places, (p) => kinds.has(p));
     };
     await this.#put(box, all());
@@ -348,18 +370,15 @@ export class DockerSandbox implements SandboxPort {
     // With no host and nobody who answers a question, the container needs no sidecar, and then it has no network at all.
     const hosts = box.hosts, withNetwork = box.ask !== undefined || hosts.length > 0;
     const internal = withNetwork ? this.#name(id, "internal") : undefined, external = hosts.length > 0 ? this.#name(id, "external") : undefined;
-    await Promise.all([
+    await allSettled([
       internal !== undefined && this.#docker.json("POST", "/networks/create", { body: internalNetwork(internal, labels("internal")) }),
       external !== undefined && this.#docker.json("POST", "/networks/create", { body: externalNetwork(external, labels("external")) }),
-      this.#docker.json("POST", `/containers/${box.keeper}/start`),
     ]);
-    const make = async (role: string, body: object) => (await this.#docker.json<{ Id: string }>("POST", "/containers/create", { query: { name: this.#name(id, role) }, body })).Id;
     box.external = external;
-    await Promise.all([
-      this.#measure(box),
+    await allSettled([
       (async () => {
         if (internal === undefined) return;
-        box.sidecar = await make("sidecar", sidecarContainer(await this.#image(this.#options.sidecar_image), labels("sidecar"), internal, external));
+        box.sidecar = await this.#make(box, "sidecar", sidecarContainer(await this.#image(this.#options.sidecar_image), labels("sidecar"), internal, external));
         const socket = await this.#docker.hijack(`/containers/${box.sidecar}/attach`, { query: { stream: true, stdin: true, stdout: true, stderr: true } });
         box.link = new SidecarLink(socket, {
           question: (text, blocking) => box.ask?.(text, blocking),
@@ -369,8 +388,9 @@ export class DockerSandbox implements SandboxPort {
         await box.link.start(hosts);
       })(),
       (async () => {
-        box.agent = await make("agent", agentContainer({ spec, image: box.image, volume: box.volume, mounts, labels: labels("agent"), network: internal }));
+        box.agent = await this.#make(box, "agent", agentContainer({ spec, image: box.image, volume: box.volume, mounts, labels: labels("agent"), network: internal }));
         await this.#docker.json("POST", `/containers/${box.agent}/start`);
+        await this.#measure(box);
       })(),
     ]);
     // The first process ends at the time limit too. A restart starts its time again, and this timer does not.
@@ -379,26 +399,43 @@ export class DockerSandbox implements SandboxPort {
     void box.stopped.then(() => { clearTimeout(timer); });
   }
 
-  /** Docker has no disk limit for a volume, so the keeper measures it and the harness stops the container (SBX-4). */
+  async #make(box: Box, role: string, body: object): Promise<string> {
+    return (await this.#docker.json<{ Id: string }>("POST", "/containers/create", { query: { name: this.#name(box.id, role) }, body })).Id;
+  }
+
+  /**
+   * Docker has no disk limit for a volume, so the meter measures it and the harness stops the container (SBX-4). The meter
+   * ends with the first process of the agent container, so it starts again after each start. Returns after the first line.
+   */
   async #measure(box: Box): Promise<void> {
-    const { disk_mb } = box.spec.limits;
-    const socket = await this.#docker.hijack(`/containers/${box.keeper}/attach`, { query: { stream: true, stdout: true } });
+    const { id, spec, agent = "" } = box, limit = spec.limits.disk_mb * 1024 * 1024;
+    const old = box.meter;
+    box.meter = undefined;
+    old?.destroy();
+    await this.#docker.delete(`/containers/${this.#name(id, "meter")}`, { force: true, v: true });
+    const labels = this.#labels(spec.run_id, spec.purpose, { [LABEL.sandbox]: id, [LABEL.role]: "meter", [LABEL.image]: spec.image });
+    const meter = await this.#make(box, "meter", meterContainer(await this.#image(this.#options.sidecar_image), box.volume, labels, agent, spec.limits.seconds + 60));
+    const socket = await this.#docker.hijack(`/containers/${meter}/attach`, { query: { stream: true, stdout: true } });
     box.meter = socket;
-    let rest = "";
-    const streams = new Demultiplexer((_s, part) => {
-      const lines = (rest + part.toString("latin1")).split("\n");
-      rest = lines.pop() ?? "";
-      for (const line of lines) {
-        const m = /^(\d+) (\d+)$/.exec(line);
-        socket.setTimeout(MEASURE_MS);
-        // A file with no content also uses space.
-        if (m === null || Number(m[1]) + 512 * Number(m[2]) > disk_mb * 1024 * 1024) void this.#lose(box);
-      }
+    await new Promise<void>((done) => {
+      let rest = "";
+      // A size that is not known is not a small size.
+      const lost = () => { if (box.meter === socket) void this.#lose(box); done(); };
+      const streams = new Demultiplexer((_s, part) => {
+        const lines = (rest + part.toString("latin1")).split("\n");
+        rest = lines.pop() ?? "";
+        for (const line of lines) {
+          const m = /^(\d+) (\d+) (\d+) (\d+)$/.exec(line);
+          socket.setTimeout(MEASURE_MS);
+          // A file with no content also uses space.
+          if (m === null || Math.max(Number(m[1]), Number(m[2])) + 512 * Number(m[3]) > limit || Number(m[4]) < MIN_FREE_BYTES) lost();
+          else done();
+        }
+      });
+      socket.on("data", (b) => { streams.add(b); }).on("error", lost).on("close", lost).on("timeout", lost);
+      socket.setTimeout(MEASURE_MS);
+      this.#docker.json("POST", `/containers/${meter}/start`).catch(lost);
     });
-    // A size that is not known is not a small size.
-    const lost = () => { void this.#lose(box); };
-    socket.on("data", (b) => { streams.add(b); }).on("error", lost).on("close", lost).on("timeout", lost);
-    socket.setTimeout(MEASURE_MS);
   }
 
   /** The container is at a limit or it is not controlled any more. No command operates after this. */
@@ -418,10 +455,10 @@ export class DockerSandbox implements SandboxPort {
   }
 
   async exec(containerId: string, request: ExecRequest, signal: AbortSignal): Promise<SandboxResult<{ result: ExecResult }>> {
-    return this.execIn(containerId, request, signal, SANDBOX_WORKSPACE);
+    return this.execWith(containerId, request, signal);
   }
 
-  async execIn(containerId: string, request: ExecRequest, signal: AbortSignal, folder: string): Promise<SandboxResult<{ result: ExecResult }>> {
+  async execWith(containerId: string, request: ExecRequest, signal: AbortSignal, { folder = SANDBOX_WORKSPACE, end_processes = false }: ExecOptions = {}): Promise<SandboxResult<{ result: ExecResult }>> {
     const box = this.#boxes.get(containerId);
     if (box === undefined) return no("unknown-container");
     return this.#serial(box, async () => {
@@ -429,7 +466,9 @@ export class DockerSandbox implements SandboxPort {
       if (signal.aborted) return no("aborted");
       const refusal = await this.#started(box);
       if (refusal !== undefined) return refusal;
-      return this.#run(box, request, signal, folder);
+      const result = await this.#run(box, request, signal, folder);
+      if (end_processes) await this.#endAll(box);
+      return result;
     });
   }
 
@@ -538,11 +577,15 @@ export class DockerSandbox implements SandboxPort {
         });
       }
       if ((await this.#agentProcesses(container)) === 0) return;
-      // One stayed, for example because it makes new processes faster than they end.
+      // One stayed, for example because it makes new processes faster than they end. The meter ends too.
+      const meter = box.meter;
+      box.meter = undefined;
+      meter?.destroy();
       await this.#kill(container);
       await this.#prepare(box);
       await this.#docker.json("POST", `/containers/${container}/start`);
       box.ooms = 0;
+      await this.#measure(box);
     } catch {
       await this.#lose(box);
     }
@@ -627,7 +670,8 @@ export class DockerSandbox implements SandboxPort {
   async #finish(box: Box): Promise<void> {
     box.ended = "stopped";
     box.end();
-    await box.starting?.catch(() => undefined);
+    // Nothing of this process makes an object after this. Each command ends now, because `end` interrupts it.
+    await Promise.all([box.starting?.catch(() => undefined), box.queue, box.network]);
     box.meter?.destroy();
     box.link?.close();
   }
@@ -670,23 +714,25 @@ export class DockerSandbox implements SandboxPort {
       if (keepers.some((k) => k.Labels[LABEL.sandbox] !== box.id)) throw new Error("a different container of the run operates now, so its files can change");
       // Docker would make a new and empty volume in the place of one that was removed.
       if (!(await this.#findOther("volumes", [LABEL.run, spec.run_id])).some((v) => v.name === volume)) throw new Error("the volume of the run was removed");
-      const labels = this.#labels(spec.run_id, spec.purpose, { [LABEL.role]: "reader" });
+      const labels = this.#labels(spec.run_id, spec.purpose, { [LABEL.role]: "reader", [LABEL.reads]: box.id });
       const body = readerContainer(await this.#image(this.#options.sidecar_image), volume, labels);
       return (await this.#docker.json<{ Id: string }>("POST", "/containers/create", { body })).Id;
     };
+    const limits = { bytes: spec.limits.disk_mb * 1024 * 1024, wait_ms: ARCHIVE_MS };
     const docker = this.#docker, socketsOf = (reader: string) => this.#sockets(reader);
     const read = async function* (): AsyncGenerator<ArchiveEntry> {
       const reader = await make();
       try {
-        const get = (path: string) => docker.open("GET", `/containers/${reader}/archive`, { query: { path: `${VOLUME_PLACE}/${path}` }, signal, timeout_ms: 0 });
-        const sockets = await socketsOf(reader);
-        const contentOf = async (path: string) => {
-          for await (const e of readTar(await get(`${TREE}/${path}`))) if (e.type === "file") return e.content;
-          return undefined;
+        const open = async (path: string) => {
+          const r = await docker.open("GET", `/containers/${reader}/archive`, { query: { path: `${VOLUME_PLACE}/${path}` }, signal });
+          // From here, `readWorkspace` has the time limit. It does not count the time of the consumer.
+          r.socket.setTimeout(0);
+          return r as AsyncIterable<Buffer> & { destroy: () => unknown };
         };
-        yield* readWorkspace(await get(TREE), masked, contentOf, sockets.filter((e) => !covers(masked, e.path)));
+        const sockets = await socketsOf(reader);
+        yield* readWorkspace(open, masked, sockets.filter((e) => !covers(masked, e.path)), limits);
       } finally {
-        await docker.delete(`/containers/${reader}`, { force: true });
+        await docker.delete(`/containers/${reader}`, { force: true, v: true });
       }
     };
     return { [Symbol.asyncIterator]: read };
@@ -700,7 +746,7 @@ export class DockerSandbox implements SandboxPort {
     const ended = new Promise((done) => socket.on("close", done).on("end", done).on("error", done));
     await this.#docker.json("POST", `/containers/${reader}/start`);
     const { StatusCode } = await this.#docker.json<{ StatusCode: number }>("POST", `/containers/${reader}/wait`);
-    await ended;
+    await new Patience(REST_MS).wait(ended);
     socket.destroy();
     if (StatusCode !== 0) throw new Error("the list of the files is not complete");
     const names = Buffer.concat(parts).toString("utf8").split("\0").filter((n) => n !== "");
@@ -710,17 +756,35 @@ export class DockerSandbox implements SandboxPort {
   async remove(containerId: string): Promise<void> {
     const box = this.#boxes.get(containerId);
     if (box !== undefined) await this.#finish(box);
-    const own: [string, string] = [LABEL.sandbox, containerId];
-    const all = await this.#find(own), isKeeper = (c: Summary) => c.Labels[LABEL.role] === "keeper";
-    const deleteContainer = (c: Summary) => this.#docker.delete(`/containers/${c.Id}`, { force: true });
-    await Promise.all(all.filter((c) => !isKeeper(c)).map(deleteContainer));
-    await Promise.all((await this.#findOther("networks", own)).map((n) => this.#docker.delete(`/networks/${n.name}`)));
-    // The keeper is last: while it exists, `list` shows the container, so a crash here loses nothing.
-    await Promise.all(all.filter(isKeeper).map(deleteContainer));
-    // After a crash, Docker can end a request of the earlier process only now. Such a container uses the volume.
-    await Promise.all((await this.#find(own)).map(deleteContainer));
+    const own: [string, string] = [LABEL.sandbox, containerId], isKeeper = (c: Summary) => c.Labels[LABEL.role] === "keeper";
+    const deleteContainer = (c: Summary) => this.#docker.delete(`/containers/${c.Id}`, { force: true, v: true });
+    /** Everything but the keeper. Gives the number of objects that existed. */
+    const sweep = async (): Promise<number> => {
+      // A reader of this process can still operate. The one of a process that crashed holds the volume.
+      const readers = box === undefined ? await this.#find([LABEL.reads, containerId]) : [];
+      const containers = [...(await this.#find(own)).filter((c) => !isKeeper(c)), ...readers];
+      await Promise.all(containers.map(deleteContainer));
+      const networks = await this.#findOther("networks", own);
+      await Promise.all(networks.map((n) => this.#docker.delete(`/networks/${n.name}`)));
+      return containers.length + networks.length;
+    };
+    const found = await sweep(), keepers = (await this.#find(own)).filter(isKeeper);
+    // This process waited for each of its requests. A different process that crashed did not, so Docker can still make a
+    // network or a container for it. The keeper stays until then, so a crash of this recovery loses nothing.
+    if (box === undefined && found + keepers.length > 0) await this.#settle(sweep);
+    // The keeper is last: while it exists, `list` shows the container.
+    await Promise.all(keepers.map(deleteContainer));
     await Promise.all((await this.#findOther("volumes", own)).map((v) => this.#docker.delete(`/volumes/${v.name}`)));
     this.#boxes.delete(containerId);
+  }
+
+  async #settle(sweep: () => Promise<number>): Promise<void> {
+    const start = performance.now();
+    for (let last = start; performance.now() - last < QUIET_MS;) {
+      await sleep(250);
+      if ((await sweep()) > 0) last = performance.now();
+      if (performance.now() - start > SETTLE_MS) throw new Error("Docker makes new objects for a container that was removed");
+    }
   }
 
   /**
@@ -747,7 +811,7 @@ export class DockerSandbox implements SandboxPort {
     const containers = await this.#find([LABEL.run, runId]);
     if (containers.some((c) => c.Labels[LABEL.role] !== "reader")) return no("volume-in-use");
     // Only a crash leaves a reader.
-    await Promise.all(containers.map((c) => this.#docker.delete(`/containers/${c.Id}`, { force: true })));
+    await Promise.all(containers.map((c) => this.#docker.delete(`/containers/${c.Id}`, { force: true, v: true })));
     await Promise.all((await this.#findOther("volumes", [LABEL.run, runId])).map((v) => this.#docker.delete(`/volumes/${v.name}`)));
     return OK;
   }

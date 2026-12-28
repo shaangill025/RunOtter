@@ -57,6 +57,15 @@ describe.concurrent("the tools in the container (RUN-5, POL-22)", () => {
     expect((await filesOf((await s.close()).archive))["other/a"]).toBe("2");
   }));
 
+  it("RUN-5 VER-12 no other tool operates between a command and the end of its processes", LONG, () => use(async (i) => {
+    const { tools } = await session(i, {}, [file("a", "1")]);
+    const bash = (command: string) => tools.bash({ command, timeout_ms: 10_000 }, never());
+    for (let n = 0; n < 3; n++) {
+      const [, second] = await Promise.all([bash("(setsid tail -f /dev/null >/dev/null 2>&1 &); sleep 0.2; grep -lx tail /proc/[0-9]*/comm"), bash("grep -lx tail /proc/[0-9]*/comm")]);
+      expect(second).toMatchObject({ ok: true, end: "exited", exit_code: 1, text: "" });
+    }
+  }));
+
   it("RUN-5 VER-12 no process stays after `bash`, also after its time limit", LONG, () => use(async (i) => {
     const s = await session(i, {}, [file("a", "1")]);
     const late = (more: string) => `(setsid sh -c 'while [ ! -e go ]; do sleep 0.1; done; echo late > a' >/dev/null 2>&1 &); ${more}`;

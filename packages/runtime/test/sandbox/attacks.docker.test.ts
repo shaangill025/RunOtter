@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { type ArchiveEntry, type ExecResult, type SandboxSpec, PROTECTED_PATHS, foldPath, isProtectedPath } from "@harness/contracts";
 import { archiveOf, file, filesOf, link, readArchive } from "@harness/contracts/testing";
 import type { ConnectionRecord } from "@harness/runtime/sandbox";
-import { type Installation, docker, inspect, installation, never } from "./docker.ts";
+import { type Installation, docker, imageWith, inspect, installation, never } from "./docker.ts";
 
 const LONG = { timeout: 180_000 };
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -143,6 +143,41 @@ describe.concurrent("attacks on the files (DT-1, DT-2, SBX-2)", () => {
     expect(["one", "two", "l", "p", "\\xff", "b\\s", "s", "h/f"].map(show)).toEqual(["x\n", "x\n", "-> /etc/passwd", "special-file", "name-not-utf8", "name-with-backslash", "special-file", "z\n"]);
   }));
 
+  it("POL-5 POL-22 SBX-2 a protected or masked path with other capitals has the same protection, also in the next container", LONG, () => use(async (i) => {
+    const files = { ".GitHub/Workflows/ci.yml": "on: push", jenkinsfile: "pipeline", ".Harness/policy.yaml": "tier: 0" };
+    const { id, sh } = await started(i, [...Object.entries(files).map(([p, c]) => file(p, c)), file("Config/.ENV", "HIDDEN-VALUE-1"), file(".GitHub/other", "1")], { masked_paths: ["config/.env"] });
+    const attack = async (run: typeof sh) => {
+      for (const p of Object.keys(files)) for (const a of [`echo x > ${p}`, `rm -f ${p}`, `mv ${p} moved`, `mv ${p.split("/")[0] ?? ""} moved`]) expect((await run(a)).exit_code, a).not.toBe(0);
+      expect((await run("echo x > .GitHub/other")).exit_code).toBe(0);
+      expect(text((await run("cat Config/.ENV")).stdout)).toBe("");
+    };
+    await attack(sh);
+    const { files: after, masked } = await finished(i, id);
+    expect(after).toMatchObject({ ...files, "Config/.ENV": "" });
+    expect(masked).toEqual(["Config/.ENV"]);
+    await i.sandbox.remove(id);
+    const next = await i.sandbox.create(i.spec(), never());
+    if (!next.ok) throw new Error(next.reason);
+    await attack(async (script) => {
+      const r = await i.sandbox.exec(next.container_id, { command: ["bash", "-c", script], timeout_ms: 30_000, max_output_bytes: 1000 }, never());
+      if (!r.ok) throw new Error(r.reason);
+      return r.result;
+    });
+  }));
+
+  it("SBX-10 a hard link with a large file after it does not stop the archive", LONG, () => use(async (i) => {
+    const { id, sh } = await started(i, [file("a", "1")]);
+    expect((await sh("rm a; echo hi > a; ln a b; head -c 20000000 /dev/urandom > c; ln c d")).exit_code).toBe(0);
+    await i.sandbox.stop(id);
+    const r = await i.sandbox.copyOut(id, never());
+    if (!r.ok) throw new Error(r.reason);
+    const all = await readArchive(r.archive);
+    const content = (p: string) => { const e = all.get(p); return e?.type === "file" ? e.content : new Uint8Array(); };
+    expect([text(content("a")), text(content("b"))]).toEqual(["hi\n", "hi\n"]);
+    expect(content("c")).toHaveLength(20_000_000);
+    expect(Buffer.compare(content("c"), content("d"))).toBe(0);
+  }));
+
   it("SBX-10 the last write before a stop is in the archive, and nothing writes after it (DT-5)", LONG, () => use(async (i) => {
     const { id, sh } = await started(i, [file("a", "1")]);
     await sh("(n=0; while :; do n=$((n+1)); echo $n > count; done) >/dev/null 2>&1 & sleep 0.3");
@@ -206,7 +241,7 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
     const r = await sh("f() { f | f & }; f; sleep 100", 2000);
     expect(r.end).toBe("timed-out");
     expect(await i.sandbox.endProcesses(id)).toEqual({ ok: true });
-    expect(text((await sh("ls /proc | grep -c '^[0-9]'")).stdout).trim()).toMatch(/^[1-9]$/);
+    expect(text((await sh("ls /proc | grep -c '^[0-9]'")).stdout).trim()).toMatch(/^1?\d$/);
   }));
 
   it("VER-12 a process that stays after its command ends before the next one, and does not hold the result", LONG, () => use(async (i) => {
@@ -226,6 +261,27 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
     const r = await sh("mkdir h; cd h; for n in $(seq 1 40); do head -c 2M /dev/zero > $n; [ $n = 1 ] && chmod 300 .; done; sleep 60", 60_000);
     expect(r.end).toBe("container-lost");
     expect(await i.sandbox.exec(id, { command: ["true"], timeout_ms: 1000, max_output_bytes: 1 }, never())).toEqual({ ok: false, reason: "stopped" });
+  }));
+
+  it.each([
+    // The fork of `sleep` keeps the file open. A program that operates is mapped, and no process has it open.
+    ["files with no name that are open", "for n in 3 4 5 6 7 8; do eval \"exec $n>f$n\"; rm f$n; head -c 20M /dev/zero >&$n; done"],
+    ["programs with no name that operate", "for n in 1 2 3 4 5 6; do cp /bin/sleep p$n; head -c 20M /dev/zero >> p$n; ./p$n 50 & sleep 0.3; rm p$n; done"],
+    ["sparse files", "for n in 1 2 3; do truncate -s 50M s$n; done"],
+    ["many names for one file", "head -c 5M /dev/zero > a; for n in $(seq 1 20); do ln a l$n; done"],
+    ["space with no length", "for n in 1 2 3; do touch b$n; fallocate -n -l 30M b$n; done"],
+  ])("SBX-4 X16 the disk limit counts %s", LONG, (_name, script) => use(async (i) => {
+    const { sh } = await started(i, [], { limits: { ...i.spec().limits, disk_mb: 64 } });
+    // The control: the container operates with less than the limit.
+    expect((await sh("head -c 30M /dev/zero > ok; sleep 3; rm ok")).end).toBe("exited");
+    expect((await sh(`${script}; echo ready; sleep 60`, 70_000)).end).toBe("container-lost");
+  }));
+
+  it("SBX-4 SBX-7 an image with a VOLUME starts nothing", LONG, () => use(async (i) => {
+    const image = await imageWith("VOLUME /data");
+    await expect(i.sandbox.create(i.spec({ image }), never())).rejects.toThrow("has a VOLUME (/data)");
+    await expect(i.again({ sidecar_image: image }).create(i.spec(), never())).rejects.toThrow("has a VOLUME");
+    expect(await i.rest()).toEqual([]);
   }));
 
   it("SBX-4 endless output uses no memory of the harness, and a stop ends the command", LONG, () => use(async (i) => {

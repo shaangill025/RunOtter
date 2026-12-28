@@ -1,7 +1,7 @@
 // @req SBX-2, SBX-10, POL-22, VER-12
 import { type Archive, type ArchiveEntry, MAX_FILE_BYTES, type SandboxRefusal, zRepoPath } from "@harness/contracts";
 import { type Kind, type Place, TREE, isBelow, parentsOf } from "./layout.ts";
-import { type TarFile, readTar } from "./tar.ts";
+import { type RawEntry, type TarFile, readTar } from "./tar.ts";
 
 export class Refusal extends Error {
   readonly reason: SandboxRefusal;
@@ -63,24 +63,94 @@ export function* placeFiles(places: readonly Place[], exists: (path: string) => 
 }
 
 /**
- * The files of the volume as data. A masked file is empty, and nothing below a masked folder is visible. A hard link gets
- * the content of its target, which must be in the same archive. `sockets`: the archive of Docker silently leaves them out.
+ * The limits for reading a volume. The daemon must not hold the harness for ever, and the files must not be larger than
+ * the disk limit. `bytes` counts each name of a file, and 512 more for each entry, as the measurement of the volume does.
  */
-export async function* readWorkspace(tar: AsyncIterable<Buffer>, masked: readonly string[], contentOf: (path: string) => Promise<Uint8Array | undefined>, sockets: readonly ArchiveEntry[]): AsyncGenerator<ArchiveEntry> {
-  const files = new Map<string, "file" | "file-too-large">();
-  for await (const e of readTar(tar, TREE)) {
-    if (e.type === "file") files.set(e.path, "file");
-    if (e.type === "refused" && e.reason === "file-too-large") files.set(e.path, e.reason);
-    if (masked.some((m) => isBelow(e.path, m))) continue;
-    if (masked.includes(e.path)) {
-      yield e.type === "folder" ? e : { type: "file", path: e.path, executable: false, content: new Uint8Array() };
-    } else if (e.type !== "hard-link") yield e;
-    else if (files.get(e.target) === "file-too-large") yield { type: "refused", path: e.path, reason: "file-too-large" };
-    else {
-      const content = files.has(e.target) ? await contentOf(e.target) : undefined;
-      if (content === undefined) throw new Error("the archive has a hard link whose target is not in it");
-      yield { type: "file", path: e.path, executable: e.executable, content };
+export interface ReadLimits {
+  readonly bytes: number;
+  /** All the time in which the harness waits for Docker. The time of the consumer does not count. */
+  readonly wait_ms: number;
+}
+const ENTRY_BYTES = 512;
+/** The most that one entry adds to an archive: its header, a pax header with its content, and the filling. */
+const MAX_OVERHEAD = 4096;
+
+/** Waits for each step of Docker, with one limit for all of them together. */
+export class Patience {
+  #left: number;
+  constructor(ms: number) {
+    this.#left = ms;
+  }
+
+  async wait<T>(work: Promise<T>): Promise<T> {
+    const start = performance.now();
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([work, new Promise<never>((_done, fail) => {
+        timer = setTimeout(() => { fail(new Error("Docker did not give the files of the run in the time limit")); }, Math.max(0, this.#left));
+      })]);
+    } finally {
+      clearTimeout(timer);
+      this.#left -= performance.now() - start;
     }
+  }
+}
+
+/** The bytes of one stream of Docker. After an error or a stop, the stream is destroyed: its iterator could wait for ever. */
+async function* patient(tar: AsyncIterable<Buffer> & { destroy?: () => unknown }, patience: Patience, maxBytes: number): AsyncGenerator<Buffer> {
+  const source = tar[Symbol.asyncIterator]();
+  let left = maxBytes;
+  try {
+    for (;;) {
+      const r = await patience.wait(source.next());
+      if (r.done === true) return;
+      left -= r.value.length;
+      if (left < 0) throw new Error("the files of the run are larger than the disk limit");
+      yield r.value;
+    }
+  } finally {
+    if (tar.destroy) tar.destroy();
+    else void source.return?.();
+  }
+}
+
+/**
+ * The files of the volume as data. A masked file is empty, and nothing below a masked folder is visible. `open` gives the
+ * archive of one path. `sockets`: the archive of Docker silently leaves them out.
+ *
+ * A hard link gets the content of its target, which must be in the same archive. It comes after all other entries, because
+ * Docker gives only one archive of a container at a time: a second request waits for the end of the first one.
+ */
+export async function* readWorkspace(open: (path: string) => Promise<AsyncIterable<Buffer>>, masked: readonly string[], sockets: readonly ArchiveEntry[], limits: ReadLimits): AsyncGenerator<ArchiveEntry> {
+  const patience = new Patience(limits.wait_ms), sizes = new Map<string, number>(), links = new Map<string, Extract<RawEntry, { type: "hard-link" }>[]>();
+  let left = limits.bytes;
+  const count = (bytes: number) => {
+    left -= bytes;
+    if (left < 0) throw new Error("the files of the run are larger than the disk limit");
+  };
+  const read = async (path: string, root?: string) =>
+    readTar(patient(await patience.wait(open(path)), patience, limits.bytes + (limits.bytes / ENTRY_BYTES) * MAX_OVERHEAD), root);
+  for await (const e of await read(TREE, TREE)) {
+    count(ENTRY_BYTES + (e.type === "file" ? e.content.length : 0));
+    if (e.type === "file") sizes.set(e.path, e.content.length);
+    if (e.type === "refused" && e.reason === "file-too-large") sizes.set(e.path, Number.POSITIVE_INFINITY);
+    if (masked.some((m) => isBelow(e.path, m))) continue;
+    if (masked.includes(e.path)) yield e.type === "folder" ? e : { type: "file", path: e.path, executable: false, content: new Uint8Array() };
+    else if (e.type === "hard-link") links.set(e.target, [...(links.get(e.target) ?? []), e]);
+    else yield e;
+  }
+  for (const [target, all] of links) {
+    const size = sizes.get(target);
+    if (size === undefined) throw new Error("the archive has a hard link whose target is not in it");
+    if (size === Number.POSITIVE_INFINITY) {
+      for (const { path } of all) yield { type: "refused", path, reason: "file-too-large" };
+      continue;
+    }
+    count(size * all.length);
+    let content: Uint8Array | undefined;
+    for await (const e of await read(`${TREE}/${target}`)) if (e.type === "file") content = e.content;
+    if (content === undefined) throw new Error("the target of a hard link is not a file");
+    for (const { path, executable } of all) yield { type: "file", path, executable, content };
   }
   yield* sockets;
 }

@@ -23,6 +23,14 @@ async function build(target: "sandbox" | "sidecar"): Promise<string> {
 let images: Promise<{ sandbox: string; sidecar: string }> | undefined;
 export const testImages = () => (images ??= Promise.all([build("sandbox"), build("sidecar")]).then(([sandbox, sidecar]) => ({ sandbox, sidecar })));
 
+/** The sandbox image with one more line. */
+export async function imageWith(line: string): Promise<string> {
+  await testImages();
+  const child = run("docker", ["build", "-q", "--provenance=false", "--label", "runotter.test=image", "-t", "runotter-test-other:1", "-"], { timeout: 100_000 });
+  child.child.stdin?.end(`FROM runotter-test-sandbox:1\n${line}\n`);
+  return `runotter-test-other@${(await child).stdout.trim()}`;
+}
+
 export const docker = new DockerEngine();
 /** `docker` with a raw query, for facts that the port does not give. */
 export const inspect = <T>(path: string, query: Record<string, string> = {}) => docker.json<T>("GET", path, { query });

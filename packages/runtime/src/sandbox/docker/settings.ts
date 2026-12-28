@@ -8,9 +8,13 @@ export const AGENT_UID = 1000;
 const AGENT = `${AGENT_UID}:${AGENT_UID}`;
 const MB = 1024 * 1024;
 export const VOLUME_PLACE = "/volume";
+/** For one process. It is also the most files that can be on the way in a socket, where no measurement sees them. */
+const MAX_OPEN_FILES = 4096;
 
 export const LABEL = {
   installation: "runotter.installation", run: "runotter.run", purpose: "runotter.purpose", sandbox: "runotter.sandbox", role: "runotter.role", image: "runotter.image",
+  /** The container whose files a reader reads. It is a different label, because a reader can operate after the removal of this container. */
+  reads: "runotter.reads",
 } as const;
 export type Labels = Readonly<Record<string, string>>;
 
@@ -50,7 +54,7 @@ export function agentContainer({ spec, image, volume: source, mounts, labels, ne
       NetworkMode: network ?? "none",
       Tmpfs: { "/tmp": `rw,nosuid,nodev,mode=1777,size=${Math.min(limits.disk_mb, 1024)}m` },
       // The volume has no limit of its own. One file cannot become larger than the limit before the harness measures it.
-      Ulimits: [{ Name: "core", Soft: 0, Hard: 0 }, { Name: "fsize", Soft: limits.disk_mb * MB, Hard: limits.disk_mb * MB }],
+      Ulimits: [{ Name: "core", Soft: 0, Hard: 0 }, { Name: "fsize", Soft: limits.disk_mb * MB, Hard: limits.disk_mb * MB }, { Name: "nofile", Soft: MAX_OPEN_FILES, Hard: MAX_OPEN_FILES }],
       Mounts: mounts.map((m) => volume(source, { target: m.target, read_only: m.read_only, path: m.source })),
     },
   };
@@ -62,24 +66,42 @@ export const agentExec = (command: readonly string[], stdin: boolean, folder: st
 });
 
 /**
- * The keeper has the full volume. The harness gives files to it and reads files from it, and it measures the size. It
- * has no network and no program of the repository. It can read each folder, so the agent cannot hide a file from it.
+ * The keeper has the full volume. The harness gives files to it and reads files from it. Its name is the lock of the run.
+ * It executes nothing: it does not start. It has no network and no program of the repository.
  */
-export function keeperContainer(image: string, source: string, labels: Labels, volumeLabels: Labels, seconds: number): object {
-  // The size in bytes, and the number of files and folders.
-  const measure = `end=$(($(date +%s)+${seconds})); while [ "$(date +%s)" -lt "$end" ]; do echo "$(du -s --block-size=1 ${VOLUME_PLACE} | cut -f1) $(du -s --inodes ${VOLUME_PLACE} | cut -f1)"; sleep 1; done`;
-  return ownContainer(image, source, labels, volumeLabels, ["sh", "-c", measure]);
+export const keeperContainer = (image: string, source: string, labels: Labels, volumeLabels: Labels): object =>
+  ownContainer(image, source, labels, volumeLabels, ["sleep", "infinity"]);
+
+/** Free space that Docker must keep for all others. Below it, the container stops. */
+export const MIN_FREE_BYTES = 1024 * MB;
+
+/**
+ * The meter gives one line each second: the size of the files by their length, the size by their blocks, the number of
+ * names, and the free space of the disk. A hard link counts for each name, because the archive has its content each time.
+ * A file that has no name uses space while a process has it open or mapped, so the meter sees the processes of the agent.
+ * It has a different user than the agent, which can see it and cannot stop it. It prints no text of the agent.
+ */
+export function meterContainer(image: string, source: string, labels: Labels, agent: string, seconds: number): object {
+  const open = "find -L /proc/[0-9]*/fd /proc/[0-9]*/map_files -mindepth 1 -maxdepth 1 -type f -links 0 -printf '%s %b %D %i\\n'";
+  const add = "NF == 2 { s += $1; b += $2; n++ } NF == 4 && $3 == dev && !seen[$4]++ { s += $1; b += $2; n++ } END { printf \"%.0f %.0f %d %.0f\\n\", s, b * 512, n, free * unit }";
+  const measure = `dev=$(stat -c %d ${VOLUME_PLACE}); end=$(($(date +%s)+${seconds}))
+    while [ "$(date +%s)" -lt "$end" ]; do
+      set -- $(stat -f -c '%a %S' ${VOLUME_PLACE})
+      { find ${VOLUME_PLACE} -printf '%s %b\\n'; ${open}; } 2>/dev/null | awk -v dev="$dev" -v free="$1" -v unit="$2" '${add}'
+      sleep 1
+    done`;
+  return ownContainer(image, source, labels, {}, ["sh", "-c", measure], { PidMode: `container:${agent}`, CapAdd: ["DAC_READ_SEARCH", "SYS_PTRACE", "CHECKPOINT_RESTORE"] }, true);
 }
 /** The names of all sockets, each with a zero at its end. After it, the container is only a way to the files. */
 export const readerContainer = (image: string, source: string, labels: Labels): object =>
   ownContainer(image, source, labels, labels, ["find", `${VOLUME_PLACE}/${TREE}`, "-type", "s", "-print0"]);
 
-function ownContainer(image: string, source: string, labels: Labels, volumeLabels: Labels, command: readonly string[]): object {
+function ownContainer(image: string, source: string, labels: Labels, volumeLabels: Labels, command: readonly string[], more: object = {}, read_only = false): object {
   return {
     Image: image, User: "0:0", WorkingDir: "/", Labels: labels, StopSignal: "SIGKILL", Entrypoint: command.slice(0, 1), Cmd: command.slice(1),
     HostConfig: {
-      ...LOCKED, ...memory(256), CapAdd: ["DAC_READ_SEARCH"], PidsLimit: 32, NetworkMode: "none",
-      Mounts: [volume(source, { target: VOLUME_PLACE, read_only: false }, volumeLabels)],
+      ...LOCKED, ...memory(256), CapAdd: ["DAC_READ_SEARCH"], PidsLimit: 32, NetworkMode: "none", ...more,
+      Mounts: [volume(source, { target: VOLUME_PLACE, read_only }, volumeLabels)],
     },
   };
 }

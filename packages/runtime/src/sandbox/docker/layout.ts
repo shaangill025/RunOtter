@@ -1,5 +1,5 @@
 // @req SBX-2, POL-5, POL-22, RUN-3
-import { SANDBOX_VERIFY, SANDBOX_WORKSPACE } from "@harness/contracts";
+import { SANDBOX_VERIFY, SANDBOX_WORKSPACE, foldPath } from "@harness/contracts";
 
 /**
  * The folders of a volume. A container of the agent mounts only parts of `tree`, and the harness keeps its own data
@@ -15,6 +15,8 @@ export interface VolumeState {
   readonly places: readonly Place[];
   /** Paths whose content never came into the volume. */
   readonly masked: readonly string[];
+  /** Protected paths of the files with a different spelling, for example `jenkinsfile`. */
+  readonly spellings: readonly Place[];
 }
 export interface Mount { readonly target: string; readonly source: string; readonly read_only: boolean }
 
@@ -28,6 +30,27 @@ export function placeOf(pattern: string): Place | undefined {
 export const parentsOf = (path: string): string[] => path.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/"));
 export const isBelow = (path: string, folder: string): boolean => path.startsWith(`${folder}/`);
 export const covers = (folders: Iterable<string>, path: string): boolean => [...folders].some((f) => path === f || isBelow(path, f));
+
+/**
+ * The paths that a different file system can use for a protected path, or for a folder above it, for example
+ * `.GitHub/Workflows` (POL-5). A link is in the list too, so the start is refused. `kinds` has each path of the files.
+ */
+export function spellingsOf(read_only: readonly Place[], kinds: ReadonlyMap<string, Kind>): Place[] {
+  const places = new Set(read_only.map((p) => foldPath(p.path))), above = new Set(read_only.flatMap((p) => parentsOf(p.path)).map(foldPath));
+  const exact = new Set(read_only.flatMap((p) => [p.path, ...parentsOf(p.path)]));
+  return [...kinds].flatMap(([path, kind]): Place[] => {
+    if (exact.has(path)) return [];
+    const name = foldPath(path);
+    // A folder above a protected one accepts other files. A file or a link in its place is protected itself.
+    return places.has(name) || (above.has(name) && kind !== "folder") ? [{ path, kind: kind === "folder" ? "folder" : "file" }] : [];
+  });
+}
+
+/** The masked path that hides this path, in the spelling of the files. */
+export function maskedBy(masked: readonly string[], path: string): string | undefined {
+  const names = masked.map(foldPath);
+  return [...parentsOf(path), path].find((p) => names.includes(foldPath(p)));
+}
 
 export interface LayoutInput {
   readonly read_only: readonly Place[];
