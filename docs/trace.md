@@ -6,7 +6,7 @@ An ID in this table has its **contract part** in the code: a type, a validator, 
 that the contract suite examines on a fake. It does not state that the runtime behaviour exists.
 Production behaviour starts at the milestone that SPEC.md gives.
 
-Implemented IDs: 57
+Implemented IDs: 65
 
 | ID | Code | Tests |
 | --- | --- | --- |
@@ -43,7 +43,15 @@ Implemented IDs: 57
 | RUN-34 | `packages/contracts/src/run/transitions.ts` | `packages/contracts/test/run/transitions.test.ts: RUN-34 POL-21 tier` |
 | RUN-35 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: RUN-35 the first event has the full start data`<br>`packages/contracts/test/schemas/events.test.ts: RUN-35 only the cause limit_reached names a limit, and it must name one` |
 | VER-4 | `packages/contracts/src/schemas/evidence.ts` | `packages/contracts/test/schemas/formats.test.ts: VER-4 evidence has the candidate commit and a content hash, and is stale for a different commit` |
-| CTX-1 | `packages/contracts/src/schemas/manifest.ts` | `packages/contracts/test/schemas/formats.test.ts: CTX-1 CTX-2 each manifest names the manifest before it` |
+| ENG-2 | `packages/contracts/src/engine/assurance.ts` | `packages/contracts/test/engine/assurance.test.ts: ASR-10 ENG-2 level for each combination of effective capabilities and profile controls` |
+| ENG-10 | `packages/contracts/src/engine/adapter.ts` | `packages/contracts/test/engine/adapter.test.ts: ENG-10 a delivery agrees with its phase` |
+| ENG-11 | `packages/contracts/src/engine/adapter.ts` | `packages/contracts/test/engine/adapter.test.ts: ENG-11 resumes only with a verified capability and existing session state` |
+| ASR-2 | `packages/contracts/src/engine/assurance.ts` | `packages/contracts/test/engine/assurance.test.ts: ASR-2 minimum level` |
+| ASR-5 | `packages/contracts/src/engine/assurance.ts`<br>`packages/contracts/src/engine/capabilities.ts` | `packages/contracts/test/engine/assurance.test.ts: ASR-5 availability and mediation` |
+| ASR-8 | `packages/contracts/src/engine/capabilities.ts` | `packages/contracts/test/engine/assurance.test.ts: ASR-8 a failed hook` |
+| ASR-9 | `packages/contracts/src/engine/capabilities.ts` | `packages/contracts/test/engine/assurance.test.ts: ASR-9 verification status` |
+| ASR-10 | `packages/contracts/src/engine/assurance.ts` | `packages/contracts/test/engine/assurance.test.ts: ASR-10 ENG-2 level for each combination of effective capabilities and profile controls` |
+| CTX-1 | `packages/contracts/src/engine/adapter.ts`<br>`packages/contracts/src/schemas/manifest.ts` | `packages/contracts/test/engine/adapter.test.ts: CTX-1 the text of a delivery is exactly the text that the manifest lists`<br>`packages/contracts/test/schemas/formats.test.ts: CTX-1 CTX-2 each manifest names the manifest before it` |
 | CTX-2 | `packages/contracts/src/schemas/manifest.ts` | `packages/contracts/test/schemas/formats.test.ts: CTX-1 CTX-2 each manifest names the manifest before it`<br>`packages/contracts/test/schemas/formats.test.ts: CTX-2 refuses an item with no reason, or with lines in the wrong order` |
 | GW-9 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/run/rebuild.test.ts: GW-9 money in the replay`<br>`packages/contracts/test/schemas/events.test.ts: GW-9 an uncertain settlement releases nothing` |
 | EVT-2 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: EVT-2 envelope`<br>`packages/contracts/test/schemas/formats.test.ts: EVT-2 event` |

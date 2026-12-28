@@ -17,3 +17,6 @@ export * from "./run/transitions.ts";
 export * from "./run/decisions.ts";
 export * from "./run/chain.ts";
 export * from "./run/rebuild.ts";
+export * from "./engine/capabilities.ts";
+export * from "./engine/assurance.ts";
+export * from "./engine/adapter.ts";
