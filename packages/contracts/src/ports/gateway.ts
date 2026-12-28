@@ -1,7 +1,8 @@
-// @req GW-2, GW-3, GW-7, GW-8, GW-9, GW-10, GW-11
+// @req GW-1, GW-2, GW-3, GW-7, GW-8, GW-9, GW-10, GW-11, RUN-13
 import { type MicroUsd, callCost, fromStored } from "../formats/money.ts";
 import type { Payload, TokenUse } from "../schemas/events.ts";
-import type { ModelAlias } from "../schemas/models.ts";
+import type { ModelAlias, ModelsFile } from "../schemas/models.ts";
+import type { Revocation, ServerTool } from "../schemas/policy.ts";
 
 /** Prices for one million tokens. The three kinds of input do not overlap. */
 export interface TokenPrices {
@@ -13,11 +14,6 @@ export interface TokenPrices {
 export interface ModelPrice extends TokenPrices {
   /** The prices of the full call, if its input has this number of tokens or more. */
   readonly long_input?: { readonly from_tokens: number; readonly prices: TokenPrices };
-}
-
-export interface PriceList {
-  readonly version: string;
-  readonly models: Readonly<Record<string, ModelPrice>>;
 }
 
 /** The prices of the file have the stored form of an amount. */
@@ -69,18 +65,39 @@ export type RedactionHook = (request: ModelRequest) => ModelRequest | Promise<Mo
 export const emptyRedactionHook: RedactionHook = (request) => request;
 
 export interface GatewayConfig {
-  readonly prices: PriceList;
   /** Each alias has exactly one model snapshot (GW-8) and a data label (GW-6). */
-  readonly aliases: Readonly<Record<string, { snapshot: string; data_label: string }>>;
+  readonly models: ModelsFile;
   readonly redact: RedactionHook;
+  readonly journal: BudgetJournal;
+  /** Milliseconds. The gateway sets the day of the daily budget, and not the caller. */
+  readonly now: () => number;
 }
 
-export interface RunBudget {
+export type BudgetEvent = {
+  [T in "budget.reserved" | "budget.settled" | "budget.released" | "budget.reconciled" | "model.call"]: { readonly type: T; readonly payload: Payload<T> };
+}["budget.reserved" | "budget.settled" | "budget.released" | "budget.reconciled" | "model.call"];
+
+/** The event log, as the gateway sees it. The gateway does not know the log itself. */
+export interface BudgetJournal {
+  /** The budget events of one run, in their order. */
+  read(runId: string): Promise<readonly BudgetEvent[]>;
+  /**
+   * Durable when it returns. The same key and event have one effect. `refused`: the run is in an end state (then only
+   * the end of a reservation is possible), or the event is not possible.
+   */
+  append(runId: string, event: BudgetEvent, idempotencyKey: string): Promise<"stored" | "refused">;
+}
+
+export interface RunAccess {
   readonly run_id: string;
   readonly person_id: string;
   readonly run_limit: MicroUsd;
   /** The same for all runs of the person. */
   readonly daily_limit: MicroUsd;
+  /** From the policy snapshot. No other alias and no other tool is possible (GW-5, GW-6). */
+  readonly models: readonly string[];
+  readonly server_tools: readonly ServerTool[];
+  readonly revocations: readonly Revocation[];
 }
 
 export interface ReserveRequest {
@@ -88,15 +105,15 @@ export interface ReserveRequest {
   readonly call_id: string;
   readonly model_alias: string;
   readonly max_input_tokens: number;
-  /** Necessary: a call without a maximum has no maximum cost. */
+  /** Necessary: a call without a maximum has no maximum cost. The server adds the maximum of the alias (GW-11). */
   readonly max_output_tokens: number;
-  /** The day of the daily budget, for example `2027-01-04`. The gateway of a fake reads no clock. */
-  readonly day: string;
 }
 
 export type GatewayRefusal =
   | "unknown-run" | "unknown-model" | "unknown-reservation" | "run-limit" | "daily-limit"
+  | "model-not-permitted" // the snapshot does not name the alias, or a revocation removed it or its key
   | "out-of-range" // the amount cannot be represented, or the token numbers are not valid
+  | "log-refused" // the log did not store the reservation, so nothing is sent
   | "recovery-necessary"; // open reservations of before a crash
 
 type Result<T> = { ok: true; event: T } | { ok: false; reason: GatewayRefusal };
@@ -104,15 +121,36 @@ type Result<T> = { ok: true; event: T } | { ok: false; reason: GatewayRefusal };
 /** What the gateway knows about a call. `unknown`: for example, an interrupted stream. */
 export type CallEnd = { type: "used"; use: TokenUse } | { type: "no-work" } | { type: "unknown" };
 
-/** Each operation gives the payload of the event that the runtime must write. */
-export interface GatewayPort {
-  /** Each run gets its own key. Provider keys stay in the gateway. */
-  openRun(budget: RunBudget): Promise<{ run_key: string }>;
+/**
+ * The ledger of the gateway. Only its HTTP server uses these operations. Each one changes the ledger, and then appends
+ * its event to the journal. Exception: `beginSend` has no event.
+ */
+export interface BudgetLedger {
   /** Atomic: parallel calls together do not go above a limit. */
   reserve(request: ReserveRequest): Promise<Result<Payload<"budget.reserved">>>;
+  /** Immediately before the call goes to the provider. `false`: the reservation is closed, so nothing can be sent. */
+  beginSend(reservationId: string): Promise<boolean>;
   /** Settles or releases one reservation, one time. */
   close(reservationId: string, end: CallEnd): Promise<Result<Payload<"budget.settled"> | Payload<"budget.released">>>;
   /** Corrects a settlement that was not certain. */
   reconcile(reservationId: string, settledEventId: string, use: TokenUse): Promise<Result<Payload<"budget.reconciled">>>;
   openReservations(runId: string): Promise<readonly { reservation_id: string; call_id: string; amount: MicroUsd }[]>;
+}
+
+export interface GatewayPort extends BudgetLedger {
+  /** Starts the local server. */
+  start(): Promise<{ readonly base_url: string }>;
+  stop(): Promise<void>;
+  /**
+   * Each run gets its own key. Provider keys stay in the gateway. First it ends each reservation of before a crash (GW-10).
+   * The caller has the lock of the run, so none of them can operate now.
+   */
+  openRun(access: RunAccess): Promise<{ run_key: string }>;
+  /** For the next call of an open run. A call that operates now ends normally. */
+  revoke(runId: string, revocation: Revocation): Promise<void>;
+  /**
+   * Ends each open reservation of the run and makes its key not valid. It can be repeated. A process that did not open
+   * the run can use it, with no server. It never appends an absent `budget.reserved`: then nothing was sent.
+   */
+  closeRun(runId: string): Promise<void>;
 }

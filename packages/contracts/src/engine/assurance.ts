@@ -19,18 +19,18 @@ const LEVELS = zAssuranceLevel.options;
 /** The conditions of each level that are not satisfied. Each level also needs the conditions of the levels below it. */
 function missing(c: EngineCapabilities, p: ProfileControls): Record<AssuranceLevel, string[]> {
   const profile = (name: ProfileControl) => (p[name] === "verified" ? [] : [`profile.${name}`]);
-  const engine = (name: Exclude<keyof EngineCapabilities, "operations" | "hookFailure">) => (c[name] ? [] : [`engine.${name}`]);
+  const engine = (name: Exclude<keyof EngineCapabilities, "operations" | "controlFailure">) => (c[name] ? [] : [`engine.${name}`]);
   return {
     A0: [...profile("verification"), ...profile("prChecks"), ...engine("candidate")],
     A1: [...profile("sandbox"), ...engine("localSandbox")],
     A2: [
       ...profile("gateway"),
       ...engine("gateway"),
-      ...engine("actionHook"),
-      ...(c.hookFailure === "block" ? [] : ["engine.hookFailure"]),
+      ...engine("actionControl"),
+      ...(c.controlFailure === "block" ? [] : ["engine.controlFailure"]),
       ...OPERATION_KINDS.filter((k) => {
         const o = c.operations[k];
-        return o.availability === "enabled" && o.mediation !== "hook";
+        return o.availability === "enabled" && o.mediation === "none";
       }).map((k) => `engine.operations.${k}`),
     ],
     A3: [...profile("eventLog"), ...engine("events"), ...engine("modelSnapshot")],

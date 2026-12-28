@@ -1,7 +1,7 @@
 // @req ASR-5, ASR-8, ASR-9
 /** Availability is one fact. Mediation is a different fact, and only an enabled operation has it. */
 export type OperationControl =
-  | { readonly availability: "enabled"; readonly mediation: "hook" | "none" }
+  | { readonly availability: "enabled"; readonly mediation: "hook" | "request" | "none" }
   | { readonly availability: "unavailable"; readonly by: "engine-config" | "sandbox" | "not-present" };
 
 export const OPERATION_KINDS = ["file", "shell", "network", "mcp", "hostedTools"] as const;
@@ -11,10 +11,10 @@ export interface EngineCapabilities {
   /** The harness can get the changes of the engine as a candidate commit. */
   readonly candidate: boolean;
   readonly operations: Readonly<Record<OperationKind, OperationControl>>;
-  /** The engine calls the policy gate before a tool operates. */
-  readonly actionHook: boolean;
-  /** What the engine does with a tool call if its hook fails. `block` needs a test of each failure of HOOK_FAILURES. */
-  readonly hookFailure: "block" | "allow" | "unknown";
+  /** A hook of the engine, or a request that the engine sends and waits for, asks the policy gate before a tool operates (ASR-5). */
+  readonly actionControl: boolean;
+  /** What the engine does with a tool call if its action control fails. `block` needs a test of each failure of CONTROL_FAILURES. */
+  readonly controlFailure: "block" | "allow" | "unknown";
   readonly gateway: boolean;
   readonly modelSnapshot: boolean;
   readonly localSandbox: boolean;
@@ -23,8 +23,8 @@ export interface EngineCapabilities {
   readonly resume: boolean;
 }
 
-/** The failures that a contract test must cause before `hookFailure` can be `block` and verified. */
-export const HOOK_FAILURES = ["crash", "timeout", "invalid-output", "gate-unreachable"] as const;
+/** The failures that a contract test must cause before `controlFailure` can be `block` and verified. */
+export const CONTROL_FAILURES = ["crash", "timeout", "invalid-output", "gate-unreachable"] as const;
 
 /** A status, not an assurance level. */
 export type Verification = "verified" | "failed" | "unverified";
@@ -54,7 +54,7 @@ export function effectiveCapabilities(report: CapabilityReport, used: TestedVers
     report.sandboxImageDigest === used.sandboxImageDigest;
   const { stated, status } = report;
   const verified = (s: Verification) => sameVersions && s === "verified";
-  const flag = (key: Exclude<FlagCapability, "hookFailure">) => stated[key] && verified(status[key]);
+  const flag = (key: Exclude<FlagCapability, "controlFailure">) => stated[key] && verified(status[key]);
   const operation = (kind: OperationKind) => (verified(status.operations[kind]) ? stated.operations[kind] : UNKNOWN_OPERATION);
   return {
     candidate: flag("candidate"),
@@ -65,8 +65,8 @@ export function effectiveCapabilities(report: CapabilityReport, used: TestedVers
       mcp: operation("mcp"),
       hostedTools: operation("hostedTools"),
     },
-    actionHook: flag("actionHook"),
-    hookFailure: verified(status.hookFailure) ? stated.hookFailure : "unknown",
+    actionControl: flag("actionControl"),
+    controlFailure: verified(status.controlFailure) ? stated.controlFailure : "unknown",
     gateway: flag("gateway"),
     modelSnapshot: flag("modelSnapshot"),
     localSandbox: flag("localSandbox"),

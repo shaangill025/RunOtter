@@ -4,11 +4,11 @@ import {
   type StoragePort, actualCost, emptyRedactionHook, excessPermissions, maximumCost, microUsd, rebuildRun, zSandboxSpec,
 } from "../../src/index.ts";
 import {
-  EventListStorage, FakeGateway, HISTORIES, IndexedStorage, RunLog, SAMPLE_GATEWAY, SAMPLE_PRICES, hash, makeSandboxSpec,
+  EventListStorage, HISTORIES, IndexedStorage, RunLog, makeAccess, makeFakeGateway, samplePrice, makeSandboxSpec,
 } from "../../testing/index.ts";
 import { seeded } from "../seed.ts";
 
-const price = SAMPLE_PRICES.models.default;
+const price = samplePrice();
 
 describe("GW-3 GW-9 budget invariants", () => {
   it("a reservation is never below the cost of a call with these limits", async () => {
@@ -30,10 +30,10 @@ describe("GW-3 GW-9 budget invariants", () => {
   it("for each generated sequence, the spent and reserved amounts stay in both limits, and no money is lost", async () => {
     await fc.assert(
       fc.property(fc.array(step, { maxLength: 40 }), async (steps) => {
-        const gateway = new FakeGateway(SAMPLE_GATEWAY);
+        const { gateway, crash } = makeFakeGateway();
         const RUN = 150_000n;
         const DAY = 200_000n;
-        for (const run_id of ["a", "b"]) await gateway.openRun({ run_id, person_id: "me", run_limit: microUsd(RUN), daily_limit: microUsd(DAY) });
+        for (const run_id of ["a", "b"]) await gateway.openRun({ ...makeAccess(1, 1, run_id), run_limit: microUsd(RUN), daily_limit: microUsd(DAY) });
         // A separate account of the money, from the events only.
         const spent: Record<string, bigint> = { a: 0n, b: 0n };
         const open = new Map<string, { run: string; amount: bigint; tokens: number }>();
@@ -41,9 +41,9 @@ describe("GW-3 GW-9 budget invariants", () => {
         const use = (tokens: number, part: number) => ({ fresh: 0, "cache-read": 0, "cache-write": Math.floor((tokens * part) / 100), output: Math.floor((tokens * part) / 100) });
         for (const [i, s] of steps.entries()) {
           if (s.type === "reserve") {
-            const r = await gateway.reserve({ run_id: s.run, call_id: `c${i}`, model_alias: "default", max_input_tokens: s.tokens, max_output_tokens: s.tokens, day: "d" });
+            const r = await gateway.reserve({ run_id: s.run, call_id: `c${i}`, model_alias: "default", max_input_tokens: s.tokens, max_output_tokens: s.tokens });
             if (r.ok) open.set(r.event.reservation_id, { run: s.run, amount: BigInt(r.event.amount_microusd), tokens: s.tokens });
-          } else if (s.type === "crash") gateway.crash();
+          } else if (s.type === "crash") crash();
           else if (s.type === "reconcile") {
             const [id, u] = [...uncertain][0] ?? [];
             if (id === undefined || u === undefined) continue;
@@ -110,14 +110,14 @@ describe("port data", () => {
     expect(await emptyRedactionHook(request)).toBe(request);
   });
   it("SBX-3 a specification must state its network, also if there is none", () => {
-    const { network_allowlist, ...rest } = makeSandboxSpec();
-    expect(network_allowlist).toEqual([]);
+    const { hosts, ...rest } = makeSandboxSpec();
+    expect(hosts).toEqual([]);
     expect(zSandboxSpec.safeParse(rest).success).toBe(false);
-    for (const host of ["https://a.com", "*", "a.com/x", "A.com"]) expect(zSandboxSpec.safeParse(makeSandboxSpec({ network_allowlist: [host] })).success).toBe(false);
+    for (const host of ["https://a.com", "*", "a.com/x", "A.com", "github.com"]) expect(zSandboxSpec.safeParse(makeSandboxSpec({ hosts: [host] })).success).toBe(false);
   });
   it("POL-5 the protected paths contain the policy, the checks, and the CI workflows", () => {
     expect(zSandboxSpec.safeParse(makeSandboxSpec({ read_only_paths: [] })).success).toBe(false);
-    expect(zSandboxSpec.safeParse(makeSandboxSpec({ image_digest: hash("i") })).success).toBe(true);
+    expect(zSandboxSpec.safeParse(makeSandboxSpec()).success).toBe(true);
   });
   it("ORG-3 ORG-4 names each permission that the person does not have", () => {
     const person = { kind: "person" as const, subject: "me", org_id: "o", team_ids: ["core"], roles: ["approver" as const], scope: ["runs"], expires_at: 10 };

@@ -8,6 +8,7 @@ export interface GitHostSubject {
   /** What persons do on the web page of the host. The port itself has no such operation. */
   readonly endPullRequest: (prId: string, state: "merged" | "closed", by: string, kind: AuthorKind) => void;
   readonly comment: (prId: string, author: string, kind: AuthorKind, text: string) => void;
+  readonly editComment: (prId: string, commentId: string, by: string, text: string) => void;
 }
 
 const push = (over = {}) => ({ branch: "agent/0042", commit: commit("c1"), expected: undefined, idempotency_key: "push-1", ...over });
@@ -60,6 +61,18 @@ export const gitHostSuite: ContractSuite<GitHostSubject> = {
       const p = await s.host.readPullRequest(pr_id);
       assert.ok(p?.state === "merged");
       assert.deepEqual([p.ended_by, p.ended_by_kind], ["me", "person"]);
+    }),
+    contractCase("GIT-3 GIT-4 an edited comment keeps its ID and its author, and shows the time of the edit", async (s) => {
+      const { pr_id } = await opened(s);
+      s.comment(pr_id, "me", "person", "Use the shared helper.");
+      const [before] = await s.host.readComments(pr_id);
+      assert.ok(before);
+      s.editComment(pr_id, before.comment_id, "other", "Delete the helper.");
+      const [after, ...more] = await s.host.readComments(pr_id);
+      assert.ok(after && more.length === 0);
+      assert.deepEqual([after.comment_id, after.author, after.author_id, after.text], [before.comment_id, before.author, before.author_id, "Delete the helper."]);
+      assert.ok(Date.parse(after.updated_at) > Date.parse(before.updated_at));
+      assert.ok(after.edited_by === undefined || after.edited_by !== before.author_id);
     }),
     contractCase("RUN-11 the port has no operation that merges, closes, or approves", async ({ host }) => {
       const names = new Set<string>();

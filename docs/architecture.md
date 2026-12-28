@@ -32,7 +32,7 @@ A package is created at the milestone where it first gets code. `contracts`, `ve
 | Folder | Entry point | Contents |
 | --- | --- | --- |
 | `src/` | `@harness/contracts` | Production code |
-| `testing/` | `@harness/contracts/testing` | Contract suites, fakes, fixtures. Later packages use the suites to test their implementations |
+| `testing/` | `@harness/contracts/testing` | Contract suites, fakes, fixtures, a scripted model provider on `127.0.0.1`, and a wrapper that stops a process at a selected call. Later packages use the suites to test their implementations |
 | `test/` | None | Tests of this package |
 
 Production code must not import `testing/` or `test/`. The contract suites are plain data and functions, so they need no test framework.

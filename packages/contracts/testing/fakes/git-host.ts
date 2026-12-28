@@ -2,8 +2,11 @@ import {
   type AuthorKind, type BranchProtection, type GitHostPort, type PullRequest, type ReviewComment, canonicalJson,
 } from "../../src/index.ts";
 import type { GitHostSubject } from "../suites/git-host.ts";
+import { at } from "../samples.ts";
 
-class FakeGitHost implements GitHostPort {
+export const accountId = (name: string) => `id-${name}`;
+
+export class FakeGitHost implements GitHostPort {
   readonly branches = new Map<string, string>();
   readonly prs = new Map<string, { branch: string; ended?: { state: "merged" | "closed"; by: string; kind: AuthorKind; head: string } }>();
   readonly comments = new Map<string, ReviewComment[]>();
@@ -71,8 +74,7 @@ class FakeGitHost implements GitHostPort {
 }
 
 /** The actions of persons are functions outside the port. */
-export function makeFakeGitHost(): GitHostSubject {
-  const host = new FakeGitHost();
+export function makeFakeGitHost(host = new FakeGitHost()): GitHostSubject {
   return {
     host,
     endPullRequest: (prId, state, by, kind) => {
@@ -82,7 +84,11 @@ export function makeFakeGitHost(): GitHostSubject {
     },
     comment: (prId, author, author_kind, text) => {
       const all = host.comments.get(prId) ?? [];
-      host.comments.set(prId, [...all, { comment_id: `c-${all.length + 1}`, author, author_kind, text }]);
+      host.comments.set(prId, [...all, { comment_id: `c-${all.length + 1}`, author, author_id: accountId(author), author_kind, updated_at: at(all.length), text }]);
+    },
+    editComment: (prId, commentId, by, text) => {
+      const all = host.comments.get(prId) ?? [];
+      host.comments.set(prId, all.map((c) => (c.comment_id === commentId ? { ...c, text, updated_at: at(1000), edited_by: accountId(by) } : c)));
     },
   };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AppendResult, EvidencePort, HarnessEvent, SandboxPort, StoragePort } from "../../src/index.ts";
 import {
-  type ContractSuite, EventListStorage, FakeEvidenceStore, FakeGateway, FakeSandbox, IndexedStorage, SAMPLE_GATEWAY,
+  type ContractSuite, EventListStorage, FakeEvidenceStore, FakeSandbox, IndexedStorage, SUITE_ORGANIZATION, contextSuite, controlPlaneSuite, makeFakeContext, makeFakeControlPlane, makeFakePublication, makeFakeSecretScan, makeFakeVerification, publicationSuite, secretScanSuite, verificationSuite, budgetJournalSuite, engineSuite, makeFakeEngine, makeFakeGateway, makeFakeJournal, makeFakeSession, sessionSuite,
   evidenceSuite, gatewaySuite, gitHostSuite, identitySuite, makeFakeGitHost, makeFakeIdentity, runSuite, sandboxSuite,
   storageSuite,
 } from "../../testing/index.ts";
@@ -18,12 +18,17 @@ check<StoragePort>("event list", storageSuite, () => new EventListStorage());
 check<StoragePort>("indexed text", storageSuite, () => new IndexedStorage());
 check<SandboxPort>("fake", sandboxSuite, () => new FakeSandbox());
 check<EvidencePort>("fake", evidenceSuite, () => new FakeEvidenceStore());
-check("fake", gitHostSuite, makeFakeGitHost);
+check("fake", gitHostSuite, () => makeFakeGitHost());
 check("fake", identitySuite, makeFakeIdentity);
-check("fake", gatewaySuite, () => {
-  const gateway = new FakeGateway(SAMPLE_GATEWAY);
-  return { gateway, crash: () => { gateway.crash(); } };
-});
+check("fake", gatewaySuite, makeFakeGateway);
+check("fake", budgetJournalSuite, makeFakeJournal);
+check("fake", sessionSuite, makeFakeSession);
+check("fake", controlPlaneSuite, () => makeFakeControlPlane(SUITE_ORGANIZATION));
+check("fake", secretScanSuite, makeFakeSecretScan);
+check("fake", contextSuite, makeFakeContext);
+check("fake", verificationSuite, makeFakeVerification);
+check("fake", publicationSuite, makeFakePublication);
+check("fake", engineSuite, makeFakeEngine);
 
 describe("the contract test runner", () => {
   it("gives the same results for the two storage implementations", async () => {

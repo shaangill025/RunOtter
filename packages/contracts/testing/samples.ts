@@ -1,6 +1,6 @@
 import {
   type Action, type ConfigIdentity, type ContextManifest, type EventType, type EvidenceItem, type Payload,
-  type PendingDecision, type Plan, type PolicySnapshot, type PolicySnapshotContent, type RunEvent, type RunInit, type Sha256, type Task, type VerifyReport,
+  type PendingDecision, type Plan, type PolicySnapshot, type PolicySnapshotContent, type RunEvent, type RunIdentity, type RunInit, type Sha256, type Task, type VerifyReport,
   actionDigest, configHash, hashData, isRunEvent, manifestHash, planHash, policyHash, recordDigest, taskHash, zEvent,
 } from "../src/index.ts";
 
@@ -92,6 +92,11 @@ export const makeInit = (over: Partial<RunInit> = {}): RunInit => ({
   target_commit: commit("target"),
   start_commit: over.target_commit ?? commit("target"),
   ...over,
+});
+
+export const makeRunIdentity = (over: Partial<RunIdentity> = {}): RunIdentity => ({
+  org_id: "my-co", team_id: "core", actor_id: "me", agent_id: "agent-own-loop", run_id: "0042", repository: "billing",
+  target_commit: commit("target"), start_commit: commit("target"), ...over,
 });
 
 export const ACTION: Action = {
