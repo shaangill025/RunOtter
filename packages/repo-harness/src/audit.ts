@@ -80,9 +80,9 @@ const none = (list: readonly string[], reason: string) =>
 function domainRules(rules: string | undefined, checks: ChecksFile | undefined, paths: readonly string[]): AuditItem {
   const absent = `${RULES_FILE} does not exist, or is not a normal file`;
   if (rules === undefined) return item("domain rules", [absent, absent, absent]);
+  const visible = withoutComments(rules), own = paths.filter((p) => p !== RULES_FILE && p.split("/").at(-1) === RULES_FILE);
   const modules = (checks?.modules ?? []).filter((m) => {
-    const own = paths.some((p) => p !== RULES_FILE && p.split("/").at(-1) === RULES_FILE && isInModule(m, p));
-    return !own && ![m.name, ...m.paths.map(folderOf)].some((n) => names(rules, n));
+    return !own.some((p) => isInModule(m, p)) && ![m.name, ...m.paths.map(folderOf)].some((n) => names(visible, n));
   });
   return item("domain rules", [
     unless(contentLines(rules).length > 0 && !isPointer(rules, "[\\w-]+"), `${RULES_FILE} contains no text, or only a pointer`),
@@ -94,11 +94,12 @@ function domainRules(rules: string | undefined, checks: ChecksFile | undefined, 
 function commands(checks: ChecksFile | undefined, problem: string, documents: string): AuditItem {
   if (checks === undefined) return item("build and test commands", [problem, problem, problem]);
   const flat = (s: string) => s.replace(/\s+/g, " ");
+  const visible = flat(withoutComments(documents));
   const all = [...checks.checks, ...checks.modules.flatMap((m) => m.checks)];
   return item("build and test commands", [
     undefined, // A file that is valid contains one check or more.
     unless(checks.setup.length > 0, `${CHECKS_PATH} contains no setup command`),
-    none(all.filter((c) => !names(flat(documents), flat(c.run.join(" ")))).map((c) => c.id), `${RULES_FILE} and README.md do not contain the command of these checks`),
+    none(all.filter((c) => !names(visible, flat(c.run.join(" ")))).map((c) => c.id), `${RULES_FILE} and README.md do not contain the command of these checks`),
   ]);
 }
 
@@ -121,11 +122,12 @@ function procedures(skills: readonly { path: string; name: string; sections: Map
     const absent = `${SKILLS} contains no procedure`;
     return item("procedures", [absent, absent, absent]);
   }
+  const visible = withoutComments(rules);
   const complete = (s: Map<string, string[]>) => ["when to use", "steps"].every((t) => (s.get(t) ?? []).length > 0);
   return item("procedures", [
     undefined,
     none(skills.filter((s) => !complete(s.sections)).map((s) => s.path), 'these procedures do not have the sections "When to use" and "Steps"'),
-    none(skills.filter((s) => !names(rules, s.name)).map((s) => s.name), `${RULES_FILE} does not name these procedures`),
+    none(skills.filter((s) => !names(visible, s.name)).map((s) => s.name), `${RULES_FILE} does not name these procedures`),
   ]);
 }
 
@@ -135,10 +137,10 @@ const nameOf = (path: string) => (path.slice(SKILLS.length).split("/")[0] ?? "")
 /** The part of a pattern before the first `*` or `?`. */
 const folderOf = (pattern: string) => pattern.split("/").slice(0, Math.max(0, pattern.split("/").findIndex((p) => /[*?]/.test(p))) || undefined).join("/");
 
-/** True if the visible text contains the name as full words. A comment is not visible: init writes examples in comments. */
+/** True if the text contains the name as full words. The caller removes the comments: init writes examples in them. */
 function names(text: string, name: string): boolean {
   if (name === "" || /^[*?]/.test(name)) return false;
-  return new RegExp(`(?<![\\w-])${name.replaceAll(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")}(?![\\w-])`).test(withoutComments(text));
+  return new RegExp(`(?<![\\w-])${name.replaceAll(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")}(?![\\w-])`).test(text);
 }
 
 /** Removes the parts that a reader does not see: comments, and definitions of links such as `[//]: # (text)`. */

@@ -1,0 +1,109 @@
+# A person examined the protected changes of a pull request and starts this workflow by hand (VER-21).
+# It writes the result as the status "harness-accepted" of the commit. It does not merge, and a new commit needs a new decision.
+# The code of the commit operates on the same computer as the harness, so it can change the result. Read the commit first.
+name: harness accept
+run-name: "Accept ${{ inputs.sha }} of pull request ${{ inputs.pull_request }}"
+on:
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: The number of the pull request
+        required: true
+        type: string
+      sha:
+        description: The full SHA of the commit that you examined
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  PR: ${{ inputs.pull_request }}
+  SHA: ${{ inputs.sha }}
+
+jobs:
+  # @req VER-21
+  examine-input:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Stop if the SHA is not the head of the open pull request, or if its target is not the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        run: |
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT" ]] || { echo "Start this workflow from the default branch $DEFAULT."; exit 1; }
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "The number of the pull request is not correct."; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Give the full SHA, with small letters."; exit 1; }
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.state + " " + .head.sha + " refs/heads/" + .base.ref')"
+          echo "pull request: $actual"
+          [[ "$actual" == "open $SHA $GITHUB_REF" ]] || { echo "This is not the head of an open pull request for $GITHUB_REF."; exit 1; }
+
+  # This job executes the code of the commit, so it has no permission to write.
+  verify:
+    needs: examine-input
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Get the harness of the target branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          persist-credentials: false
+      - name: Get the full history of the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/pull/${{ inputs.pull_request }}/head
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: harness/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: harness/.node-version
+          package-manager-cache: false
+      - name: Build the harness
+        working-directory: harness
+        run: pnpm install --frozen-lockfile && pnpm typecheck
+      - name: Examine the commit with the decision of the person
+        working-directory: candidate
+        run: |
+          node "$GITHUB_WORKSPACE/harness/packages/cli/dist/src/bin.js" repo verify "$SHA" --target "$GITHUB_REF_NAME" \
+            "--accept=$SHA" --decision-ref "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            "--execute-on-host=$SHA" --basis isolated-ci \
+            --tool-path "$(dirname "$(command -v pnpm)")" --evidence "$RUNNER_TEMP/evidence"
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-evidence-accepted
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # This job executes no code of the commit. Each code other than 0 is a failure, also code 4 (VER-19).
+  status:
+    needs: [examine-input, verify]
+    if: always() && needs.examine-input.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Write the status of the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.verify.result }}
+        run: |
+          state=failure
+          text="The checks did not pass, or only the checks of the commit itself passed"
+          if [[ "$RESULT" == success ]]; then state=success; text="The checks passed after a decision of a person"; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context=harness-accepted \
+            -f description="$text" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

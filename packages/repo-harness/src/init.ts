@@ -14,7 +14,7 @@ const FOLDERS = [".harness/verify", ".harness/skills", ".harness/tasks"];
 const SCRIPTS = ["typecheck", "lint", "test"];
 const TEST_FILES = [
   "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/*_spec.*", "**/test_*.py", "**/tests/**", "**/__tests__/**",
-  "**/*Test.java", "**/*Tests.java", "**/*Test.kt", "**/*Test.cs", "**/*Tests.cs", "**/*Tests.swift",
+  "**/*Test.java", "**/*Tests.java", "**/*Test.kt", "**/*Tests.kt", "**/*Test.cs", "**/*Tests.cs", "**/*Tests.swift",
 ];
 const LOCKS: Readonly<Record<string, readonly string[]>> = {
   pnpm: ["pnpm-lock.yaml"], yarn: ["yarn.lock"], bun: ["bun.lock", "bun.lockb"], npm: ["package-lock.json", "npm-shrinkwrap.json"],

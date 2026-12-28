@@ -1,0 +1,63 @@
+# Examines the commit of a pull request with the harness of the target branch.
+# The result is information for the reviewer, not a control: a pull request can change this file (VER-21).
+# If a person must decide, this check stays failed. A person then starts harness-accept.yml by hand.
+name: harness
+on:
+  pull_request:
+    # edited: a different target branch can have different checks.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harness-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # @req VER-21, QLT-4
+  harness-verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SHA: ${{ github.event.pull_request.head.sha }}
+      TARGET: ${{ github.event.pull_request.base.ref }}
+    steps:
+      - name: Get the harness of the target branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/${{ github.event.pull_request.base.ref }}
+          path: harness
+          persist-credentials: false
+      - name: Get the full history of the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: harness/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: harness/.node-version
+          package-manager-cache: false
+      - name: Build the harness
+        working-directory: harness
+        run: pnpm install --frozen-lockfile && pnpm typecheck
+      # The computer of this job is new for each job, and the job has no secret and no permission to write.
+      - name: Examine the commit
+        working-directory: candidate
+        run: |
+          node "$GITHUB_WORKSPACE/harness/packages/cli/dist/src/bin.js" repo verify "$SHA" --target "$TARGET" \
+            "--execute-on-host=$SHA" --basis isolated-ci \
+            --tool-path "$(dirname "$(command -v pnpm)")" --evidence "$RUNNER_TEMP/evidence"
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
+          retention-days: 30

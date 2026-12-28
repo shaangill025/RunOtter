@@ -71,7 +71,7 @@ export function foldersOf(at: RepositoryLocation): string[] {
 export function ownConfigFile(at: RepositoryLocation): string {
   const config = join(at.commonDir, "config");
   const stop = (reason: string): never => {
-    throw new IncorrectInputError(`the harness does not write to ${config}, because ${reason}. Examine it, and then use: git config harness.targetBranch <branch>`);
+    throw new IncorrectInputError(`the harness does not write to ${config}, because ${reason}. Examine .git first. If it is correct, for example in a submodule, give --target to repo verify`);
   };
   if (at.worktree === undefined) return stop("this repository has no working files");
   const entry = join(at.worktree, ".git");

@@ -9,4 +9,5 @@
 | With no check command, the check always fails | A check that always passes would look like a control | An empty list. The schema refuses it (REPO-2) |
 | The policy contains only tier 0 | An action with no rule gets the decision deny (POL-19), so this is the most strict policy | Copy the example of SPEC.md, which permits actions |
 | Only `CLAUDE.md` is a pointer file | Of the engines in SPEC.md, only `claude-code` reads a file with a different name | A pointer for each known tool |
+| `init --target` refuses a submodule and a separate git folder | Their `.git` points to a different place, and the harness cannot show that this place belongs to the repository. `repo verify --target` operates there | An own rule for submodules |
 | The scores have no effect on the exit code | They show that the content exists, not that it is good (REPO-6) | A minimum score as a check |

@@ -9,9 +9,13 @@ A harness that controls coding agents. [SPEC.md](SPEC.md) is the authoritative s
 | [docs/trace.md](docs/trace.md) | Each implemented requirement ID and its tests |
 | [docs/adr/](docs/adr/) | Decision records |
 | [docs/m0-report.md](docs/m0-report.md) | Acceptance report of M0 |
-| [docs/m1-plan.md](docs/m1-plan.md) | Plan and state of M1 |
+| [docs/m1-plan.md](docs/m1-plan.md) | Plan of M1 |
+| [docs/m1-report.md](docs/m1-report.md) | Acceptance report of M1 |
+| [AGENTS.md](AGENTS.md) | Rules for agents that work in this repository |
 
 Run all checks: `pnpm install && pnpm verify`. The checks operate on macOS and Linux. **Windows is not verified.**
+
+Show the acceptance conditions of M1 in a sample repository: `pnpm acceptance`, after `pnpm typecheck`.
 
 Make a repo harness: `node <RunOtter>/packages/cli/dist/src/bin.js repo init --target <branch>` in your repository. `repo audit` shows what is missing in the newest commit.
 

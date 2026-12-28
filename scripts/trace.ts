@@ -1,6 +1,6 @@
 // @req QLT-2
 // Builds docs/trace.md from two facts: the `@req` tags in the code and the IDs in the test titles.
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { tsFiles } from "./files.ts";
 
@@ -78,7 +78,8 @@ export function render(trace: Trace): string {
 
 function load(root: string): { spec: string; code: Source[]; tests: Source[] } {
   const read = (p: string): Source => ({ path: relative(root, p), text: readFileSync(p, "utf8") });
-  const config = ["eslint.config.js", ".github/workflows/ci.yml"].map((f) => join(root, f));
+  const workflows = ".github/workflows";
+  const config = ["eslint.config.js", ...readdirSync(join(root, workflows)).sort().map((f) => join(workflows, f))].map((f) => join(root, f));
   const all = [...tsFiles(join(root, "packages")), ...tsFiles(join(root, "scripts")), ...config].map(read);
   const isTest = (s: Source) => s.path.endsWith(".test.ts");
   const isSuite = (s: Source) => s.path.includes("/testing/suites/");

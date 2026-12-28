@@ -1,0 +1,16 @@
+# The commands that harness repo verify starts in a clean checkout, without a shell.
+# A failed check blocks the commit. A change to this file needs a decision of a person (VER-15).
+schema_version: 1
+env: []
+test_files: ["packages/*/test/**", "packages/*/testing/**", "scripts/**/*.test.ts"]
+setup:
+  - { id: install, run: [pnpm, install, --frozen-lockfile], seconds: 300 }
+checks:
+  # The build comes first: lint and the tests of the command use it.
+  - { id: types, run: [pnpm, typecheck], exit: 0, seconds: 300 }
+  - { id: lint, run: [pnpm, lint], exit: 0, seconds: 300 }
+  - { id: tests, run: [pnpm, test], exit: 0, seconds: 600 }
+  - { id: trace, run: [pnpm, check:trace], exit: 0, seconds: 60 }
+  - { id: boundaries, run: [pnpm, check:boundaries], exit: 0, seconds: 60 }
+verify:
+  - { id: acceptance, run: [node], script: acceptance.mjs, seconds: 120 }

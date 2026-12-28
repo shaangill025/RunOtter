@@ -20,7 +20,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-          cache: pnpm
+          # No cache: code of a commit in harness-accept.yml could write to it (SEC-4).
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       # The build comes first: lint reads the types of the other packages from it.
       - run: pnpm typecheck
@@ -28,6 +29,7 @@ jobs:
       - run: pnpm test
       - run: pnpm check:trace
       - run: pnpm check:boundaries
+      - run: pnpm acceptance
 
   # @req SEC-4
   supply-chain:
@@ -50,3 +52,12 @@ jobs:
           echo "${SHA256}  gitleaks.tar.gz" | sha256sum -c
           tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" git --redact --no-banner .
+      - name: Workflow validation
+        env:
+          VERSION: 1.7.12
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          curl -sSfL -o actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v${VERSION}/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "${SHA256}  actionlint.tar.gz" | sha256sum -c
+          tar -xzf actionlint.tar.gz -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
