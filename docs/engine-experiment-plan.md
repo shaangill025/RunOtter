@@ -138,7 +138,7 @@ Each test runs with both engines, unless the table says something different. “
 
 ## Decisions for the person
 
-**State:** the person approved part A only. This answers E1 (yes, in a container) and E3 (0 dollars). Part A uses the recommendations of E2 and E4. E5 and E6 are for part B and are open. E7 is open until the results of Q2 exist.
+**State:** the person approved part A only. This answers E1 (yes, in a container) and E3 (0 dollars). The approval did not name E2 and E4 separately. Part A stays inside the proposals that the person saw with it: Docker on this Mac, and a maximum of 8 hours. The person can change both at any time. E5 and E6 are for part B and are open. E7 is open until the results of Q2 exist.
 
 | ID | Question | Recommendation | Alternative |
 | --- | --- | --- | --- |
