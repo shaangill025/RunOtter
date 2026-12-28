@@ -225,7 +225,7 @@ The value and the status that part A supports, for the settings of the next sect
 | `events` | true, if the adapter makes the last event | verified | the same | verified |
 | `resume` | true | verified | true | verified |
 
-**What this means for the levels.** With the text of SPEC.md today, **no level above A1 is shown for either engine**. Claude Code has one open condition for A2: the empty answer (P3). Both need the sandbox of M2 for the network. Codex needs P1 and P2, a control for MCP resources, and a test of the hosted tools with a real provider. A3 for Codex also needs `modelSnapshot` (P4).
+**What this means for the levels.** With the text of SPEC.md on 27 December 2026, before P1 and P2, **no level above A1 is shown for either engine**. Claude Code has one open condition for A2: the empty answer (P3). Both need the sandbox of M2 for the network. Codex needs P1 and P2, a control for MCP resources, and a test of the hosted tools with a real provider. A3 for Codex also needs `modelSnapshot` (P4).
 
 ## How the harness must start each engine
 
@@ -247,7 +247,7 @@ These settings were tested **together** in 6 sessions with a hostile project: 3 
 
 ## Proposals for the person
 
-Nothing of this is applied. SPEC.md does not change with this report. The column “Security” says if a rule becomes weaker.
+**Decisions of 2026-12-28:** P1, P2, and P7 are accepted and are in SPEC.md ([0018](adr/0018-decisions-before-m2.md)). P3, P4, P6, and P8 are open. The table shows the proposals as they were, with the names and the text of SPEC.md at that time. The column “Security” says if a rule becomes weaker.
 
 | ID | Proposal | Places in SPEC.md | Security | Recommendation |
 | --- | --- | --- | --- | --- |

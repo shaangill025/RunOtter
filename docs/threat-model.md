@@ -34,11 +34,11 @@ The column "From" gives the milestone where the control starts to operate. A con
 | --- | --- | --- | --- | --- | --- |
 | T1 | A prompt injection makes the agent request a harmful action | A1, B4 | Each action gets a decision in code. Text is data and cannot change rules | POL-1, POL-6, SEC-3 | M2 |
 | T2 | The gate does not answer, or its answer is lost | A1, B6 | Deny by default | POL-10, POL-19 | M2 |
-| T3 | An engine hook fails and the tool call continues | A1, B1 | A hook counts only if a test shows that it blocks on each failure. An unverified capability gives no assurance | ENG-4, ASR-5, ASR-8, ASR-9 | M2, M3 |
-| T4 | An engine that was not tested is used for protected work | A1 | Such an engine has no confirmed level, and the run is rejected | ASR-2, ASR-10 | M2 |
+| T3 | The action control of an engine (a hook or a request) fails and the tool call continues | A1, B1 | An action control counts only if a test shows that it blocks on each failure. In M2, no level is calculated (ASR-2). An unverified capability gives no assurance | ENG-4, ASR-5, ASR-8, ASR-9 | M2, M3 |
+| T4 | An engine that was not tested is used for protected work | A1 | In M2, only the permitted engines of the policy limit this. From M3, such an engine has no confirmed level, and the run is rejected | POL-8, ASR-2, ASR-10 | M2, M3 |
 | T5 | The agent reads a credential or secret in the worktree | A2, B1 | Mandatory exclusions that no layer can change; scan before the run; redaction before storage | POL-22, SEC-6, EVT-4 | M2 |
 | T6 | The agent reads restricted evaluation material | A7, B1 | Mandatory exclusion; the sandbox does not mount it; it does not go into repair output | POL-22, REPO-5, EVAL-3, VER-10 | M2, M4 |
-| T7 | The agent reads harness-private data, git data, or data of a different run | A2, A8, B1 | Mandatory exclusion; the container mounts only the worktree | POL-22, SBX-2 | M2 |
+| T7 | The agent reads harness-private data, git data, or data of a different run | A2, A8, B1 | Mandatory exclusion; the container mounts only a volume with a copy of the worktree, and the copy has no excluded content | POL-22, SBX-2 | M2 |
 | T8 | A symbolic link or `..` makes a path point outside the worktree | A2, A6, B1 | Resolve the path before the decision. A path that is not resolved is excluded | POL-22, SBX-6 | M2 |
 | T9 | A path changes between the decision and the operation | A2, B1 | The sandbox applies the limits itself | POL-16, SBX-6 | M2 |
 | T10 | The agent changes the policy, the checks, or CI | A3, B1 | Protected paths, read-only mount, diff guard, policy from the base commit | POL-4, POL-5, RUN-8, SBX-2 | M1, M2 |
@@ -93,3 +93,4 @@ M0 has contracts and fakes only. Nothing in M0 stops a real agent. The table sho
 | R4 | **Local owner.** On one computer, the owner of the files can change the log. The digest shows a change only if a copy of it is somewhere else | M5 |
 | R5 | **M1 has no sandbox.** `harness repo verify` executes candidate code before the container of M2 exists. VER-14 makes the static inspection the default and needs an argument with the full SHA and a basis, so this does not occur by accident. A temporary `HOME` is not an isolation: a test showed that a command can still read `~/.ssh`. It does not stop an agent that has a shell on the host: the agent can give the argument | M2 |
 | R6 | **Pattern exclusions.** A list of names does not find each credential. The secret scan (SEC-6) is necessary too | M2 |
+| R7 | **No minimum level in M2.** The minimum assurance level of a repository has no effect (ASR-2). The runtime says this at each start of a run | M3 |

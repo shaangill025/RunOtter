@@ -1,6 +1,6 @@
 # 0009 Assurance is a calculation from verified facts
 
-**Status:** accepted (M0). **Requirements:** ASR-2, ASR-5, ASR-8, ASR-9, ASR-10, ENG-2
+**Status:** accepted (M0). [0018](0018-decisions-before-m2.md) extends “hook” to “action control”: a hook, or a request of the engine. The code follows in M2. **Requirements:** ASR-2, ASR-5, ASR-8, ASR-9, ASR-10, ENG-2
 
 **Decisions.**
 1. Availability and mediation are two facts. An operation that a test showed as unavailable needs no hook. An enabled operation needs the hook.

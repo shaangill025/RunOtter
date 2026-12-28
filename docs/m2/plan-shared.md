@@ -8,10 +8,10 @@ IDs: F and G are decisions and gaps of the foundation plan. I and X are those of
 
 | Step | Contents | Owner |
 | --- | --- | --- |
-| 0 | The answers to I3 and to P1, P2, and P7 of the [engine experiment](../engine-experiment.md). Part A is complete | Person |
+| 0 | The answers to I3, P1, P2, P7, part B, and the assurance level. **Complete:** [0018](../adr/0018-decisions-before-m2.md) | – |
 | 1 | The Docker test. **Complete:** [docker-test.md](docker-test.md). It changes I3. I4 stays | – |
 | – | **The approval of M2.** Nothing below starts before it | Person |
-| S1 | The approved changes of SPEC.md, `docs/architecture.md`, the ADRs, and the threat model | Shared session |
+| S1 | The other approved changes of SPEC.md, `docs/architecture.md`, the ADRs, and the threat model | Shared session |
 | S2 | Root files, empty packages, and the move of the reader of `checks.yaml` | Shared session |
 | S3 | Schemas: events, policy, organization, models, checks, the replay rules, and the writer in `repo-harness/src/init.ts` | Shared session |
 | S4 | Ports, contract suites, fakes, and the scripted provider | Shared session |
@@ -35,7 +35,7 @@ S2 changes `.github/workflows/`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lo
 | --- | --- | --- | --- |
 | `policy.recorded` (new) | The policy snapshot and its hash | One time, in `preparing`, before `config.recorded`. After a crash, the stored one applies and no second one is written. The hash in `config.recorded` and in each `action.decision` must be the same | G1, POL-15 |
 | `secret.scan` (new) | `phase`: `start` or `publication`. `commit_sha`. Name, version, and hash of the scanner. `result`: `clean`, `found`, or `error`. `findings`: rule, path, line, fingerprint, and `permitted`. Never the value. `clean` means that each finding is permitted, or that there is none | The cause `prepared` needs the result `clean` for the start commit. A second scan after a crash is permitted, and the newest result applies. If the person approves X9, `publication.completed` needs `clean` for the candidate commit | SEC-6 |
-| `config.recorded` | `assurance`, next to `identity` and not in its hash. **Conditional on the open question.** With the recommendation: `{ status: "not-calculated" }`, and no other value exists in M2. With the alternative: `{ status: "confirmed", level, capabilities }` (ASR-3) | Always present | ASR-2, ASR-3 |
+| `config.recorded` | `assurance`, next to `identity` and not in its hash. `{ status: "not-calculated" }`, and no other value exists in M2 | Always present | ASR-2, ASR-3 |
 | `engine.session` (`started`) | Optional `volume: "remade"`: the volume was absent at a recovery, so work after the last candidate commit is lost | Only with a recovery | RUN-12 |
 | `plan.approved` | Optional `waiver`: rule name, owner, expiry date | – | G3, ORG-6 |
 | `check.result`, source `check` | `end` (`exited`, `timed-out`, `memory-limit`, `container-lost`, `not-started`), `duration_ms`, `output_hash`, and `exit_code` only if `end` is `exited` | `passed` needs `exited` | X4, VER-12, VER-18 |
@@ -143,7 +143,7 @@ Each interface has a contract suite and one fake. The names can change in S4. Th
 | `BudgetJournal` | `read(run)`, `append(event)` | B | GA |
 | `GatewayPort` (extended) | `start`, `stop`, `openRun` with the permitted aliases and `server_tools` of the snapshot and the revocations, `revoke(run, model or key)` (POL-17), and `closeRun`, which also operates in a process that did not open the run | GA | D |
 | `ToolPort` | The four tools in the container. `SessionEnvironment` gives it, and `RunContext.tools` contains it | SB, OL | OL |
-| `EngineAdapter` | Provisional. `RunContext` gets `tools` and `ask` | OL | D |
+| `EngineAdapter` | `RunContext` gets `tools` and `ask`. S1 adds them to section 7 of SPEC.md, with the approval of the person | OL | D |
 
 ```ts
 export interface ControlPlaneClient {
@@ -229,7 +229,7 @@ export interface PublicationInput {
   readonly unanswered_questions: readonly string[];   // RUN-23
   readonly explanation: string;                  // text of the agent, only data
   readonly masked_paths: readonly string[];      // from `verify`; the PR names them (X17)
-  readonly assurance: RunAssurance;              // the field of `config.recorded`; see the open question
+  readonly assurance: RunAssurance;              // the field of `config.recorded`
   readonly idempotency_key: string;
 }
 
@@ -366,21 +366,17 @@ Streams of the foundation plan: A git, B log, C control plane, D gate and run co
 
 ## Decisions of the person
 
-F and G are in plan-foundation.md, and I and X are in `plan-isolation.md`. S1 changes SPEC.md, so the first table contains each decision that changes its text or the structure of the two plans. “Latest” in the second table is the first commit that cannot start without the answer.
+F and G are in plan-foundation.md, and I and X are in `plan-isolation.md`. **Decided on 2026-12-28, and in SPEC.md** ([0018](../adr/0018-decisions-before-m2.md)): I3, P1, P2, P7, part B before M3, and the assurance level in M3. S1 makes the other changes of SPEC.md, so the first table contains each open decision that changes its text or the structure of the two plans. “Latest” in the second table is the first commit that cannot start without the answer.
 
 **Before S1**
 
 | Decision | Recommendation |
 | --- | --- |
-| Approval of M2 | The report of part A exists now. No plan gives this approval, and the merge of this plan does not give it |
-| Does M2 wait for part B of the engine experiment? Section 11 of SPEC.md says that `EngineAdapter`, `EngineSession`, and `Delivery` are provisional until the experiment is complete, and that M2 starts after it | No. This needs a change of these two statements in S1. M2 uses only the own loop, and part B examines vendor engines with a real model. Do it before M3. Its result can then change the interfaces again |
-| P1, P2, and P7 of the [report](../engine-experiment.md): approval requests as a control, the new names, and `stop` for the full container | Accept them, with the conditions of the report. The own loop has no access to the container, so S4 must say that the runtime removes the container after `stop`. S4 fixes the interfaces, so it waits for the answers |
+| Approval of M2 | No plan and no decision above gives this approval |
 | P3: is an answer with no decision a failure? | Accept it, but it makes ASR-8 a little weaker. It has no effect on M2, so it can also wait until M3 |
 | P6 and P8: the rules of the gateway for a used budget, and the empty mount | Accept them. The output limit of P6 was in the plan before. Its status 429 is new in M2. Only M3 needs P8 |
 | P4: the gateway supplies the model snapshot | Do not decide now. M3 |
-| I3: a volume in the place of the bind mount, because a masked secret was readable on macOS | Yes. New text for SBX-2: “The container must mount only the worktree, or a volume that contains only a copy of its files and the empty places of the harness.” And for RUN-2: “If the agent works on a copy of the worktree, the rules for the worktree apply to the copy.” |
 | I1: container runtime | Local Docker, behind `SandboxPort` |
-| Assurance level (ASR-2, next section) | It stays in M3. M2 records `not-calculated` |
 | F2: control plane as a separate process | No. The same API, in the process of the command |
 | F3: signing key of the local token issuer | An Ed25519 key in a file with mode 0600 |
 | F5 and G6: role for each command | The table of section 4 in plan-foundation.md |
@@ -419,28 +415,19 @@ F and G are in plan-foundation.md, and I and X are in `plan-isolation.md`. S1 ch
 | Removal of old logs and run folders | Not in M2. The report says so | Isolation 23 |
 | G11: policy of a child run | The newest commit of the target branch | M3 |
 
-## Open question for the person: assurance level
+## Assurance level in M2
 
-**This is not decided. Both plans point here.**
+Decided: the level starts in M3 (ASR-2, ASR-3). In M2, the status, the replay, and the PR say “not calculated”. The minimum level of the policy is recorded, but it has no effect, and `harness run` prints this at each start.
 
-SPEC.md disagrees with itself. The M3 row delivers “the assurance level of each run” and the refusal below the minimum. But ASR-1 to ASR-3 have no milestone, and ASR-2 says that the runtime must refuse a run whose engine has no confirmed level. With the text of today, no run of M2 is possible until this is answered.
+| Subject | Value |
+| --- | --- |
+| Type `RunAssurance` in `contracts` (S3) | `{ status: "not-calculated" }` in M2. M3 adds `confirmed` with a new event version (DAT-4) |
+| Record in the log | `config.recorded.assurance` |
+| `RunContext.assurance` | Changes from `AssuranceLevel` to `RunAssurance` (S4) |
+| `PublicationInput.assurance`, status, replay | Show this value |
+| `EngineCapabilities` (S4) | The names `actionControl` and `controlFailure`, and the value `request` for `mediation`, with the calculation and its tests. The code has the old names until then |
 
-| | Contents | Result |
-| --- | --- | --- |
-| **Recommendation** | The level stays in M3, as in the M3 row. In M2, `RunContext.assurance` is “not calculated”. The status, the replay, and the PR say this. The minimum level of the policy is recorded, but M2 does not apply it, and `harness run` prints this each time. Proposed text for ASR-2: “This requirement applies from M3. In M2, each run must record that its level was not calculated, and must not state a level.” | Less work and no false statement. A repository that needs a minimum level must not use M2 |
-| Alternative | Move the calculation into M2. The function `assuranceLevel` exists. The capability tests of the own loop and the status of the five controls of ASR-10 must then be complete in M2 | The policy minimum has an effect immediately, but M2 gets work of M3 before its acceptance test |
-
-**Fields and types, after the answer of the person**
-
-| | Recommendation | Alternative |
-| --- | --- | --- |
-| Type `RunAssurance` in `contracts` (S3) | `{ status: "not-calculated" }` | `{ status: "confirmed"; level: AssuranceLevel; capabilities: EngineCapabilities }` |
-| Record in the log | `config.recorded.assurance` | The same field |
-| `RunContext.assurance` | Changes from `AssuranceLevel` to `RunAssurance` (S4). The type of today permits only A0 to A3, so M2 could not give a true value | The same change |
-| `PublicationInput.assurance`, status, replay | Show this value | The same |
-| Later | M3 adds `confirmed` with a new event version (DAT-4) | – |
-
-In both cases, a setting of the repository on the Git host is not the control “PR checks” of ASR-10. This control depends on the contract suite of its implementation.
+A setting of the repository on the Git host is not the control “PR checks” of ASR-10. This control depends on the contract suite of its implementation.
 
 ## Docker test before the contracts
 
