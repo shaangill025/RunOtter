@@ -28,8 +28,8 @@ function oracle(c: EngineCapabilities, p: Record<string, boolean>): string {
 }
 
 describe("ASR-10 ENG-2 level for each combination of effective capabilities and profile controls", () => {
-  // The operation kinds have equal rules, and `resume` has no rule. Two groups of tests keep each combination:
-  // all operation controls with all hook values, and all flags with all profile controls and the operation results.
+  // Test 1 examines all controls of the operations, and shows that only "enabled with no mediation" has an effect.
+  // Test 2 is the full product of all other capabilities, all profile controls, and this condition for each operation.
   it("gives the expected level for each combination of the five operation controls and the hook", () => {
     let count = 0;
     for (const file of CONTROLS) for (const shell of CONTROLS) for (const network of CONTROLS) for (const mcp of CONTROLS) for (const hostedTools of CONTROLS)
@@ -43,15 +43,19 @@ describe("ASR-10 ENG-2 level for each combination of effective capabilities and 
         }
     expect(count).toBe(5 ** 5 * 6);
   });
-  it("gives the expected level for each combination of all flags, the hook, and the profile", () => {
+  it("gives the expected level for the full product of all capabilities and profile controls", () => {
     let count = 0;
-    for (let bits = 0; bits < 2 ** 13; bits++) {
+    for (let bits = 0; bits < 2 ** 17; bits++) {
       const b = (n: number) => (bits & (1 << n)) !== 0;
       const p = { verification: b(7), prChecks: b(8), sandbox: b(9), gateway: b(10), eventLog: b(11) };
       for (const hookFailure of ["block", "allow", "unknown"] as const) {
         const c: EngineCapabilities = {
           candidate: b(0), actionHook: b(1), gateway: b(2), modelSnapshot: b(3), localSandbox: b(4), events: b(5), resume: b(6),
-          hookFailure, ...operations({ shell: b(12) ? open : off() }),
+          hookFailure,
+          operations: {
+            file: b(12) ? open : hooked, shell: b(13) ? open : off(), network: b(14) ? open : off("sandbox"),
+            mcp: b(15) ? open : off("not-present"), hostedTools: b(16) ? open : hooked,
+          },
         };
         const status = (v: boolean) => (v ? "verified" : "failed") as Verification;
         const got = levelOf(c, {
@@ -63,7 +67,7 @@ describe("ASR-10 ENG-2 level for each combination of effective capabilities and 
         count++;
       }
     }
-    expect(count).toBe(2 ** 13 * 3);
+    expect(count).toBe(2 ** 17 * 3);
   });
   it("names each condition that prevents the next level", () => {
     expect(levelOf(FULL_CAPABILITIES, FULL_PROFILE)).toEqual({ status: "confirmed", level: "A3", blockers: [] });

@@ -1,6 +1,6 @@
 # Threat model
 
-Status: initial version, M0. It informs the contracts. Each control names its requirement (QLT-6).
+Status: final for M0. Examine it again before M1 and M2. Each control names its requirement (QLT-6).
 The column "From" gives the milestone where the control starts to operate. A contract in M0 makes a control possible. It does not apply the control.
 
 ## Assets
@@ -59,6 +59,26 @@ The column "From" gives the milestone where the control starts to operate. A con
 | T25 | A caller without a token uses the control plane | A3, B6 | Token on each call, also on localhost | SEC-1, IDN-3 | M2 |
 | T26 | A dependency or a CI action contains harmful code | A1, A2 | Locked versions, audit, and secret scan | SEC-4 | M0 |
 | T27 | The harness merges without a person | A1 | No port has a merge operation | RUN-11, GIT-2 | M0 |
+
+| T28 | A push removes a commit that a person added to the branch | A1 | The push names the commit that the caller read. A different commit stops the push | GIT-2 | M0, M1 |
+| T29 | A changed, expired, or incomplete token gets permissions | A3, B6 | Signature first, then each claim, then the expiry time. An agent token has no more permissions than its person | IDN-1, IDN-3, ORG-4 | M0, M2 |
+
+## What M0 contains
+
+M0 has contracts and fakes only. Nothing in M0 stops a real agent. The table shows which threats already have a type, a rule, or a contract case that a later implementation must obey.
+
+| In the contracts | Not in M0 | Threat |
+| --- | --- | --- |
+| Calculation of the level from verified facts, for the tested versions only | The tests of real engines | T3, T4 |
+| The mandatory exclusions as data, with examples of paths | The evaluator, the mounts, the resolution of real paths | T5, T6, T7, T8 |
+| Protected paths, which a sandbox specification must contain | The mount and the diff guard | T10 |
+| Rules for plan commands, decisions, and child runs | The policy gate and the API | T14, T15, T16 |
+| Storage suite and replay | Durable storage | T17, T18, T24 |
+| Implemented fully | None | T19, T21 |
+| Gateway suite, with parallel calls and recovery | A gateway that calls a provider | T20 |
+| Locked versions, audit, and secret scan in CI | CI did not operate yet: no push was permitted | T26 |
+| Git host suite | The connection to a real host | T27, T28 |
+| Identity suite | The token issuer and its key storage | T29 |
 
 ## Residual risks
 

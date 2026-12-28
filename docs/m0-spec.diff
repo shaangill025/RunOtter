@@ -1,0 +1,281 @@
+--- SPEC.md (approved before M0)
++++ SPEC.md (final, M0)
+@@ -1,6 +1,6 @@
+ # SWE harness specification
+ 
+-Version of December 27, 2026. This version includes the contract corrections from the third review.
++Version of December 27, 2026. This version includes the contract corrections from the fourth review.
+ 
+ ## 1. Purpose and scope
+ 
+@@ -136,6 +136,8 @@
+ | `packages/evaluations` | Task runner, configuration comparison, reports |
+ | `packages/cli` | The `harness` command |
+ 
++A package is created at the milestone where it first gets code. The file `docs/architecture.md` describes the boundaries, the responsibilities, and the permitted dependency directions of all packages, also of the packages that do not exist yet.
++
+ ## 4. Company model
+ 
+ The data model contains the full company from the first commit. The differences between one person and a company are data, not code.
+@@ -156,6 +158,7 @@
+ 
+ ```yaml
+ # ~/.harness/org.yaml after `harness init`
++schema_version: 1
+ org: my-co
+ teams:
+   - id: core
+@@ -196,18 +199,19 @@
+ | POL-16 | The policy gate gives the permission. The sandbox and the verification environment apply the limits (sections 6.1 and 8.2). A typed action such as `shell.exec` can have effects that the gate does not see, so the gate must not be the only control. |
+ | POL-17 | A person with the policy owner role can add a revocation while runs are active. A revocation can only add a deny rule or remove a permitted model, engine, or key. The runtime must apply it to the next decision of each active run. The policy snapshot of POL-15 does not change: the revocation is a separate event, and the replay shows the snapshot and the revocation. |
+ | POL-18 | Only a person writes a change to a path that POL-5 protects. An agent can propose such a change as text in the explanation of a PR or in a review comment. An agent must not write the change. |
+-| POL-19 | In one layer, if more than one rule matches an action, the most strict decision applies: deny, then ask, then allow. The same order applies between layers. A layer with no rule that matches gives no decision. If no layer gives a decision, the default is allow for `fs.read` and deny for each other action. The rule ID of a default is `default.<action>`. An organization that wants to prevent an allow in a lower layer must write a deny or ask rule. |
++| POL-19 | In one layer, if more than one rule matches an action, the most strict decision applies: deny, then ask, then allow. The same order applies between layers. A layer with no rule that matches gives no decision. If no layer gives a decision, the default is allow for an `fs.read` inside the worktree of the run that POL-22 does not exclude, and deny for each other action. A deny or ask rule for a path in the worktree has priority over the default. The rule ID of a default is `default.<action>`. An organization that wants to prevent an allow in a lower layer must write a deny or ask rule. |
+ | POL-20 | The class of `fs.read` is read. The class of `fs.delete` and of a forced `git.push` is destructive. The class of each other action is write, because `shell.exec`, `net.fetch`, and `mcp.call` can have an effect or can send data. A policy can change a class only to a more strict class. |
+ | POL-21 | The tier is 0 or 1. With tier 0, a run makes only a plan: the approval of the plan makes the run go to the end state `planned`, and the agent never gets write permission. With tier 1, the approval makes the run go to `running`. If more than one layer gives a tier, the lowest tier applies. If no layer gives a tier, the tier is 0. The policy schema must refuse each other value. |
++| POL-22 | Before the runtime asks for a decision about a path, it must resolve relative parts and symbolic links. The baseline of the harness excludes these resources from `fs.read`: credentials, secrets that a scan found, restricted evaluation material (verifiers, reference solutions, and holdout tasks), private resources of the harness and of git, resources of other runs, and each path that is not resolved or is ambiguous. An excluded resource gets the decision deny with the rule ID `baseline.fs.read.<kind>`. No layer can change this. The list of exclusions is part of `packages/contracts` and has a version. The policy gate and the sandbox apply it from M2. |
+ 
+ ```yaml
+ # .harness/policy.yaml
+-version: 1
++schema_version: 1
+ tier: 1            # 0 plan only, 1 PR with a human merge
+ assurance: { minimum: A2 }
+ engines: [own-loop, claude-code, codex]
+ models:  [default]
+-actions:                   # no match: allow for fs.read, deny for the others (POL-19)
++actions:                   # no match: allow for fs.read in the worktree, deny for the others (POL-19, POL-22)
+   fs.write:
+     allow: ["**"]
+     deny: [".harness/**", ".github/workflows/**", "**/*.env"]
+@@ -340,11 +344,13 @@
+ | RUN-32 | The commands `harness approve`, `harness revise`, and `harness refuse` must use the ID of the plan, not the ID of the run. The runtime must refuse the command if the plan is not the newest version or if the run is not in `awaiting_plan_approval`. The event must record the ID and the hash of the plan. |
+ | RUN-33 | The parent of a new child run must be the newest run of the chain that is in `pr_open`. If a child run ends in `failed` or `cancelled`, its parent stays in `pr_open` unless the PR ended, and the runtime must set the local branch back to the start commit of the child run. A person can then start a new child run from the same parent. |
+ | RUN-34 | When a run goes to `planned`, the runtime must keep the plan in the event log and must remove the worktree and the local branch of the run. A run in `planned` cannot continue and cannot be a parent. To do the work, a person starts a new run with tier 1. The new run makes its own plan and needs its own approval. |
++| RUN-35 | The first event of a run must be `run.state` with the state `created`. Its payload must contain the task and its hash, the engine, the tier, `workflow`, `parent_run_id` if there is a parent, the target commit, and the start commit. For a run with no parent, the start commit is the target commit. If the policy snapshot of POL-15 gives a different tier, the run must go to `failed`. |
+ 
+ The proof types are `red-green`, `test`, `verify`, and `human-review`. The list can get more types later, for example `contract`, `visual`, `performance`, and `migration`.
+ 
+ ```yaml
+ # Example of a task
++schema_version: 1
+ goal: The invoice total uses the tax rate of the customer.
+ category: bug repair
+ criteria:
+@@ -356,6 +362,7 @@
+ 
+ ```yaml
+ # Example of a plan
++schema_version: 1
+ id: "0042-p1"
+ run_id: "0042"
+ version: 1
+@@ -428,17 +435,17 @@
+   items: ContextItem[];                     // the text that the manifest describes
+ }
+ 
+-// How the harness controls one kind of operation (ASR-5)
+-export type Control = "hook" | "off" | "sandbox" | "none";
++// Availability is one fact. Mediation is a different fact, and only an enabled operation has it (ASR-5)
++export type OperationControl =
++  | { availability: "enabled"; mediation: "hook" | "none" }
++  | { availability: "unavailable"; by: "engine-config" | "sandbox" | "not-present" };
+ 
++export type OperationKind = "file" | "shell" | "network" | "mcp" | "hostedTools";
++
+ export interface EngineCapabilities {
+-  actions: {                // one entry for each operation kind
+-    file: Control;
+-    shell: Control;
+-    network: Control;
+-    mcp: Control;
+-    hostedTools: Control;
+-  };
++  candidate: boolean;       // the harness can get the changes of the engine as a candidate commit
++  operations: Record<OperationKind, OperationControl>;
++  actionHook: boolean;      // the engine calls the policy gate before a tool operates
+   hookFailure: "block" | "allow" | "unknown";  // what the engine does with a tool call if its hook fails (ASR-8)
+   gateway: boolean;         // model calls can go through the harness gateway
+   modelSnapshot: boolean;   // the engine reports the exact model
+@@ -447,6 +454,30 @@
+   resume: boolean;          // the engine can continue a session; no effect on the assurance level
+ }
+ 
++// "unverified" is a status. It is not an assurance level (ASR-9)
++export type Verification = "verified" | "failed" | "unverified";
++
++// The input for the assurance level (ASR-9)
++export interface CapabilityReport {
++  adapterVersion: string;
++  engineVersion: string;
++  sandboxImageDigest: string;
++  stated: EngineCapabilities;
++  status: {                 // one status for each field of EngineCapabilities
++    operations: Record<OperationKind, Verification>;
++  } & Record<Exclude<keyof EngineCapabilities, "operations">, Verification>;
++}
++
++// The controls that the profile provides (ASR-10)
++export type ProfileControls = Record<
++  "verification" | "prChecks" | "sandbox" | "gateway" | "eventLog",
++  Verification | "absent"
++>;
++
++export type AssuranceResult =
++  | { status: "confirmed"; level: "A0" | "A1" | "A2" | "A3"; blockers: string[] }  // why not the next level
++  | { status: "unconfirmed"; blockers: string[] };                                // no level
++
+ export interface RunContext {
+   run: RunIdentity;                         // org, team, actor, run, repo, parent run, target commit, start commit
+   phase: Phase;                             // "planning" gives read-only permissions (RUN-3)
+@@ -461,13 +492,13 @@
+ | ID | Requirement |
+ | --- | --- |
+ | ENG-1 | Each adapter must be satisfactory in the same contract test suite. |
+-| ENG-2 | Each adapter must state its capabilities. The runtime must calculate the assurance level of a run from the capabilities and the profile (section 7.1). |
++| ENG-2 | Each adapter must state its capabilities. The runtime must calculate the assurance level of a run from the verified capabilities (ASR-9) and the controls of the profile (ASR-10). |
+ | ENG-3 | The adapter must write the engine config in a temporary directory. The engine must not read the personal config of the developer. |
+-| ENG-4 | The adapter must send each tool call to `gate` before the tool operates. If the engine has a setting that blocks a tool call when a hook fails, the adapter must turn it on. An engine with no action hook cannot have a level above A1. |
++| ENG-4 | For each enabled operation kind with the mediation `hook`, the adapter must send each tool call to `gate` before the tool operates. If the engine has a setting that blocks a tool call when a hook fails, the adapter must turn it on. Section 7.1 gives the effect of a missing hook on the assurance level. |
+ | ENG-5 | The adapter must change each engine event into the event format of section 8.3. |
+ | ENG-6 | Each run must record the name and the version of the engine. The version must be locked in the harness config. |
+ | ENG-7 | Adapters must use only documented interfaces of the engine. |
+-| ENG-8 | A contract test must show each capability that an adapter states. A statement in the documentation of a vendor is not sufficient. |
++| ENG-8 | A contract test must show each capability that an adapter states. A statement in the documentation of a vendor is not sufficient. The same tests and the same standard apply to each engine, also to the own loop. |
+ | ENG-9 | Each engine must get the rules of a repository from the canonical file `AGENTS.md`. If an engine reads a file with a different name and the repository has no pointer file for it (REPO-11), the adapter must supply a pointer in the temporary engine config. The adapter must not copy the rules, and this pointer must not be in the candidate commit (M3). |
+ | ENG-10 | Each phase of a run must use a new call of `prepare`, so that the permissions of the engine agree with the phase. The runtime must write an `engine.session` event with the phase and the session ID when a session starts, and with the result when it ends. |
+ | ENG-11 | After a crash, or after the runtime removed a container during a wait, the runtime must continue the phase with the delivery reason `recovery`. If the engine can resume and its session state is available, the runtime can use `resume`. If not, it must use `start` with a delivery that it builds from the event log. A run must not depend on the session state of an engine. |
+@@ -480,31 +511,33 @@
+ | --- | --- | --- |
+ | A0 | The verification of the candidate commit and the PR checks | Cloud agents of a vendor |
+ | A1 | A0, and the harness sandbox | Engines with no action hook or no gateway |
+-| A2 | A1, the action hook to the policy gate, and the model gateway | Standard engineering work |
++| A2 | A1, the action hook to the policy gate for each enabled operation (ASR-5), and the model gateway | Standard engineering work |
+ | A3 | A2, the exact model snapshot, and the full event record | Protected repositories |
+ 
+ | ID | Requirement |
+ | --- | --- |
+ | ASR-1 | Each repository must state its minimum assurance level in the policy (POL-8). The default is A2. |
+-| ASR-2 | If a run cannot have the minimum level, the runtime must reject the run. The runtime must not use a lower level. |
++| ASR-2 | If a run cannot have the minimum level, or if its engine has no confirmed level, the runtime must reject the run. The runtime must not use a lower level. |
+ | ASR-3 | Each run must record its assurance level and the capabilities that gave this level. |
+ | ASR-4 | A subscription login that sends model calls directly to the vendor removes the gateway capability. Such a run cannot have a level above A1. |
+-| ASR-5 | The action hook capability has one entry for each operation kind: file, shell, network, MCP, and hosted tools. For level A2 or A3, each kind must be in one of three conditions: the hook sends it to the policy gate and `hookFailure` is `block`, the engine config sets it to off, or the sandbox blocks it. If one kind is in none of these conditions, the run cannot have a level above A1. |
++| ASR-5 | For each operation kind (file, shell, network, MCP, and hosted tools), an adapter must state the availability apart from the mediation. Level A2 or A3 needs an action hook that operates (`actionHook`) and that blocks on a failure (`hookFailure` is `block`). It also needs one of these conditions for each operation kind: the operation is enabled and the hook sends it to the policy gate, or the operation is unavailable because the engine config, the sandbox, or the engine itself prevents it. If one condition is not satisfied, the run cannot have a level above A1. An unavailable operation, for example a shell that is off, does not decrease the level. |
+ | ASR-6 | A hook of an engine does not see the effects of a child process. The sandbox must apply the limits for these effects (SBX-6, POL-16). An assurance level must not depend on a hook for them. |
+-| ASR-7 | A contract test must show the condition of each operation kind for each adapter (ENG-8). The levels in the engine table are targets until these tests are satisfactory. |
++| ASR-7 | A contract test must show the availability and the mediation of each operation kind for each adapter (ENG-8). The levels in the engine table are targets, not results. An engine gets a level only from its test results. |
+ | ASR-8 | A hook fails if it crashes, goes above its time limit, gives output that is not valid, or cannot get a decision from the policy gate. The value of `hookFailure` is `block` only if the engine blocks the tool call in each of these cases. The contract test must cause each case for each operation kind that uses the hook, and must show that the tool did not operate. If one case is not tested, the value is `unknown`. The values `allow` and `unknown` have the same effect on the assurance level. |
++| ASR-9 | Each capability has a verification status: `verified`, `failed`, or `unverified`. The status comes from the contract tests and is valid only for the tested versions of the adapter, the engine, and the sandbox image. If the status is not `verified`, the runtime must use the value that gives no assurance: enabled with no mediation for an operation, `unknown` for `hookFailure`, and `false` for the other capabilities. An unavailable or unknown capability must not contribute to a level. The status is not an assurance level. |
++| ASR-10 | The profile must give a status for each control that it provides: the verification environment, the PR checks, the sandbox, the gateway, and the event log. A control counts only if the contract suite of its implementation is satisfactory. A0 needs the verification environment, the PR checks, and `candidate`. If the conditions of A0 are not satisfied, the engine has no confirmed level. A1 also needs the sandbox of the profile and `localSandbox`. A2 also needs the gateway of the profile, `gateway`, and ASR-5. A3 also needs the event log of the profile, `events`, and `modelSnapshot`. The calculation must also give each condition that prevented the next level. |
+ 
+-| Engine | Start interface | Action control | Expected level | Milestone |
++| Engine | Start interface | Action control | Target level | Milestone |
+ | --- | --- | --- | --- | --- |
+ | Own loop | In process | In the loop | A3 | M2 |
+-| [Claude Code](https://code.claude.com/docs/en/agent-sdk/overview) | Agent SDK, or the CLI with `-p` | Hooks and permission callback | A3 with an API key, if a test confirms that a failed hook blocks the call | M3 |
+-| [Codex](https://developers.openai.com/codex/noninteractive) | `codex exec`, or its SDK | [Hooks](https://developers.openai.com/codex/hooks), sandbox mode, approval policy | A1 until a test confirms that a failed hook blocks the call | M3 |
++| [Claude Code](https://code.claude.com/docs/en/agent-sdk/overview) | Agent SDK, or the CLI with `-p` | Hooks and permission callback | A3 with an API key | M3 |
++| [Codex](https://developers.openai.com/codex/noninteractive) | `codex exec`, or its SDK | [Hooks](https://developers.openai.com/codex/hooks), sandbox mode, approval policy | A3 with an API key | M3 |
+ | [OpenCode](https://opencode.ai/docs/server/) | `opencode serve` and its SDK | Permission list and plugins | A3 | Later |
+-| [Devin CLI and Devin Local](https://docs.devin.ai/sdk/how-it-works.md) | Devin SDK, local session | Hooks and permission handler | A1 until a test confirms the gateway | Later |
++| [Devin CLI and Devin Local](https://docs.devin.ai/sdk/how-it-works.md) | Devin SDK, local session | Hooks and permission handler | A1 | Later |
+ | [Cursor](https://cursor.com/docs/sdk/typescript) | Cursor SDK, local runtime | Hooks | A1 | Later |
+ | Cloud agents (Devin, Cursor) | Vendor API | None | A0 | Later |
+ 
+-The expected levels come from the vendor documentation in December 2026. ENG-8 applies: a contract test must confirm each level before use.
++The target levels come from the vendor documentation in December 2026. An engine with no test results has no confirmed level (ASR-9, ASR-10).
+ 
+ ### 7.2 Context
+ 
+@@ -599,7 +632,7 @@
+ | --- | --- |
+ | GW-1 | All model calls of the own loop must go through the gateway. All model calls of an engine must go through the gateway if the engine has an endpoint setting. |
+ | GW-2 | Each run must get its own gateway key. Provider keys must be only in the gateway. |
+-| GW-3 | Before the gateway sends a call, it must reserve the maximum cost of the call from the budget of the run and from the daily budget of the person. The maximum cost uses the size of the input and the maximum number of output tokens. The reservation must be atomic: parallel calls together must not go above a limit. The gateway must refuse a call that would go above a limit. |
++| GW-3 | Before the gateway sends a call, it must reserve the maximum cost of the call from the budget of the run and from the daily budget of the person. The maximum cost uses the size of the input, the maximum number of output tokens, and the highest price that can apply to each. If the size of the input is an estimate, it must be an upper limit. A reservation must never be lower than the maximum cost (DAT-7). The reservation must be atomic: parallel calls together must not go above a limit. The gateway must refuse a call that would go above a limit. |
+ | GW-4 | The own loop must have two provider adapters: the Anthropic Messages format and the OpenAI Responses format. Other providers that use one of these formats are not scheduled. |
+ | GW-5 | Tools on the server side of a provider must be off by default. The policy must permit each such tool by name. |
+ | GW-6 | Each model alias must have a data label. The policy must be able to block an alias for a repository. |
+@@ -684,6 +717,19 @@
+ | IDN-2 | The claims are the subject, the kind (person or agent), `org_id`, the team IDs, the roles, the scope, and the expiry time. The claims of an agent also contain `run_id` and the person who started the run. An agent must not have the approver role. |
+ | IDN-3 | The port must refuse a token that is expired, that has an incorrect signature, or that has a missing claim. |
+ 
++### 8.6 Data formats
++
++| ID | Requirement |
++| --- | --- |
++| DAT-1 | The hash of structured data must be SHA-256 of its canonical form by RFC 8785 (JSON Canonicalization Scheme). The written form is `sha256:` and 64 lowercase hexadecimal digits. Data that RFC 8785 cannot represent, for example a number that is not finite or a string that is not valid Unicode, must be refused. A whole number outside the range from -9,007,199,254,740,991 to 9,007,199,254,740,991 must be refused as a JSON number, because it can lose digits. Such a value must be a decimal string. The hash of a file uses its bytes with no change. |
++| DAT-2 | Each stored record and each configuration file must contain `schema_version`, a positive integer. A change to the fields or to their meaning needs a new version. |
++| DAT-3 | A writer must write only the newest schema version and must refuse a field that the schema does not contain. |
++| DAT-4 | A reader must select the schema of an event by its `schema_version` and must be able to read each earlier version. A schema version that was released must not change. A reader must not change a stored event, and the digest of EVT-10 uses the events as they were stored. |
++| DAT-5 | If the `schema_version` of an event is missing, is not valid, or is newer than the reader knows, the reader must refuse the full run with an error that names the version. It must not ignore the event, and it must not write to that run. A configuration file with a version that is not supported must be refused in the same way. |
++| DAT-6 | Money must be stored as a whole number of micro-dollars (1 USD is 1,000,000), as a decimal string with no leading zeros, for example `"5000000"`. A string keeps each digit in the canonical form of DAT-1, also outside the safe range of a JSON number. In the code, the value is an integer with no size limit. The name of the field must end with `_microusd`. In a configuration file, a person writes USD with a maximum of six decimal places. The conversion must be exact and must refuse more decimal places. |
++| DAT-7 | The price list must give each price as a whole number of micro-dollars for one million units. The cost of a call is the sum of units multiplied by price for all kinds of units, divided by one million. The calculation must use integers with no size limit, and it must round up one time, at the end. The calculation must not use floating-point numbers. |
++| DAT-8 | A stored amount must be from 0 to 9,223,372,036,854,775,807 micro-dollars, the largest signed 64-bit integer. Only the difference in `budget.reconciled` can be negative, with the same limit for its size. If a result is not in this range, the operation must stop with an error, and the gateway must not send the call. An amount must not wrap or be cut to the limit. |
++
+ ## 9. Repo harness and CLI
+ 
+ The repo harness is in each repository and goes with the code. It gives the same rules and checks to each engine.
+@@ -767,11 +813,12 @@
+ | ID | Requirement |
+ | --- | --- |
+ | QLT-1 | The code must use TypeScript in strict mode. The type `any` is not permitted. |
+-| QLT-2 | Each requirement ID must be in the name of at least one test. A file `docs/trace.md` must list each ID with its tests. |
++| QLT-2 | Each requirement ID must be in the name of at least one test. A file `docs/trace.md` must list each ID with its tests. CI must fail if this file does not agree with the tests, or if an ID that is implemented has no test. |
+ | QLT-3 | CI must run the types, the lint rules, the unit tests, and the contract tests for the two profiles. |
+ | QLT-4 | The harness repository must have its own repo harness. A supervised run on the harness repository is permitted. Such a run obeys POL-5 and EVAL-11, so an agent cannot change the policy, the checks, or the evaluation files of the harness without a PR that a person approves. |
+ | QLT-5 | Each design decision must have a short decision record in `docs/adr/`. |
+ | QLT-6 | The file `docs/threat-model.md` must list the assets, the trust boundaries, the threats, and the control for each threat. Each control must name its requirement ID (M0). |
++| QLT-7 | Contract test suites, fakes, and fixtures must have an entry point that is different from the production entry point of their package. Production code must not import them, and a production dependency on a test tool is not permitted. CI must check this. |
+ | SEC-1 | The control plane API must require a token. This also applies on localhost. |
+ | SEC-2 | Tokens for agents must have a short life and the smallest scope that the run needs. |
+ | SEC-3 | The harness must use all text from tools, files, and web pages as data. Such text must not give instructions to the harness. |
+@@ -785,13 +832,15 @@
+ 
+ | Milestone | Deliverable | Acceptance test |
+ | --- | --- | --- |
+-| M0 Contracts | The monorepo, the schemas (event, policy, task, plan, evidence, context manifest, configuration identity), the run state machine, the adapter interface, the assurance levels, the six ports, the contract test runner, and the threat model | CI is satisfactory. The contract test runner runs the storage suite against two independent fake implementations. The state machine refuses each transition that is not in its table. |
++| M0 Contracts | The monorepo, the schemas (event, policy, task, plan, evidence, context manifest, configuration identity), the run state machine, the adapter interface, the assurance levels, the six ports, the data formats of section 8.6, the contract test runner, the architecture document, and the threat model | CI is satisfactory. The contract test runner runs the storage suite against two independent fake implementations. The state machine refuses each transition that is not in its table. |
+ | M1 Repo harness | The commands for repo init, repo audit, and repo verify, the check runner, the verify scripts, the diff guard, and the evidence store on the file system | In a sample repository, `harness repo verify` writes evidence for a commit with no control plane. The diff guard fails a commit that changes a protected path. The audit command gives the four scores. |
+ | M2 Local runtime | The control plane, the policy gate, the sandbox, the verification environment, the SQLite event log, the Git host port with its first implementation, the gateway with budget reservation, the own loop with four tools (read, write, edit, bash), the secret scan before a run, and the CLI with the inbox, ask, stop, and agents commands | A run repairs a known bug in a sample repository with a red-green proof and opens a PR with evidence. A push to `main` gets the decision deny in the event log. A run with a failed check does one repair cycle. A run continues from the event log after its process stops. `harness policy test` is satisfactory. |
+ | M3 Engines | The adapters for Claude Code and Codex, the assurance level of each run, child runs for review comments, the limit for open agent PRs, and the audit of the Git host settings | The M2 task is satisfactory with each engine, in a sample repository with a minimum assurance level that the confirmed level of the engine permits. Each adapter is satisfactory in the contract suite, and a test confirms each stated capability. The runtime rejects a run below the minimum assurance level. |
+ | M4 Evaluations | The task runner, the three suites, the holdout set outside the repository, the severity classes, the configuration identity in each report, the comparison report with context variants, the repo map, and the regression gate in CI | `harness eval` runs 20 tasks three times with one configuration and reports the success rate, the error limit, and the cost. CI blocks a prompt change that fails the suite. A comparison shows the results of the three context variants of CTX-6. |
+ | M5 Company profile | Postgres, an external OIDC provider, the OpenTelemetry export, the role split, the redaction hook, the agent review dates, and the reports of cycle time and revert rate | The second-organization test is satisfactory through configuration only. With the waiver off, the requester cannot approve the plan. |
+ | M6 Context builder | The context builder for the own loop with the first strategy, the selection settings, and the comparison of the builder with the fixed variants | The same inputs give the same excerpts and the same hash. A denied file and its path do not reach the agent. With the builder off, the static context does not change. An evaluation compares the builder with the best fixed variant of M4. |
++
++**Engine experiment between M1 and M2.** This is not a milestone. Its code is not production code, and a person can discard it. The interfaces `EngineAdapter`, `EngineSession`, and `Delivery` are provisional until the experiment is complete. The experiment examines Claude Code and Codex with the same questions: which operation kinds the hook sees, what occurs when a hook fails (ASR-8), whether hooks operate with no user interface, whether a session can resume in a new container, whether all model calls go through a gateway, and whether the engine reports the exact model. Before it starts, a person approves the installation of the engines and sets a limit for time and cost. Keep the capability matrix, the test results, the contract tests that can be used again, and the decision records. A change to the interfaces is a change to this specification that a person approves. M2 starts after this.
+ 
+ The repo harness (M1) is useful alone: a team can use it with an agent that it already has. The items in the list “Later, not scheduled” of section 1 have no milestone. Schedule one of them only when the evaluations of M4 show a need.
+ 
+@@ -826,14 +875,15 @@
+ Scope of this session
+ - Do milestone M0 only (section 11). Do not start M1.
+ - M0 deliverables:
+-  1. A pnpm monorepo in TypeScript strict mode, with lint, tests, and CI. Use the package layout of section 3.
++  1. A pnpm monorepo in TypeScript strict mode, with lint, tests, and CI. Use the package layout of section 3. Create a package only at the milestone where it first gets code: in M0, create only `packages/contracts`.
+   2. The schemas as types with validators: the event envelope and one payload for each event type (EVT-2, EVT-7), the policy (section 5), the task (RUN-1, RUN-14), the plan (RUN-31), the evidence item (VER-4), the context manifest (CTX-1, CTX-2), and the configuration identity (EVAL-9). Include the action classes (POL-13, POL-20), the rule order and the default decision (POL-19), the tier (POL-21), and the budget and limit fields (POL-7, POL-14).
+   3. The run state machine as one transition table (section 6, RUN-22). It is pure code with no input or output. It includes the pending decision record (RUN-29) and the rules for a chain of runs (RUN-28, RUN-33).
+-  4. The EngineAdapter, EngineSession, Delivery, EngineCapabilities, and RunContext interfaces (section 7), and a function that calculates the assurance level from the capabilities and the profile (section 7.1).
++  4. The EngineAdapter, EngineSession, Delivery, EngineCapabilities, and RunContext interfaces (section 7), and a function that calculates the assurance level from the capability report and the controls of the profile (ASR-5, ASR-8 to ASR-10).
+   5. The six ports: storage, sandbox, gateway, evidence store, Git host (section 8.4), and identity (section 8.5). Interfaces only. The gateway port includes the reservation, the settlement, and the release of a budget (GW-3, GW-9 to GW-11) and an empty redaction hook (GW-7).
+   6. Fakes for the ports: two independent in-memory fakes for storage, and one fake for each other port.
+-  7. A contract test runner that runs one suite against two implementations of a port.
+-  8. docs/threat-model.md (QLT-6), docs/trace.md, and docs/adr/.
++  7. A contract test runner that runs one suite against two implementations of a port. Keep the runner, the fakes, and the fixtures apart from the production exports (QLT-7).
++  8. The canonical hash, the schema version rules, and the money functions of section 8.6. They are pure code.
++  9. docs/architecture.md, docs/threat-model.md (QLT-6), docs/trace.md with its check in CI (QLT-2), and docs/adr/.
+ 
+ Rules
+ 1. First give me a plan for M0: the package layout, the main types, the transition table, the tests, and the decisions that you need from me. Then stop and wait for my approval.
+@@ -851,7 +901,9 @@
+ - `pnpm lint` and `pnpm test` are satisfactory locally and in CI.
+ - The contract test runner runs the storage suite against the two storage fakes, and the two results are the same.
+ - Each permitted transition of the state machine has a test. A test shows that the machine refuses a transition that is not in the table. A replay test builds the state of a run again from its events only (EVT-9).
+-- A test shows the assurance level for each combination of capabilities in section 7.1, with each value of `hookFailure` (ASR-8).
++- A test shows the assurance level for each combination of capabilities in section 7.1, with each value of `hookFailure` (ASR-8) and each combination of profile controls (ASR-10). A test shows for each capability that a status other than `verified` never increases the level (ASR-9).
++- The canonical hash gives the expected results for the test data of RFC 8785. Tests show the limits and the rounding of money (DAT-6 to DAT-8), and that a reader accepts an earlier schema version and refuses a newer one (DAT-4, DAT-5). Tests with generated inputs examine the state machine, the replay, the canonical form, the reservations, the assurance level, and the expiry of decisions.
++- docs/architecture.md gives the permitted dependency directions, and CI checks that production code does not import test code (QLT-7).
+ - docs/threat-model.md names a control and a requirement ID for each threat.
+ - docs/trace.md lists each implemented requirement ID with its tests.
+ - You give me a short report: what you built, what you did not build, and the open questions for M1.
