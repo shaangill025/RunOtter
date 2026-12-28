@@ -1,0 +1,92 @@
+# Threat model
+
+Status: final for M0. Examine it again before M1 and M2. Each control names its requirement (QLT-6).
+The column "From" gives the milestone where the control starts to operate. A contract in M0 makes a control possible. It does not apply the control.
+
+## Assets
+
+| ID | Asset |
+| --- | --- |
+| A1 | Source code and the main branch |
+| A2 | Credentials: git token, provider keys, run keys, signing key, developer credentials |
+| A3 | The policy, the checks, and the rules of the organization |
+| A4 | The event log and the evidence |
+| A5 | Money: model budgets |
+| A6 | The host computer of the developer |
+| A7 | Restricted evaluation material: verifiers, reference solutions, holdout tasks |
+| A8 | Records of other runs, teams, and organizations |
+
+## Trust boundaries
+
+| ID | Boundary | Trusted side | Side that is not trusted |
+| --- | --- | --- | --- |
+| B1 | Sandbox | Runtime | Agent, engine, and all code that the agent starts |
+| B2 | Verification environment | Runtime, base-commit checks | Candidate code that the checks execute |
+| B3 | Worktree and git data on the host | Orchestrator | All files that an agent can write, also `.git` |
+| B4 | Tool results, web pages, repository text, review comments | Harness instructions | The text |
+| B5 | Model gateway | Gateway | Engine and provider responses |
+| B6 | Control plane API | Policy gate, identity | Each caller without a valid token |
+| B7 | Organization | Records of one organization | Each other organization |
+
+## Threats and controls
+
+| ID | Threat | Asset, boundary | Control | Requirement | From |
+| --- | --- | --- | --- | --- | --- |
+| T1 | A prompt injection makes the agent request a harmful action | A1, B4 | Each action gets a decision in code. Text is data and cannot change rules | POL-1, POL-6, SEC-3 | M2 |
+| T2 | The gate does not answer, or its answer is lost | A1, B6 | Deny by default | POL-10, POL-19 | M2 |
+| T3 | An engine hook fails and the tool call continues | A1, B1 | A hook counts only if a test shows that it blocks on each failure. An unverified capability gives no assurance | ENG-4, ASR-5, ASR-8, ASR-9 | M2, M3 |
+| T4 | An engine that was not tested is used for protected work | A1 | Such an engine has no confirmed level, and the run is rejected | ASR-2, ASR-10 | M2 |
+| T5 | The agent reads a credential or secret in the worktree | A2, B1 | Mandatory exclusions that no layer can change; scan before the run; redaction before storage | POL-22, SEC-6, EVT-4 | M2 |
+| T6 | The agent reads restricted evaluation material | A7, B1 | Mandatory exclusion; the sandbox does not mount it; it does not go into repair output | POL-22, REPO-5, EVAL-3, VER-10 | M2, M4 |
+| T7 | The agent reads harness-private data, git data, or data of a different run | A2, A8, B1 | Mandatory exclusion; the container mounts only the worktree | POL-22, SBX-2 | M2 |
+| T8 | A symbolic link or `..` makes a path point outside the worktree | A2, A6, B1 | Resolve the path before the decision. A path that is not resolved is excluded | POL-22, SBX-6 | M2 |
+| T9 | A path changes between the decision and the operation | A2, B1 | The sandbox applies the limits itself | POL-16, SBX-6 | M2 |
+| T10 | The agent changes the policy, the checks, or CI | A3, B1 | Protected paths, read-only mount, diff guard, policy from the base commit | POL-4, POL-5, RUN-8, SBX-2 | M1, M2 |
+| T11 | A shell command has effects that the gate does not see | A1, A6, B1 | The sandbox limits files, network, and processes | POL-16, ASR-6, SBX-6 | M2 |
+| T12 | The agent changes git data in its worktree, and git on the host executes a command | A6, B3 | **Open.** SPEC.md has no requirement for this. See R1 | SBX-2 (partial) | Before M2 |
+| T13 | Candidate code changes the result or the evidence during verification | A4, B2 | Separate container, checks from the base commit. **Partial**: see R2 | VER-1, VER-2, VER-4 | M1, M2 |
+| T14 | The approved plan is not the plan that the person read | A1 | The approval names the plan ID and the event records its hash | RUN-31, RUN-32 | M2 |
+| T15 | An old decision is used for a different or later action | A1 | A decision applies to one digest, one actor, one run, and it expires | RUN-6, RUN-29, RUN-30 | M2 |
+| T16 | An agent approves work or starts runs in a loop | A1, A5 | An agent has no approver role; agent events start no run; depth limit | IDN-2, RUN-26, RUN-27, ORG-10 | M2, M3 |
+| T17 | Events are lost, repeated, or put in a different order | A4 | Sequence with no gaps, refusal of duplicates, digest at the end | EVT-1, EVT-8, EVT-10 | M2 |
+| T18 | An event with an unknown version is ignored, and the state is wrong | A4 | Refuse the full run | DAT-4, DAT-5 | M0 |
+| T19 | Two different data values get the same hash, or one value gets two hashes | A4 | One canonical form; refusal of values that it cannot represent | DAT-1 | M0 |
+| T20 | Parallel calls spend more than the budget | A5, B5 | Atomic reservation of the maximum cost | GW-3, GW-9, GW-10 | M2 |
+| T21 | Rounding, overflow, or lost digits hide a cost | A5 | Integers, one round up, refusal out of range, decimal strings | DAT-6, DAT-7, DAT-8 | M0 |
+| T22 | A run key or git token leaves the sandbox | A2, B1 | Short life, smallest scope, no git token in the container | SEC-2, SBX-5, GW-2 | M2 |
+| T23 | Code leaves through a permitted host | A1, B1 | Proxy with an allowlist. **Partial**: see R3 | SBX-3 | M2 |
+| T24 | One organization reads the records of a different one | A8, B7 | Each record has an organization, and each read names it | ORG-1, SEC-5 | M0, M5 |
+| T25 | A caller without a token uses the control plane | A3, B6 | Token on each call, also on localhost | SEC-1, IDN-3 | M2 |
+| T26 | A dependency or a CI action contains harmful code | A1, A2 | Locked versions, audit, and secret scan | SEC-4 | M0 |
+| T27 | The harness merges without a person | A1 | No port has a merge operation | RUN-11, GIT-2 | M0 |
+
+| T28 | A push removes a commit that a person added to the branch | A1 | The push names the commit that the caller read. A different commit stops the push | GIT-2 | M0, M1 |
+| T29 | A changed, expired, or incomplete token gets permissions | A3, B6 | Signature first, then each claim, then the expiry time. An agent token has no more permissions than its person | IDN-1, IDN-3, ORG-4 | M0, M2 |
+
+## What M0 contains
+
+M0 has contracts and fakes only. Nothing in M0 stops a real agent. The table shows which threats already have a type, a rule, or a contract case that a later implementation must obey.
+
+| In the contracts | Not in M0 | Threat |
+| --- | --- | --- |
+| Calculation of the level from verified facts, for the tested versions only | The tests of real engines | T3, T4 |
+| The mandatory exclusions as data, with examples of paths | The evaluator, the mounts, the resolution of real paths | T5, T6, T7, T8 |
+| Protected paths, which a sandbox specification must contain | The mount and the diff guard | T10 |
+| Rules for plan commands, decisions, and child runs | The policy gate and the API | T14, T15, T16 |
+| Storage suite and replay | Durable storage | T17, T18, T24 |
+| Implemented fully | None | T19, T21 |
+| Gateway suite, with parallel calls and recovery | A gateway that calls a provider | T20 |
+| Locked versions, audit, and secret scan in CI | Branch protection on `main` that makes the CI jobs necessary | T26 |
+| Git host suite | The connection to a real host | T27, T28 |
+| Identity suite | The token issuer and its key storage | T29 |
+
+## Residual risks
+
+| ID | Risk | Necessary before |
+| --- | --- | --- |
+| R1 | **Git on the host.** A test showed that an agent that replaces `.git` in its worktree can make a later `git status` on the host execute a command. The runtime must not start git on data that an agent can write. SPEC.md needs a requirement | M2 |
+| R2 | **Candidate code in the verification container.** The code can write evidence or end with code 0. The result and the evidence must be made outside the container that executes candidate code. SPEC.md needs a requirement | M1 for the design, M2 for the container |
+| R3 | **Permitted hosts.** An allowlist by host name does not stop a push to a different account on `github.com` | M2 |
+| R4 | **Local owner.** On one computer, the owner of the files can change the log. The digest shows a change only if a copy of it is somewhere else | M5 |
+| R5 | **M1 has no sandbox.** `harness repo verify` executes candidate code before the container of M2 exists | M1 |
+| R6 | **Pattern exclusions.** A list of names does not find each credential. The secret scan (SEC-6) is necessary too | M2 |

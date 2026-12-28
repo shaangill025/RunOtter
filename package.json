@@ -1,0 +1,27 @@
+{
+  "name": "runotter",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.21.0",
+  "engines": {
+    "node": ">=26.10.0 <27"
+  },
+  "scripts": {
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc -b && tsc -p scripts",
+    "test": "vitest run",
+    "check:trace": "node scripts/trace.ts --check",
+    "check:boundaries": "node scripts/boundaries.ts",
+    "trace": "node scripts/trace.ts --write",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:trace && pnpm check:boundaries"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "fast-check": "5.0.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0",
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
+  }
+}
