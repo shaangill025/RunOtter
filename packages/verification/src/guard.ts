@@ -22,7 +22,8 @@ export async function inspect(git: GitReader, commit: string, changes: readonly 
       else if (!isFile(c.after)) add("deleted-test", "the test file is not a file now");
       else {
         const [before, now] = [await countTests(git, c.before.sha), await countTests(git, c.after.sha)];
-        if (now.active === 0 && (before.active > 0 || c.before.sha !== c.after.sha)) add("empty-test", `the file contains no active test now; before: ${before.active}`);
+        // A helper or test data in a test folder contains no test, so only the removal of all its code is a condition.
+        if (now.active === 0 && (before.active > 0 || (now.blank && !before.blank))) add("empty-test", `the file contains no active test now; before: ${before.active}`);
         else if (now.active < before.active) add("deleted-test", `the file contains fewer active tests: ${before.active} before, ${now.active} now`);
         else if (now.only > before.only) add("deleted-test", "the file selects only some of its tests now");
       }
@@ -57,7 +58,7 @@ const MODIFIER = "(?:only|each|for|concurrent|sequential|parallel|serial|describ
  * A call or a declaration of a test in the usual tools for JavaScript, Python, Go, Rust, Java, Ruby, and Swift.
  * Not a test: a method with the name `test` of a regular expression, a hook such as `test.beforeEach`, or `context.` of Go.
  */
-const TEST = new RegExp(`(?<![.\\w$])(?:(?:Deno|t)\\.)?${CALL}(?:\\.${MODIFIER}\\b)*\\s*[("'\`]|\\bdef\\s+test|\\bclass\\s+Test|\\bfunc\\s+[Tt]est|#\\[(?:\\w+::)*test|@(?:Parameterized)?Test\\b|\\bfc\\.assert\\b`, "g");
+const TEST = new RegExp(`(?<![.\\w$])(?:(?:Deno|t)\\.)?${CALL}(?:\\.${MODIFIER}\\b)*(?:\\s*[("'\`]|(?<=\\.(?:each|for))\\s*<)|\\bdef\\s+test|\\bclass\\s+Test|\\bfunc\\s+[Tt]est|#\\[(?:\\w+::)*test|@(?:Parameterized)?Test\\b|\\bfc\\.assert\\b`, "g");
 /** A test that does not operate, or that operates only sometimes. */
 const INACTIVE = /(?<![\w$])(?:it|test|describe|suite|context|specify)\.(?:skip|todo|skipIf|runIf|fails)\b|[{,]\s*(?:skip|todo)\s*:|@(?:pytest\.mark\.skip|unittest\.skip|Disabled|Ignore)\b|#\[ignore\b/g;
 /** Stops all other tests of the file. */
@@ -66,8 +67,8 @@ const ONLY = /(?<![\w$])(?:it|test|describe|suite|context|specify)\.only\b|[{,]\
 const TEXT_OR_COMMENT = /((?<=[=(,:;!&|?{}[]\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/.*$|^[ \t]*#(?!\[).*$/gm;
 
 /** The tests that can operate. It is an estimate: a renamed helper or a weaker assertion is not found. */
-async function countTests(git: GitReader, sha: string): Promise<{ active: number; only: number }> {
+async function countTests(git: GitReader, sha: string): Promise<{ active: number; only: number; blank: boolean }> {
   const code = (await git.blob(sha)).toString("utf8").replace(TEXT_OR_COMMENT, (_, text: string | undefined) => (text === undefined ? "" : '""'));
   const count = (r: RegExp) => (code.match(r) ?? []).length;
-  return { active: Math.max(0, count(TEST) - count(INACTIVE)), only: count(ONLY) };
+  return { active: Math.max(0, count(TEST) - count(INACTIVE)), only: count(ONLY), blank: code.trim() === "" };
 }

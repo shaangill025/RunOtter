@@ -75,6 +75,18 @@ describe("the diff guard", () => {
     expect(await conditions({ "src/a.test.ts": `${text}// more\n` })).toEqual([]);
   });
 
+  it("RUN-8 a changed helper in a test folder needs no decision, but an empty one does", async () => {
+    const change = async (after: string) => {
+      const repo = new SampleRepo();
+      const base = repo.commit({ "tests/helper.ts": "export const a = 1;\n" }), commit = repo.commit({ "tests/helper.ts": after });
+      const git = await GitReader.open(repo.dir);
+      onTestFinished(() => { git.close(); });
+      return (await inspect(git, commit, await git.changes(base, commit), ["tests/**"])).map((c) => c.kind);
+    };
+    expect(await change("export const a = 2;\n")).toEqual([]);
+    expect(await change("// nothing\n")).toEqual(["empty-test"]);
+  });
+
   it("RUN-8 fewer tests in a file need a decision, but more tests or a changed text do not", async () => {
     const two = "const p = [\"src/**\", \"x/**/y\"];\nit(\"a\", f);\ntest('b', f);\n";
     const change = async (after: string, before = two) => {
@@ -91,6 +103,10 @@ describe("the diff guard", () => {
       ["const p = [\"src/**\", \"x/**/y\"];\n", ["empty-test"]], ["const ok = /x/.test(\"x\");\n", ["empty-test"]],
       [`${two}it("c", f);\n`, []], [two.replace("'b'", "'renamed'"), []],
     ] as const) expect(await change(after), after).toEqual(kinds);
+    const typed = "it.each<[string, Map<string, number>]>([])(\"a\", f);\ntest.for<string>([])(\"b\", f);\n";
+    expect(await change(`${typed}// x\n`, typed)).toEqual([]);
+    expect(await change(typed.split("\n").slice(1).join("\n"), typed)).toEqual(["deleted-test"]);
+    expect(await change("export {};\n", typed)).toEqual(["empty-test"]);
     const go = "func TestA(t *testing.T) { f(context.Background()) }\nfunc TestB(t *testing.T) {}\n";
     expect(await change("func TestA(t *testing.T) { f(context.Background()); g(context.Background()) }\n", go)).toEqual(["deleted-test"]);
     expect(await change(go.replace("context.Background()", "nil"), go)).toEqual([]);
