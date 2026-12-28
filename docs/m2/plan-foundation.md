@@ -83,7 +83,7 @@ IDs become folder names with the function `nameOf` of the evidence store, becaus
 | `GitReader` | `verification/src/git.ts` | Copies commits with a new calculation of each name, and makes a checkout with no git data. It is read-only and removes its folder at the end |
 | `findBase`, `targetBranch`, `readRef` | `verification/src/base.ts` | Target commit of a run |
 | `hideSecrets` | `verification/src/secrets.ts` | Redaction of texts |
-| `RunContext.gate`, `StopReason` | `contracts/src/engine/adapter.ts` | Provisional (ADR 0010) |
+| `RunContext.gate`, `StopReason` | `contracts/src/engine/adapter.ts` | Fixed for M2 (ADR 0018) |
 
 ### What must be added
 

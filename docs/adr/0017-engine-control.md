@@ -1,6 +1,6 @@
 # 0017 How the harness controls Claude Code and Codex
 
-**Status:** items 2 and 5 are accepted with [0018](0018-decisions-before-m2.md). Items 1 and 3 are proposed, because P3 and P8 are open. Item 4 is ENG-9. **Requirements:** ENG-3, ENG-4, ENG-8, ENG-9, ASR-5, ASR-8, ASR-9, GW-8, GW-11
+**Status:** item 5, and in item 2 only the use of approval requests (P1), are accepted with [0018](0018-decisions-before-m2.md). The settings of item 2 are proposed. Items 1 and 3 are proposed, because P3 and P8 are open. Item 4 is ENG-9. **Requirements:** ENG-3, ENG-4, ENG-8, ENG-9, ASR-5, ASR-8, ASR-9, GW-8, GW-11
 
 **Source:** [part A of the engine experiment](../engine-experiment.md), for Claude Code 2.1.358 and Codex 0.180.0.
 

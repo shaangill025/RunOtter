@@ -132,7 +132,7 @@ It has `openRun`, `reserve`, `close`, `reconcile`, and `openReservations`. The t
 
 | Interface | State | Addition |
 | --- | --- | --- |
-| `EngineAdapter`, `EngineSession`, `Delivery`, `RunContext` | Provisional until S4 | A narrow tool port for the four tools, connected to the sandbox by the CLI |
+| `EngineAdapter`, `EngineSession`, `Delivery`, `RunContext` | Fixed for M2 (SPEC.md section 11) | A narrow tool port for the four tools, connected to the sandbox by the CLI |
 | Ports for verification, publication, PR facts, and secret scan | Absent | Types and fakes, so that the run controller and these parts can be built separately |
 | `Feedback` | Has `failed-check` and `verification-denied` | None for VER-10 |
 | `EvidencePort`, `FileEvidenceStore` | Complete for M2 | None. A test must show that no container has a path to the store |
@@ -314,7 +314,7 @@ This plan does not change SPEC.md. A person must approve each text.
 | ID | Problem | Proposed text |
 | --- | --- | --- |
 | X1 | SBX-1 gives each run "its own container". VER-1 and VER-13 need more | SBX-1: "Each run must have its own containers. At one time, a run has a maximum of one implementation container. The verification containers of VER-1 are separate. The runtime must remove all of them when the run stops." |
-| X2 | SBX-2 cannot make a path read-only that does not exist, or that has different letters | Add to SBX-2: "If a protected path does not exist, the sandbox must prevent its creation where the container runtime permits this. The diff guard (RUN-8) must find each change that the sandbox did not prevent." |
+| X2 | SBX-2 cannot make a path read-only that does not exist, or that has different letters | Mostly closed: SBX-2 has the empty places now. Open: add "The diff guard (RUN-8) must find each change that the sandbox did not prevent." |
 | X3 | The policy example permits `github.com` for `net.fetch`. SBX-5 says that the container cannot push. A list of hosts cannot separate accounts | Add to SBX-3: "The proxy must refuse the hosts of Git services for each container of a run, also if the policy names them. A permitted host can receive data from the container. The approver must see the list of permitted hosts." Remove `github.com` from the example |
 | X4 | `check.result` needs an exit code. A time limit, a memory limit, or a lost container has none | Add to VER-12: "If a command has no exit code, the record must contain the cause: time limit, memory limit, or container lost. Such a result is a failure (VER-18)." |
 | X5 | RUN-14 does not say how the harness starts one test file, or how it knows an assertion from an import error | "The file `checks.yaml` can contain `proofs`. Each entry has an ID, a command that gets the path of one test file, a time limit, and a report format. If the report does not show an assertion failure, there is no proof." |

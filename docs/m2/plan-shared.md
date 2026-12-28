@@ -143,7 +143,7 @@ Each interface has a contract suite and one fake. The names can change in S4. Th
 | `BudgetJournal` | `read(run)`, `append(event)` | B | GA |
 | `GatewayPort` (extended) | `start`, `stop`, `openRun` with the permitted aliases and `server_tools` of the snapshot and the revocations, `revoke(run, model or key)` (POL-17), and `closeRun`, which also operates in a process that did not open the run | GA | D |
 | `ToolPort` | The four tools in the container. `SessionEnvironment` gives it, and `RunContext.tools` contains it | SB, OL | OL |
-| `EngineAdapter` | Provisional. `RunContext` gets `tools` and `ask` | OL | D |
+| `EngineAdapter` | `RunContext` gets `tools` and `ask`. S1 adds them to section 7 of SPEC.md, with the approval of the person | OL | D |
 
 ```ts
 export interface ControlPlaneClient {

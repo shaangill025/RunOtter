@@ -225,7 +225,7 @@ The value and the status that part A supports, for the settings of the next sect
 | `events` | true, if the adapter makes the last event | verified | the same | verified |
 | `resume` | true | verified | true | verified |
 
-**What this means for the levels.** With the text of SPEC.md today, **no level above A1 is shown for either engine**. Claude Code has one open condition for A2: the empty answer (P3). Both need the sandbox of M2 for the network. Codex needs P1 and P2, a control for MCP resources, and a test of the hosted tools with a real provider. A3 for Codex also needs `modelSnapshot` (P4).
+**What this means for the levels.** With the text of SPEC.md on 27 December 2026, before P1 and P2, **no level above A1 is shown for either engine**. Claude Code has one open condition for A2: the empty answer (P3). Both need the sandbox of M2 for the network. Codex needs P1 and P2, a control for MCP resources, and a test of the hosted tools with a real provider. A3 for Codex also needs `modelSnapshot` (P4).
 
 ## How the harness must start each engine
 
