@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
   type ChecksFile, type CommandResult, type Condition, EXECUTION_BASES, type EvidenceItem, type ExecutionBasis, VERIFY_EXIT,
-  type VerifyReport, foldPath, matchesPath, verifyReportFormat, verifyResult,
+  type VerifyReport, verifyReportFormat, verifyResult,
 } from "@harness/contracts";
 import {
   type BaseOption, FileEvidenceStore, GitReader, IncorrectInputError, findBase, hideSecrets, inspect, runCommand,
 } from "@harness/verification";
-import { CHECKS_PATH, VERIFY_FOLDER, readChecks } from "./checks-file.ts";
+import { CHECKS_PATH, VERIFY_FOLDER, isInModule, readChecks } from "./checks-file.ts";
 import { type CommandEnvironment, commandEnvironment, evidenceFolder, searchPath } from "./environment.ts";
 
 /** The arguments of the command. The caller must take them only from the command line (VER-14, VER-15). */
@@ -176,7 +176,7 @@ async function execute(x: Execution): Promise<{ commands: CommandResult[]; varia
 
 /** Setup, root checks, and checks of the changed modules, then the scripts. No option can remove one. */
 function plan(checks: ChecksFile, changed: readonly { path: string }[], scripts: string, evidence: string): Planned[] {
-  const modules = checks.modules.filter((m) => changed.some((c) => m.paths.some((p) => [p, `${p}/**`].some((q) => matchesPath(foldPath(q), foldPath(c.path))))));
+  const modules = checks.modules.filter((m) => changed.some((c) => isInModule(m, c.path)));
   const script = (s: ChecksFile["verify"][number], n: number, module?: string): Planned => ({
     id: s.id, type: "verify", run: [...s.run, join(scripts, s.script)], exit: 0, seconds: s.seconds,
     evidenceFolder: join(evidence, String(n)), ...(module === undefined ? {} : { module }),

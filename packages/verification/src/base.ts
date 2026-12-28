@@ -39,7 +39,7 @@ export async function findBase(git: GitReader, commit: string, option: BaseOptio
   return { diffBase, rulesCommit: tip, source: `${source}, ${ref}` };
 }
 
-async function targetBranch(git: GitReader, option: string | undefined): Promise<{ ref: string; source: string }> {
+export async function targetBranch(git: GitReader, option: string | undefined): Promise<{ ref: string; source: string }> {
   const hasOrigin = (await git.configValue("remote.origin.url")) !== undefined;
   const ref = (branch: string) => (hasOrigin ? `refs/remotes/origin/${branch}` : `refs/heads/${branch}`);
   if (option !== undefined) return { ref: ref(option), source: "the option --target" };

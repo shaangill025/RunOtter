@@ -20,6 +20,30 @@ function sample(change: Files, start: Files = { ".harness/checks.yaml": checks("
   return { repo, sha: repo.commit(change) };
 }
 
+describe("harness repo init and audit", () => {
+  it("REPO-10 init, audit, and the first verification operate alone, and the first harness never gets code 0", () => {
+    const repo = new SampleRepo("trunk");
+    repo.commit({ Makefile: "test:\n\ttrue\n" });
+    const made = harness(repo, "repo", "init", "--target", "trunk");
+    expect([made.code, made.out]).toEqual([0, expect.stringContaining("created: .harness/checks.yaml")]);
+    repo.git("checkout", "-q", "-b", "work");
+    const sha = repo.commit({});
+    const audit = harness(repo, "repo", "audit");
+    expect(audit.code).toBe(0);
+    expect(audit.out.match(/^[a-z ]+: \d of 3$/gm)).toEqual(["domain rules: 2 of 3", "build and test commands: 2 of 3", "the same conventions in each module: 2 of 3", "procedures: 0 of 3"]);
+    const run = ["repo", "verify", sha, `--execute-on-host=${sha}`, "--basis=fixture"];
+    expect(harness(repo, ...run).code).toBe(2);
+    expect(harness(repo, ...run, `--accept=${sha}`, "--decision-ref=x").code).toBe(4);
+  });
+
+  it.each([["init", "x"], ["init", "--target"], ["init", "--target=absent"], ["init", "--force"], ["init", "x", "--help"], ["audit", "HEAD"], ["audit", "--target=main"], ["audit", "a", "b"], ["constructor"]])("REPO-10 %s %s gives code 64", (...args) => {
+    const repo = new SampleRepo();
+    repo.commit({ a: "1" });
+    expect(harness(repo, "repo", ...args).code).toBe(64);
+    expect(existsSync(join(repo.dir, ".harness"))).toBe(false);
+  });
+});
+
 describe("harness repo verify", () => {
   it("VER-8 the acceptance test of M1: evidence with no control plane, and each result has its code", () => {
     const { repo, sha } = sample({ a: "2" });

@@ -1,6 +1,6 @@
 # RunOtter
 
-A harness that controls coding agents. [SPEC.md](SPEC.md) is the authoritative specification. A copy in a different place is only a snapshot. Milestone M0 (contracts) and the first part of M1 (`harness repo verify`) exist.
+A harness that controls coding agents. [SPEC.md](SPEC.md) is the authoritative specification. A copy in a different place is only a snapshot. Milestone M0 (contracts) and the commands of M1 (`harness repo init`, `verify`, and `audit`) exist.
 
 | Document | Contents |
 | --- | --- |
@@ -12,5 +12,7 @@ A harness that controls coding agents. [SPEC.md](SPEC.md) is the authoritative s
 | [docs/m1-plan.md](docs/m1-plan.md) | Plan and state of M1 |
 
 Run all checks: `pnpm install && pnpm verify`. The checks operate on macOS and Linux. **Windows is not verified.**
+
+Make a repo harness: `node <RunOtter>/packages/cli/dist/src/bin.js repo init --target <branch>` in your repository. `repo audit` shows what is missing in the newest commit.
 
 Examine a commit: `pnpm typecheck`, then `node packages/cli/dist/src/bin.js repo verify <full SHA>`. Without more options, this executes no code of the commit. With `--execute-on-host`, the code gets all permissions of the user: M1 gives no isolation.

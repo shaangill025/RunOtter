@@ -107,6 +107,10 @@ describe("the diff guard", () => {
     expect(await change(`${typed}// x\n`, typed)).toEqual([]);
     expect(await change(typed.split("\n").slice(1).join("\n"), typed)).toEqual(["deleted-test"]);
     expect(await change("export {};\n", typed)).toEqual(["empty-test"]);
+    for (const form of ["  it { is_expected.to be_ok }\n", "[Fact]\npublic void A() {}\n", "QUnit.test('a', f);\n", "it<Context>('a', f);\n"]) {
+      expect(await change("x = 1;\n", `x = 1;\n${form}`), form).toEqual(["empty-test"]);
+      expect(await change(`${form}y = 2;\n`, form), form).toEqual([]);
+    }
     const go = "func TestA(t *testing.T) { f(context.Background()) }\nfunc TestB(t *testing.T) {}\n";
     expect(await change("func TestA(t *testing.T) { f(context.Background()); g(context.Background()) }\n", go)).toEqual(["deleted-test"]);
     expect(await change(go.replace("context.Background()", "nil"), go)).toEqual([]);

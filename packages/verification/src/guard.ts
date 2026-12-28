@@ -55,10 +55,10 @@ async function manifestChange(git: GitReader, c: Change): Promise<string | undef
 const CALL = "(?:it|test|describe|suite|scenario|context|specify)";
 const MODIFIER = "(?:only|each|for|concurrent|sequential|parallel|serial|describe|failing|fails|skip|todo|skipIf|runIf)";
 /**
- * A call or a declaration of a test in the usual tools for JavaScript, Python, Go, Rust, Java, Ruby, and Swift.
+ * A call or a declaration of a test in the usual tools for JavaScript, Python, Go, Rust, Java, C#, Ruby, and Swift.
  * Not a test: a method with the name `test` of a regular expression, a hook such as `test.beforeEach`, or `context.` of Go.
  */
-const TEST = new RegExp(`(?<![.\\w$])(?:(?:Deno|t)\\.)?${CALL}(?:\\.${MODIFIER}\\b)*(?:\\s*[("'\`]|(?<=\\.(?:each|for))\\s*<)|\\bdef\\s+test|\\bclass\\s+Test|\\bfunc\\s+[Tt]est|#\\[(?:\\w+::)*test|@(?:Parameterized)?Test\\b|\\bfc\\.assert\\b`, "g");
+const TEST = new RegExp(`(?<![.\\w$])(?:(?:Deno|QUnit|t)\\.)?${CALL}(?:\\.${MODIFIER}\\b)*(?:\\s*[("'\`]|(?<=\\.(?:each|for))\\s*<|<[^<>()]*>\\()|^[ \\t]*(?:it|specify)\\s*\\{|\\[(?:Fact|Theory|Test|TestMethod|TestCase)\\b|\\bdef\\s+test|\\bclass\\s+Test|\\bfunc\\s+[Tt]est|#\\[(?:\\w+::)*test|@(?:Parameterized)?Test\\b|\\bfc\\.assert\\b`, "gm");
 /** A test that does not operate, or that operates only sometimes. */
 const INACTIVE = /(?<![\w$])(?:it|test|describe|suite|context|specify)\.(?:skip|todo|skipIf|runIf|fails)\b|[{,]\s*(?:skip|todo)\s*:|@(?:pytest\.mark\.skip|unittest\.skip|Disabled|Ignore)\b|#\[ignore\b/g;
 /** Stops all other tests of the file. */

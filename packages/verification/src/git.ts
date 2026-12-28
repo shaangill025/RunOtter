@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { foldPath } from "@harness/contracts";
 import { IncorrectInputError } from "./errors.ts";
-import { type RepositoryLocation, findGit, locateRepository, textOf } from "./location.ts";
+import { type RepositoryLocation, findGit, locateRepository, ownConfigFile, textOf } from "./location.ts";
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** The rules of git for a reference name, but more strict. It cannot leave the folder of the references. */
@@ -141,6 +141,26 @@ export class GitReader {
     throw new IncorrectInputError(`the git configuration of the repository is not correct: ${r.err}`);
   }
 
+  /** Writes one value to the configuration file of this repository, and to no other file. git reads no other file and starts no program for this. */
+  async setConfigValue(key: string, value: string): Promise<void> {
+    const file = ownConfigFile(this.at);
+    if (value.startsWith("-")) throw new IncorrectInputError(`the value ${value} starts with a hyphen`);
+    await this.#run(["config", "--file", file, "--replace-all", key, value]);
+  }
+
+  readRef(name: string): string | undefined {
+    return readRef(this.at, name);
+  }
+
+  /** The commit of the working files. Undefined if the branch has no commit. */
+  head(): string | undefined {
+    const text = textOf(join(this.at.gitDir, "HEAD"))?.trim() ?? "";
+    if (SHA.test(text)) return text;
+    const name = symbolicTarget(text);
+    if (name === undefined) throw new IncorrectInputError("the file HEAD of the repository is damaged");
+    return this.readRef(name);
+  }
+
   /** Copies a commit and all its ancestors, with no files. */
   async requireCommit(sha: string, what: string): Promise<void> {
     const wrong = new IncorrectInputError(`${what} ${sha} is not a commit in this repository, or its history is damaged`);
@@ -251,6 +271,17 @@ export class GitReader {
       });
       return other[0] === undefined ? [] : [{ path: c.path, with: other[0] }];
     });
+  }
+
+  /** All files and links of a commit, with no folders and no submodules. */
+  async files(commit: string): Promise<Map<string, TreeEntry>> {
+    await this.#requireFiles(commit);
+    const out = (await this.#run(["ls-tree", "-r", "-z", "--full-tree", commit])).toString("utf8");
+    // One record at a time: the name of a submodule can look like a record.
+    return new Map(out.split("\0").flatMap((record) => {
+      const [, mode, sha, path] = /^(\d{6}) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(record) ?? [];
+      return mode === undefined || sha === undefined || path === undefined ? [] : [[path, { mode, sha }] as const];
+    }));
   }
 
   /** The entry of one path in a commit, or undefined. */
