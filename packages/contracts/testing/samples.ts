@@ -1,6 +1,6 @@
 import {
   type Action, type ConfigIdentity, type ContextManifest, type EventType, type EvidenceItem, type Payload,
-  type PendingDecision, type Plan, type RunEvent, type RunInit, type Sha256, type Task,
+  type PendingDecision, type Plan, type RunEvent, type RunInit, type Sha256, type Task, type VerifyReport,
   actionDigest, configHash, hashData, isRunEvent, manifestHash, planHash, recordDigest, taskHash, zEvent,
 } from "../src/index.ts";
 
@@ -191,3 +191,25 @@ export const PAYLOAD_SAMPLES: { [T in EventType]: Payload<T> } = {
   outcome: { outcome: "revert" },
   "run.finalized": { end_state: "merged", digest: hash("digest"), event_count: 40 },
 };
+
+/** A verification that passed, with one check on the host. */
+export const makeVerifyReport = (over: Partial<VerifyReport> = {}): VerifyReport => ({
+  schema_version: 1,
+  run_id: "verify-0123456789ab-20270104T090000000Z",
+  commit: commit("candidate"),
+  diff_base: commit("base"),
+  rules_commit: commit("rules"),
+  base_source: "the option --target",
+  checks_source: "rules-commit",
+  changed_paths: [{ path: "src/a.ts", change: "changed" }],
+  conditions: [],
+  execution: { environment: "host", basis: "fixture", path: ["/usr/bin", "/bin"], variables: ["PATH", "HOME", "TMPDIR"] },
+  commands: [{ id: "types", type: "check", run: ["pnpm", "typecheck"], status: "passed", expected_exit: 0, exit: 0, duration_ms: 5, evidence: ["ev-1"] }],
+  evidence: [{ id: "ev-1", origin: "candidate", environment: "host" }],
+  limits: ["The network was on."],
+  result: "passed",
+  exit_code: 0,
+  started_at: at(0),
+  finished_at: at(1),
+  ...over,
+});

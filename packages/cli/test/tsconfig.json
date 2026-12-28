@@ -1,0 +1,32 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": ".",
+    "outDir": "../dist/test",
+    "tsBuildInfoFile": "../dist/test.tsbuildinfo"
+  },
+  "include": [
+    "**/*.ts"
+  ],
+  "references": [
+    {
+      "path": "../src"
+    },
+    {
+      "path": "../../contracts/src"
+    },
+    {
+      "path": "../../repo-harness/src"
+    },
+    {
+      "path": "../../verification/src"
+    },
+    {
+      "path": "../../contracts/testing"
+    },
+    {
+      "path": "../../verification/testing"
+    }
+  ]
+}

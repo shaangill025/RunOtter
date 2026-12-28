@@ -28,7 +28,7 @@ export function reqTags(text: string): string[] {
 
 /** Titles of tests and of contract-suite cases that name an ID. */
 export function testTitles(text: string): string[] {
-  const call = /^[ \t]*(?:it|test|describe|contractCase)(?:<[^>]*>)?(?:\.each\([\s\S]*?\))?\(\s*(["'`])((?:(?!\1).)*)\1/gm;
+  const call = /^[ \t]*(?:it|test|describe|contractCase)(?:<[^>]*>)?(?:\.each(?:<[^\n]*?>)?\([\s\S]*?\))?\(\s*(["'`])((?:(?!\1).)*)\1/gm;
   return [...text.matchAll(call)].map((m) => m[2] ?? "").filter((t) => t.match(ID) !== null);
 }
 
@@ -65,7 +65,7 @@ export function render(trace: Trace): string {
     "",
     "An ID in this table has its **contract part** in the code: a type, a validator, pure logic, or a port rule",
     "that the contract suite examines on a fake. It does not state that the runtime behaviour exists.",
-    "Production behaviour starts at the milestone that SPEC.md gives.",
+    "Production behaviour starts at the milestone that SPEC.md gives. The packages other than `contracts` are production code.",
     "",
     `Implemented IDs: ${trace.rows.length}`,
     "",

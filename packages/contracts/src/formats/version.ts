@@ -1,5 +1,5 @@
 // @req DAT-2, DAT-3, DAT-4, DAT-5
-import type { z } from "zod";
+import { z } from "zod";
 
 export class SchemaVersionError extends Error {
   override readonly name = "SchemaVersionError";
@@ -61,4 +61,9 @@ export class VersionedSchema<Newest> {
     const earlier = typeof v === "number" ? this.#earlier.get(v) : undefined;
     return earlier === undefined ? this.#refuse(v) : earlier(value);
   }
+}
+
+/** The problems of data that a schema refused, for a person. Undefined for a different error. */
+export function describeInvalid(error: unknown): string | undefined {
+  return error instanceof z.ZodError ? z.prettifyError(error) : undefined;
 }

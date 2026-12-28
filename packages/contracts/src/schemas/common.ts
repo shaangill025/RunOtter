@@ -17,7 +17,7 @@ const hasUnsafePart = (p: string) =>
 
 /** A path in a repository: relative, with `/`, and with no `.` or `..` part. */
 export const zRepoPath = zText.refine((p) => !hasUnsafePart(p), "the path must be relative and normalized");
-/** A pattern for repository paths. The policy evaluator of M2 gives the meaning of `*` and `**`. */
+/** A pattern for repository paths. `matchesPath` gives the meaning of `*`, `?`, and `**`. */
 export const zPathPattern = zText.refine((p) => !hasUnsafePart(p), "the pattern must be relative and normalized");
 
 export const zAssuranceLevel = z.enum(["A0", "A1", "A2", "A3"]);
