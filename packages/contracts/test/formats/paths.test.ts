@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { isProtectedPath, matchesPath, sensitiveFileKind } from "../../src/index.ts";
+import { foldPath, isProtectedPath, matchesPath, sensitiveFileKind } from "../../src/index.ts";
 import { seeded } from "../seed.ts";
 
 /** A second, simple definition: the pattern as a regular expression. */
@@ -38,6 +38,25 @@ describe("path patterns", () => {
     const start = performance.now();
     expect(matchesPath(`${"**/".repeat(40)}${"*a".repeat(40)}b`, `${"a/".repeat(200)}${"a".repeat(5000)}`)).toBe(false);
     expect(performance.now() - start).toBeLessThan(2000);
+  });
+});
+
+describe("one form for a name", () => {
+  it("POL-5 the capital and small sharp s have the form ss, as in APFS", () => {
+    for (const name of ["\u1e9e", "\u00df", "SS", "ss", "\u017fS"]) expect(foldPath(`a/${name}/b`), name).toBe("a/ss/b");
+  });
+
+  it("POL-5 only U+1E9E has a different form than before, and the form of a form is the same", () => {
+    const before = (p: string) => p.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu, "").normalize("NFKC").toUpperCase().toLowerCase().normalize("NFKC");
+    const different: string[] = [], unstable: string[] = [];
+    for (let c = 0; c < 0x110000; c++) {
+      if (c >= 0xd800 && c < 0xe000) continue;
+      const s = String.fromCodePoint(c), form = foldPath(s);
+      if (form !== before(s)) different.push(c.toString(16));
+      if (foldPath(form) !== form) unstable.push(c.toString(16));
+    }
+    expect(different).toEqual(["1e9e"]);
+    expect(unstable).toEqual([]);
   });
 });
 

@@ -42,9 +42,12 @@ function matchesPart(pattern: string, text: string): boolean {
 /** Characters that HFS+ ignores in a file name. The list is the same as in git (utf8.c). */
 const IGNORABLE = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
 
-/** One form for all names that a file system can use for the same file. It can join names that are different. */
+/**
+ * One form for all names that a file system can use for the same file. It can join names that are different.
+ * The first change to small letters is for U+1E9E: it has no capital form, but its small form \u00df has the capital form SS.
+ */
 export function foldPath(path: string): string {
-  return path.replace(IGNORABLE, "").normalize("NFKC").toUpperCase().toLowerCase().normalize("NFKC");
+  return path.replace(IGNORABLE, "").normalize("NFKC").toLowerCase().toUpperCase().toLowerCase().normalize("NFKC");
 }
 
 /** The policy, the checks, and the CI workflows. An agent must not change them. */

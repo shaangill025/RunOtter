@@ -174,9 +174,9 @@ describe("ignore rules, empty places, and masks", () => {
 
   it("SBX-10 ignore rules never apply to a different folder that a file system can join, also if it has no rules", async () => {
     const nfc = "caf\u00e9", nfd = "cafe\u0301";
-    const repo = new SampleRepo(), start = repo.commit({ "src/.gitignore": "*.py\n", [`${nfc}/.gitignore`]: "*.py\n", "deep/a/.gitignore": "*.py\n" });
+    const repo = new SampleRepo(), start = repo.commit({ "src/.gitignore": "*.py\n", [`${nfc}/.gitignore`]: "*.py\n", "deep/a/.gitignore": "*.py\n", "ss/.gitignore": "*.py\n" });
     const r = await prepared(repo, start), all = await entriesOf(archiveOfFolder(r.run.files));
-    for (const [path, rules] of [["SRC/new.py", "src"], ["Src/x/other.py", "src"], [`${nfd}/new.py`, nfc], ["DEEP/A/new.py", "deep/a"], ["Deep/x", "deep/a"]] as const)
+    for (const [path, rules] of [["SRC/new.py", "src"], ["Src/x/other.py", "src"], [`${nfd}/new.py`, nfc], ["DEEP/A/new.py", "deep/a"], ["Deep/x", "deep/a"], ["\u1e9e/new.py", "ss"]] as const)
       expect(await r.candidate(archiveOf([...all, file(path)])), path).toEqual({ ok: false, refused: [{ path: `${rules}/.gitignore`, reason: "name-collision" }] });
     // With no rules in the two folders, or if one of them is left out, nothing can apply to the wrong folder.
     expect((await succeeded(r.candidate(archiveOf([...all, file("p/x"), file("P/y.py")])))).changed_paths).toEqual(["P/y.py", "p/x"]);
