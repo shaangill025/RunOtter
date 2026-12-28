@@ -37,6 +37,7 @@ describe("harness repo audit", () => {
     ["no AGENTS.md", ["1.1", "1.2", "1.3", "2.3", "4.3"], { "AGENTS.md": null }],
     ["AGENTS.md is only a pointer", ["1.1", "1.2", "1.3", "2.3", "4.3"], { "AGENTS.md": "See CONTRIBUTING.md\n" }],
     ["the domain rules are only a comment", ["1.2"], agents("- An invoice does not change.", "<!-- - A rule. -->")],
+    ["the domain rules are only the definition of a link", ["1.2"], agents("- An invoice does not change.", "[//]: # (A rule.)")],
     ["the heading is in a code block", ["1.2"], agents("## Domain rules", "```\n## Domain rules\n```")],
     ["the root file does not name a module", ["1.3", "2.3"], agents(", and `pnpm test billing` for billing", "")],
     ["checks.yaml is not valid", ["2.1", "2.2", "2.3", "3.1", "3.2"], { [CHECKS]: "schema_version: 1\n" }],
@@ -69,6 +70,23 @@ describe("harness repo audit", () => {
     ] satisfies Files[]) expect(await missing(change), JSON.stringify(change)).toEqual(["3.3"]);
     for (const change of [{ "CLAUDE.md": { link: "AGENTS.md" } }, { "CLAUDE.md": "See [the rules](./AGENTS.md).\n" }, { "CLAUDE.md": "Read AGENTS.md first." }, { "CLAUDE.md": "See AGENTS.md for the rules." }, { "CLAUDE.md": "" }] satisfies Files[])
       expect(await missing(change), JSON.stringify(change)).toEqual([]);
+  });
+
+  it("REPO-6 the name of a submodule cannot look like a file", async () => {
+    const repo = new SampleRepo();
+    const base = repo.commit({ a: AGENTS });
+    const blob = repo.git("rev-parse", `${base}:a`);
+    repo.gitInput(`160000 ${base}\t100644 blob ${blob}\tAGENTS.md\0`, "update-index", "-z", "--index-info");
+    repo.git("commit", "-q", "-m", "x");
+    expect((await auditRepository({ repository: repo.dir })).items[0]?.score).toBe(0);
+  });
+
+  it("REPO-6 long lines do not stop the audit", async () => {
+    const start = performance.now();
+    const spaces = " ".repeat(100_000);
+    await missing({ "AGENTS.md": `# a${spaces}b\n# c${"#".repeat(100_000)}d\n${spaces}\n`, "CLAUDE.md": "a-".repeat(200_000), "GEMINI.md": `see${spaces}x` });
+    await missing({ "AGENTS.md": "a".repeat(400_000), "CLAUDE.md": `[${"[".repeat(300_000)}`, "GEMINI.md": "<!--".repeat(100_000) });
+    expect(performance.now() - start).toBeLessThan(10_000);
   });
 
   it("REPO-6 examines a commit, not the working files", async () => {

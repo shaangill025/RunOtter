@@ -4,6 +4,8 @@ import { GitReader, IncorrectInputError, isFile } from "@harness/verification";
 import { CHECKS_PATH, isInModule, readChecks } from "./checks-file.ts";
 import { RULES_FILE } from "./init.ts";
 
+/** A longer file is cut, so a very large file cannot stop the audit for a long time. */
+const MAX_BYTES = 512 * 1024;
 const SKILLS = ".harness/skills/";
 const MANIFESTS = ["package.json", "cargo.toml", "pyproject.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts", "composer.json", "gemfile"];
 /** Files that a coding agent reads as rules. A module can have its own AGENTS.md (REPO-7), so it is not in the list. */
@@ -31,9 +33,10 @@ export async function auditRepository(a: { readonly repository: string; readonly
     const commit = a.commit ?? git.head();
     if (commit === undefined) throw new IncorrectInputError("the repository has no commit");
     const entries = await git.files(commit);
+    const read = async (sha: string) => (await git.blob(sha)).subarray(0, MAX_BYTES).toString("utf8");
     const text = async (path: string): Promise<string | undefined> => {
       const e = entries.get(path);
-      return isFile(e) ? (await git.blob(e.sha)).toString("utf8") : undefined;
+      return isFile(e) ? read(e.sha) : undefined;
     };
     const { checks, problem } = await readChecks(git, commit).then(
       (c) => ({ checks: c, problem: c === undefined ? `${CHECKS_PATH} does not exist` : "" }),
@@ -46,7 +49,7 @@ export async function auditRepository(a: { readonly repository: string; readonly
     const second: string[] = [];
     for (const [path, e] of entries) {
       if (!OTHER_RULES.some((p) => matchesPath(foldPath(p), foldPath(path)))) continue;
-      const content = (await git.blob(e.sha)).toString("utf8");
+      const content = await read(e.sha);
       // The content of a link is its target.
       if (contentLines(content).length > 0 && !(isFile(e) ? isPointer(content, "AGENTS") : /(?:^|\/)AGENTS\.md$/.test(content))) second.push(path);
     }
@@ -138,13 +141,21 @@ function names(text: string, name: string): boolean {
   return new RegExp(`(?<![\\w-])${name.replaceAll(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")}(?![\\w-])`).test(withoutComments(text));
 }
 
-const withoutComments = (text: string) => text.replaceAll(/<!--[\s\S]*?(?:-->|$)/g, "");
+/** Removes the parts that a reader does not see: comments, and definitions of links such as `[//]: # (text)`. */
+const withoutComments = (text: string) => text.replaceAll(/<!--[\s\S]*?(?:-->|$)/g, "").replaceAll(/^ {0,3}\[[^\]\n]+\]:.*$/gm, "");
 const contentLines = (text: string) => withoutComments(text).split("\n").map((l) => l.trim()).filter((l) => l !== "" && !/^#{1,6}(?:\s|$)/.test(l));
 
 /** One line that only names a different file. A sentence with a rule is not a pointer. */
 function isPointer(text: string, file: string): boolean {
   const lines = withoutComments(text).split("\n").map((l) => l.trim()).filter((l) => l !== "");
-  return lines.length === 1 && new RegExp(`^(?:(?:see|read|follow|use)\\s+(?:the\\s+)?(?:file\\s+)?)?(?:@|\`|\\[[^\\]]*\\]\\()?[\\w./-]*?${file}\\.md[\`)]?(?:\\s+(?:first|for\\s+(?:(?:the|all)\\s+)?rules))?\\.?$`, "i").test(lines[0] ?? "");
+  return lines.length === 1 && (lines[0] ?? "").length < 300 && new RegExp(`^(?:(?:see|read|follow|use)\\s+(?:the\\s+)?(?:file\\s+)?)?(?:@|\`|\\[[^\\]]*\\]\\()?[\\w./-]*?${file}\\.md[\`)]?(?:\\s+(?:first|for\\s+(?:(?:the|all)\\s+)?rules))?\\.?$`, "i").test(lines[0] ?? "");
+}
+
+/** Without the closing `#`. No regular expression: its time could increase with the square of the length. */
+function titleOf(text: string): string {
+  let end = text.trimEnd().length;
+  while (text[end - 1] === "#") end--;
+  return text.slice(0, end).trim();
 }
 
 /** The text below each heading, with the headings of a lower level in it. A heading in a code block is text. */
@@ -155,15 +166,15 @@ function sectionsOf(text: string): Map<string, string[]> {
   for (const line of withoutComments(text).split("\n")) {
     const mark = /^\s*(```|~~~)/.exec(line)?.[1];
     if (mark !== undefined && (fence === undefined || fence === mark)) fence = fence === undefined ? mark : undefined;
-    const [, level, title] = (fence === undefined ? /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line) : null) ?? [];
-    if (level === undefined || title === undefined) {
+    const level = fence === undefined ? /^#{1,6}(?=\s)/.exec(line)?.[0].length : undefined;
+    if (level === undefined) {
       if (line.trim() !== "" && mark === undefined) for (const s of open) s.lines.push(line.trim());
       continue;
     }
     const lines: string[] = [];
-    open = [...open.filter((s) => s.level < level.length), { level: level.length, lines }];
+    open = [...open.filter((s) => s.level < level), { level, lines }];
     // The first section with a title counts, unless it is empty.
-    const key = title.toLowerCase();
+    const key = titleOf(line.slice(level)).toLowerCase();
     if ((sections.get(key) ?? []).length === 0) sections.set(key, lines);
   }
   return sections;

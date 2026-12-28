@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -93,12 +93,42 @@ describe("harness repo init", () => {
     expect(repo.git("config", "--get-all", "harness.targetBranch")).toBe("main");
     expect(outcome.notes.join()).not.toContain("No target branch");
     expect((await init({ a: "1" })).outcome.notes.join()).toContain("--target");
-    for (const target of ["absent", "../../HEAD", ""]) {
+    for (const target of ["absent", "../../HEAD", "", "--global"]) {
       const other = new SampleRepo();
-      other.commit({ a: "1" });
+      other.git("update-ref", "refs/heads/--global", other.commit({ a: "1" }));
       await expect(initRepository({ repository: other.dir, target })).rejects.toThrow();
       expect([existsSync(join(other.dir, ".harness")), other.git("config", "--list").includes("harness")]).toEqual([false, false]);
     }
+  });
+
+  it.each<[string, (repo: SampleRepo, other: SampleRepo, outside: string) => void]>([
+    ["config is a link to an absent file", (r, _, out) => { r.write({ ".git/config": { link: join(out, "new") } }); }],
+    ["config is a link to a file of the user", (r, _, out) => { r.write({ ".git/config": { link: join(out, "user") } }); }],
+    ["commondir names a different repository", (r, o) => { r.write({ ".git/commondir": join(o.dir, ".git") }); }],
+    [".git is a file that names a different repository", (r, o) => { r.write({ ".git": `gitdir: ${join(o.dir, ".git")}\n` }); }],
+    [".git is a link to a different repository", (r, o) => { r.write({ ".git": { link: join(o.dir, ".git") } }); }],
+    [".git names a worktree of a different repository", (r, o) => { o.git("worktree", "add", "-q", "../w"); r.write({ ".git": `gitdir: ${join(o.dir, ".git/worktrees/w")}\n` }); }],
+    ["a false worktree uses a different repository", (r, o) => {
+      r.write({ "g/worktrees/x/HEAD": "ref: refs/heads/main\n", "g/worktrees/x/commondir": join(o.dir, ".git"), "g/worktrees/x/gitdir": join(r.dir, ".git"), ".git": "gitdir: g/worktrees/x\n" });
+    }],
+  ])("REPO-1 --target writes nothing outside the repository: %s", async (_, attack) => {
+    const repo = new SampleRepo(), other = new SampleRepo(), outside = tempFolder();
+    for (const r of [repo, other]) r.commit({ a: "1" });
+    writeFileSync(join(outside, "user"), "[user]\n\tname = x\n");
+    const state = () => [readdirSync(outside), readFileSync(join(outside, "user"), "utf8"), readFileSync(join(other.dir, ".git/config"), "utf8")];
+    attack(repo, other, outside);
+    const before = state();
+    await expect(initRepository({ repository: repo.dir, target: "main" })).rejects.toThrow();
+    expect(state()).toEqual(before);
+    expect(existsSync(join(repo.dir, ".harness"))).toBe(false);
+  });
+
+  it("VER-20 --target operates in a linked worktree", async () => {
+    const repo = new SampleRepo();
+    repo.commit({ a: "1" });
+    repo.git("worktree", "add", "-q", "../linked");
+    await initRepository({ repository: join(repo.dir, "../linked"), target: "main" });
+    expect(repo.git("config", "harness.targetBranch")).toBe("main");
   });
 
   it("VER-22 starts no program of the repository", async () => {

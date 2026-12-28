@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { foldPath } from "@harness/contracts";
 import { IncorrectInputError } from "./errors.ts";
-import { type RepositoryLocation, findGit, locateRepository, textOf } from "./location.ts";
+import { type RepositoryLocation, findGit, locateRepository, ownConfigFile, textOf } from "./location.ts";
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** The rules of git for a reference name, but more strict. It cannot leave the folder of the references. */
@@ -141,9 +141,11 @@ export class GitReader {
     throw new IncorrectInputError(`the git configuration of the repository is not correct: ${r.err}`);
   }
 
-  /** Writes one value to the configuration file of the repository. git reads no other file and starts no program for this. */
+  /** Writes one value to the configuration file of this repository, and to no other file. git reads no other file and starts no program for this. */
   async setConfigValue(key: string, value: string): Promise<void> {
-    await this.#run(["config", "--file", join(this.at.commonDir, "config"), "--replace-all", key, value]);
+    const file = ownConfigFile(this.at);
+    if (value.startsWith("-")) throw new IncorrectInputError(`the value ${value} starts with a hyphen`);
+    await this.#run(["config", "--file", file, "--replace-all", key, value]);
   }
 
   readRef(name: string): string | undefined {
@@ -275,7 +277,11 @@ export class GitReader {
   async files(commit: string): Promise<Map<string, TreeEntry>> {
     await this.#requireFiles(commit);
     const out = (await this.#run(["ls-tree", "-r", "-z", "--full-tree", commit])).toString("utf8");
-    return new Map([...out.matchAll(/(\d{6}) blob ([0-9a-f]+)\t([^\0]+)\0/g)].map(([, mode = "", sha = "", path = ""]) => [path, { mode, sha }]));
+    // One record at a time: the name of a submodule can look like a record.
+    return new Map(out.split("\0").flatMap((record) => {
+      const [, mode, sha, path] = /^(\d{6}) blob ([0-9a-f]+)\t([\s\S]+)$/.exec(record) ?? [];
+      return mode === undefined || sha === undefined || path === undefined ? [] : [[path, { mode, sha }] as const];
+    }));
   }
 
   /** The entry of one path in a commit, or undefined. */

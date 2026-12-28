@@ -1,5 +1,5 @@
 // @req VER-16, VER-22
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { IncorrectInputError } from "./errors.ts";
 
@@ -62,6 +62,30 @@ export function foldersOf(at: RepositoryLocation): string[] {
     return file === undefined ? [] : [dirname(resolve(join(list, n), file.trim()))];
   });
   return [...linked, ...(at.worktree === undefined ? [] : [at.worktree]), ...main, at.gitDir, at.commonDir];
+}
+
+/**
+ * The configuration file, only if it is a part of this repository. `.git`, `commondir`, or `config` can point to a different
+ * repository or to the configuration of the user. To read these is harmless, but the harness must not write there.
+ */
+export function ownConfigFile(at: RepositoryLocation): string {
+  const config = join(at.commonDir, "config");
+  const stop = (reason: string): never => {
+    throw new IncorrectInputError(`the harness does not write to ${config}, because ${reason}. Examine it, and then use: git config harness.targetBranch <branch>`);
+  };
+  if (at.worktree === undefined) return stop("this repository has no working files");
+  const entry = join(at.worktree, ".git");
+  const kind = lstatSync(entry);
+  if (kind.isDirectory()) {
+    if (at.gitDir !== realpathSync(entry) || at.commonDir !== at.gitDir) return stop("it is not in the folder .git of this repository");
+  } else {
+    // Only the main repository can write the file that points back, so this shows that the worktree belongs to it.
+    const back = kind.isFile() ? textOf(join(at.gitDir, "gitdir"))?.trim() : undefined;
+    const isLinked = back !== undefined && dirname(at.gitDir) === join(at.commonDir, "worktrees") && nearest(resolve(at.gitDir, back)) === entry;
+    if (!isLinked) return stop(".git is not a folder and not the file of a linked worktree");
+  }
+  if (lstatSync(config, { throwIfNoEntry: false })?.isFile() !== true) return stop("it is not a normal file");
+  return config;
 }
 
 /** The path, or its first parent that exists. */
