@@ -1,4 +1,4 @@
-// @req VER-4, ORG-1
+// @req VER-4, VER-13, ORG-1
 import { z } from "zod";
 import { zCommit, zCount, zId, zSha256, zText, zTimestamp, zVersion1 } from "./common.ts";
 
@@ -14,6 +14,13 @@ export const zEvidenceItem = z.strictObject({
   content_hash: zSha256,
   size_bytes: zCount,
   media_type: zText,
+  /**
+   * `harness`: no code of the candidate commit operated in the process and the container that made the result.
+   * `candidate`: all other cases, for example a unit test that imports the changed code.
+   */
+  origin: z.enum(["harness", "candidate"]),
+  /** `host`: the commit was executed with no container (VER-14). */
+  environment: z.enum(["container", "host"]),
   /** The position of the acceptance criterion in the task, if this item is a proof. */
   criterion: zCount.optional(),
   created_at: zTimestamp,

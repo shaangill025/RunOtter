@@ -176,6 +176,15 @@ describe("evidence, manifest, configuration, and decision", () => {
     expect(isStale(e, e.candidate_sha)).toBe(false);
     expect(isStale(e, commit("new"))).toBe(true);
   });
+  it("VER-13 VER-4 evidence states its origin and its environment, and has no default for them", () => {
+    const e = makeEvidence("0042");
+    for (const origin of ["harness", "candidate"]) for (const environment of ["container", "host"])
+      expect(zEvidenceItem.parse({ ...e, origin, environment })).toMatchObject({ origin, environment });
+    for (const key of ["origin", "environment"]) {
+      expect(zEvidenceItem.safeParse(Object.fromEntries(Object.entries(e).filter(([k]) => k !== key))).success).toBe(false);
+      expect(zEvidenceItem.safeParse({ ...e, [key]: "unknown" }).success).toBe(false);
+    }
+  });
   it("ORG-1 an evidence record names its organization, team, and run", () => {
     for (const key of ["org_id", "team_id", "run_id", "scope"])
       expect(zEvidenceItem.safeParse(Object.fromEntries(Object.entries(makeEvidence("0042")).filter(([k]) => k !== key))).success).toBe(false);

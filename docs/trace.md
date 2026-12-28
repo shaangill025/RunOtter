@@ -6,7 +6,7 @@ An ID in this table has its **contract part** in the code: a type, a validator, 
 that the contract suite examines on a fake. It does not state that the runtime behaviour exists.
 Production behaviour starts at the milestone that SPEC.md gives.
 
-Implemented IDs: 90
+Implemented IDs: 91
 
 | ID | Code | Tests |
 | --- | --- | --- |
@@ -47,9 +47,10 @@ Implemented IDs: 90
 | RUN-33 | `packages/contracts/src/run/chain.ts` | `packages/contracts/test/run/chain.test.ts: RUN-33 the parent is the newest run in pr_open, also after a child that failed`<br>`packages/contracts/test/run/chain.test.ts: RUN-33 the branch goes back to the start commit after a child that failed or stopped` |
 | RUN-34 | `packages/contracts/src/run/transitions.ts` | `packages/contracts/test/run/transitions.test.ts: RUN-34 POL-21 tier` |
 | RUN-35 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: RUN-35 the first event has the full start data`<br>`packages/contracts/test/schemas/events.test.ts: RUN-35 only the cause limit_reached names a limit, and it must name one` |
-| VER-4 | `packages/contracts/src/ports/evidence.ts`<br>`packages/contracts/src/schemas/evidence.ts` | `packages/contracts/test/schemas/formats.test.ts: VER-4 evidence has the candidate commit and a content hash, and is stale for a different commit`<br>`packages/contracts/testing/suites/evidence.ts: VER-4 refuses an item with no full candidate commit, and a second item with the same ID` |
+| VER-4 | `packages/contracts/src/ports/evidence.ts`<br>`packages/contracts/src/schemas/evidence.ts` | `packages/contracts/test/schemas/formats.test.ts: VER-4 evidence has the candidate commit and a content hash, and is stale for a different commit`<br>`packages/contracts/test/schemas/formats.test.ts: VER-13 VER-4 evidence states its origin and its environment, and has no default for them`<br>`packages/contracts/testing/suites/evidence.ts: VER-4 refuses an item with no full candidate commit, and a second item with the same ID` |
 | VER-7 | `packages/contracts/src/ports/evidence.ts` | `packages/contracts/testing/suites/evidence.ts: VER-7 calculates the hash of the content, and gives back the same bytes` |
 | VER-11 | `packages/contracts/src/ports/evidence.ts` | `packages/contracts/testing/suites/evidence.ts: VER-11 a different run or organization cannot read an item, also with the correct ID`<br>`packages/contracts/testing/suites/evidence.ts: VER-11 removes old items, but keeps a file that a newer item uses` |
+| VER-13 | `packages/contracts/src/schemas/evidence.ts` | `packages/contracts/test/schemas/formats.test.ts: VER-13 VER-4 evidence states its origin and its environment, and has no default for them`<br>`packages/contracts/testing/suites/evidence.ts: VER-13 keeps the origin and the environment as the caller stated them, and refuses an item without them` |
 | ENG-2 | `packages/contracts/src/engine/assurance.ts` | `packages/contracts/test/engine/assurance.test.ts: ASR-10 ENG-2 level for each combination of effective capabilities and profile controls` |
 | ENG-10 | `packages/contracts/src/engine/adapter.ts` | `packages/contracts/test/engine/adapter.test.ts: ENG-10 a delivery agrees with its phase` |
 | ENG-11 | `packages/contracts/src/engine/adapter.ts` | `packages/contracts/test/engine/adapter.test.ts: ENG-11 resumes only with a verified capability and existing session state` |
