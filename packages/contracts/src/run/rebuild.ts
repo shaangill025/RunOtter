@@ -1,4 +1,4 @@
-// @req EVT-8, EVT-9, EVT-10, EVT-11, RUN-18, RUN-19
+// @req EVT-8, EVT-9, EVT-10, EVT-11, EVT-12, GW-9, RUN-18, RUN-19, RUN-36
 import type { Sha256 } from "../formats/canonical.ts";
 import { type MicroUsd, ZERO, addMoney, fromStored, subtractMoney } from "../formats/money.ts";
 import type { PendingDecision } from "../schemas/decision.ts";
@@ -36,9 +36,14 @@ export interface RunSnapshot {
   readonly resolved_decision_ids: ReadonlySet<string>;
   readonly counters: { readonly plan_revisions: number; readonly repair_cycles: number; readonly questions: number };
   readonly candidate_commit?: string;
+  /** The results of the current verification cycle, by check ID. A new `checking` after a session starts an empty list. */
+  readonly checks: ReadonlyMap<string, "passed" | "failed">;
+  /** Present after `publication.completed`, also if a crash prevented the change to `pr_open`. */
   readonly pr_id?: string;
   readonly open_reservations: ReadonlyMap<string, MicroUsd>;
   readonly settled_cost: MicroUsd;
+  /** The settlements that a reconciliation can still correct: the event ID and the settled amount (GW-9). */
+  readonly uncertain_settlements: ReadonlyMap<string, MicroUsd>;
   readonly finalized: boolean;
   readonly last_seq: number;
 }
@@ -51,6 +56,13 @@ type Draft = { -readonly [K in keyof RunSnapshot]: RunSnapshot[K] } & {
   planIsNew: boolean;
   newestPlanHash?: Sha256;
   invalidated: boolean;
+  /** A reference names an event or a reservation by its ID, so no ID can have two meanings in one run. */
+  readonly eventIds: Set<string>;
+  /** `candidate.created` occurred in the current session. */
+  candidateIsNew: boolean;
+  /** The candidate commits that a person denied (RUN-29), with the decision. */
+  readonly denied: Map<string, string>;
+  readonly reservationIds: Set<string>;
 };
 
 const AFTER_END: ReadonlySet<EventType> = new Set<EventType>([
@@ -86,7 +98,7 @@ export function rebuildRun(stored: readonly unknown[]): RunSnapshot {
     run.last_seq = position;
   }
   if (run === undefined) throw new ReplayError(0, "a run needs at least one event");
-  const { planAnswer, resolved, planIsNew, newestPlanHash, invalidated, ...snapshot } = run;
+  const { planAnswer, resolved, planIsNew, newestPlanHash, invalidated, eventIds, reservationIds, candidateIsNew, denied, ...snapshot } = run;
   return snapshot;
 }
 
@@ -99,20 +111,32 @@ function start({ envelope, payload }: RunEvent): Draft | undefined {
     org_id: envelope.org_id, team_id: envelope.team_id, run_id: envelope.run_id, state: "created", init,
     task: init.task, task_hash: init.task_hash, plans: [], resolved_decision_ids: new Set(),
     counters: { plan_revisions: 0, repair_cycles: 0, questions: 0 },
-    open_reservations: new Map(), settled_cost: ZERO, finalized: false, last_seq: 1,
-    planIsNew: false, invalidated: false,
+    checks: new Map(), open_reservations: new Map(), settled_cost: ZERO, uncertain_settlements: new Map(), finalized: false, last_seq: 1,
+    planIsNew: false, invalidated: false, eventIds: new Set([envelope.id]), reservationIds: new Set(), candidateIsNew: false, denied: new Map(),
   };
 }
 
 function checkEnvelope(run: Draft, { envelope }: RunEvent, refuse: Refuse): void {
   if (envelope.run_id !== run.run_id || envelope.org_id !== run.org_id || envelope.team_id !== run.team_id)
     refuse("it belongs to a different run");
+  if (run.eventIds.has(envelope.id)) refuse("the event ID was used before");
+  run.eventIds.add(envelope.id);
   if (envelope.type !== "config.recorded" && envelope.config_hash !== run.config?.hash)
     refuse("config_hash does not agree with config.recorded");
   if (run.finalized && !AFTER_FINALIZED.has(envelope.type)) refuse(`${envelope.type} is not permitted after run.finalized`);
   if (!run.finalized && envelope.type === "outcome") refuse("an outcome needs a finalized run");
   if (!run.finalized && isEndState(run.state) && !AFTER_END.has(envelope.type) && envelope.type !== "budget.reconciled")
     refuse(`${envelope.type} is not permitted in the end state ${run.state}`);
+}
+
+/** Why the current candidate commit cannot be published. The order of the events is checks, publication, `pr_open` (RUN-36). */
+function publicationBlocker(run: Draft): string | undefined {
+  if (run.approved_plan_id === undefined) return "no plan is approved";
+  if (run.candidate_commit === undefined) return "there is no candidate commit";
+  if (run.denied.has(run.candidate_commit)) return "a person denied this candidate commit";
+  if (run.checks.size === 0) return "no check has a result for this candidate commit";
+  const failed = [...run.checks].find(([, result]) => result === "failed");
+  return failed === undefined ? undefined : `the check ${failed[0]} failed`;
 }
 
 function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse): void {
@@ -154,6 +178,7 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
     }
   } else if (is(event, "plan.invalidated")) {
     if (run.approved_plan_id !== event.payload.plan_id) refuse("the plan is not approved");
+    if (run.pr_id !== undefined) refuse("the commit is already published");
     needPlan(event.payload.plan_id, event.payload.plan_hash, run.newestPlanHash);
     if (event.payload.cause === "task_changed" ? event.payload.task_hash !== run.task_hash || run.resolved === undefined : run.state !== "checking")
       refuse("the cause does not agree with the state of the run");
@@ -162,6 +187,7 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
     run.counters = { ...run.counters, plan_revisions: run.counters.plan_revisions + 1 };
   } else if (is(event, "decision.requested")) {
     const { decision } = event.payload;
+    if (run.pr_id !== undefined) refuse("the commit is already published");
     if (run.pending !== undefined || run.resolved !== undefined) refuse("a decision already waits");
     if (decision.from_state !== run.state || decision.run_id !== run.run_id) refuse("the decision is for a different state or run");
     if (run.resolved_decision_ids.has(decision.id)) refuse("the decision ID was used before");
@@ -176,17 +202,39 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
       run.task = resolution.task;
       run.task_hash = resolution.task_hash;
     }
+    if (resolution.kind === "verification" && resolution.result === "deny" && run.candidate_commit !== undefined)
+      run.denied.set(run.candidate_commit, resolution.decision_id);
     run.resolved = { decision: pending, resolution };
     run.resolved_decision_ids = new Set([...run.resolved_decision_ids, pending.id]);
     delete run.pending;
   } else if (is(event, "candidate.created")) {
-    if (run.state !== "running" && run.state !== "repairing" && run.state !== "checking") refuse("no candidate is possible in this state");
+    // Not in `checking`: the results of the checks are for one commit (VER-4).
+    if (run.state !== "running" && run.state !== "repairing") refuse("no candidate is possible in this state");
     run.candidate_commit = event.payload.candidate_sha;
+    run.candidateIsNew = true;
+  } else if (is(event, "check.result")) {
+    const { check_id, candidate_sha, result, source } = event.payload;
+    if (run.state !== "checking" || run.pr_id !== undefined) refuse("a check result is only possible in checking, before the publication");
+    if (candidate_sha !== run.candidate_commit) refuse("the check result is for a different commit");
+    if (run.checks.has(check_id)) refuse(`the check ${check_id} already has a result in this cycle`);
+    if (source.type === "person" && run.denied.get(candidate_sha) !== source.decision_id) refuse("the person did not deny this commit with this decision");
+    run.checks = new Map(run.checks).set(check_id, result);
+  } else if (is(event, "evidence.added")) {
+    const { evidence } = event.payload;
+    if (evidence.run_id !== run.run_id || evidence.org_id !== run.org_id || evidence.team_id !== run.team_id) refuse("the evidence is for a different run");
+    if (evidence.candidate_sha !== run.candidate_commit) refuse("the evidence is for a different commit");
+  } else if (is(event, "review.comment")) {
+    if (run.state !== "pr_open" || event.payload.pr_id !== run.pr_id) refuse("the comment is not for the open PR of this run");
   } else if (is(event, "publication.completed")) {
+    if (run.state !== "checking") refuse("a publication is only possible in checking");
+    if (run.pr_id !== undefined) refuse("a run publishes one time");
+    const blocker = publicationBlocker(run);
+    if (blocker !== undefined) refuse(blocker);
     if (event.payload.candidate_sha !== run.candidate_commit) refuse("the published commit is not the candidate commit");
     run.pr_id = event.payload.pr_id;
   } else if (is(event, "budget.reserved")) {
-    if (run.open_reservations.has(event.payload.reservation_id)) refuse("the reservation is already open");
+    if (run.reservationIds.has(event.payload.reservation_id)) refuse("the reservation ID was used before");
+    run.reservationIds.add(event.payload.reservation_id);
     run.open_reservations = new Map(run.open_reservations).set(event.payload.reservation_id, fromStored(event.payload.amount_microusd));
   } else if (is(event, "budget.settled") || is(event, "budget.released")) {
     const { reservation_id } = event.payload;
@@ -196,12 +244,25 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
     // A cost above the reservation is possible only if the reservation was wrong. The log must still show it (GW-9).
     if (amount <= reserved ? addMoney(amount, released) !== reserved : released !== ZERO || is(event, "budget.released"))
       refuse("the amounts do not agree with the reservation");
-    if (is(event, "budget.settled")) run.settled_cost = addMoney(run.settled_cost, amount);
+    if (is(event, "budget.settled")) {
+      if (!event.payload.certain) {
+        if (amount !== reserved) refuse("an uncertain settlement is the full reservation");
+        run.uncertain_settlements = new Map(run.uncertain_settlements).set(event.envelope.id, amount);
+      }
+      run.settled_cost = addMoney(run.settled_cost, amount);
+    }
     const open = new Map(run.open_reservations);
     open.delete(reservation_id);
     run.open_reservations = open;
   } else if (is(event, "budget.reconciled")) {
+    const { settled_event_id } = event.payload;
+    const settled =
+      run.uncertain_settlements.get(settled_event_id) ?? refuse("it does not name an uncertain settlement of this run that is still open");
     const difference = BigInt(event.payload.difference_microusd);
+    if (settled + difference < 0n) refuse("the corrected cost is below zero");
+    const uncertain = new Map(run.uncertain_settlements);
+    uncertain.delete(settled_event_id);
+    run.uncertain_settlements = uncertain;
     const size = fromStored((difference < 0n ? -difference : difference).toString());
     run.settled_cost = difference < 0n ? subtractMoney(run.settled_cost, size) : addMoney(run.settled_cost, size);
   } else if (is(event, "outcome")) {
@@ -229,7 +290,13 @@ function applyState(run: Draft, payload: Extract<RunEvent, { envelope: { type: "
   if (cause === "plan_approved" && run.planAnswer !== "approved") refuse("the plan is not approved");
   if (cause === "plan_refused" && run.planAnswer !== "refused") refuse("the plan is not refused");
   if (cause === "plan_revision_requested" && run.planAnswer !== "revision") refuse("no revision was requested");
-  if (cause === "session_ended" && run.candidate_commit === undefined) refuse("there is no candidate commit");
+  if (cause === "session_ended" && !run.candidateIsNew) refuse("the session has no candidate commit");
+  if (cause === "checks_passed") {
+    const blocker = publicationBlocker(run);
+    if (blocker !== undefined) refuse(blocker);
+    if (run.pr_id === undefined) refuse("publication.completed is necessary before pr_open");
+  } else if (from === "checking" && run.pr_id !== undefined && !isEndState(to)) refuse("the commit is already published");
+  if (cause === "checks_failed" && ![...run.checks.values()].includes("failed")) refuse("no check failed");
   if (cause === "decision_requested" && run.pending === undefined) refuse("there is no pending decision");
   if (from === "awaiting_decision" && (cause === "decision_resolved" || cause === "decision_expired" || cause === "approval_invalid")) {
     if (run.resolved === undefined) return refuse("the decision is not resolved");
@@ -239,6 +306,12 @@ function applyState(run: Draft, payload: Extract<RunEvent, { envelope: { type: "
   }
   if (from === "checking" && cause === "approval_invalid" && !run.invalidated) refuse("plan.invalidated is necessary first");
   if (cause === "checks_failed") run.counters = { ...run.counters, repair_cycles: run.counters.repair_cycles + 1 };
+
+  if (cause === "session_ended") {
+    run.checks = new Map();
+    run.candidateIsNew = false;
+  }
+  if (cause === "plan_approved" || cause === "checks_failed") run.candidateIsNew = false;
 
   run.state = to;
   if (to === "awaiting_plan_approval") run.planIsNew = false;
