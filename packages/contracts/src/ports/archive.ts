@@ -20,6 +20,6 @@ export interface WorkspaceCopy {
   readonly archive: Archive;
   /** Empty places for protected paths that the commit does not have. A list of the changed files leaves them out. */
   readonly placeholder_paths: readonly string[];
-  /** Paths that are empty in the container, with each path below them. The candidate commit keeps the entry of the start commit. */
+  /** Paths that are empty in the container, with each path below them. The next candidate commit keeps the entry of the current one (at first, of the start commit). */
   readonly masked_paths: readonly string[];
 }

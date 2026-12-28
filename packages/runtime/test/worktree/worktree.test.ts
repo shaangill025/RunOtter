@@ -203,7 +203,38 @@ describe("ignore rules, empty places, and masks", () => {
     expect((await succeeded(r.candidate(copy))).changed_paths).toEqual([".travis.yml", "a.txt"]);
   });
 
-  it("SBX-10 a masked path keeps the entry of the start commit, also a file with ignore rules", async () => {
+  it("SBX-10 a masked path keeps the entry of the current candidate commit over three sessions, and the branch can go back between them", async () => {
+    const repo = new SampleRepo(), start = repo.commit({ "changed.env": "start", "removed.env": "start", "dir/deep/old": "start", "same.env": "start", a: "1" });
+    const r = await prepared(repo, start), masked_paths = ["changed.env", "removed.env", "made.env", "same.env", "dir"];
+    const state = async (sha: string) => {
+      const out: Record<string, string> = {};
+      for (const p of await paths(r, sha)) out[p] = await textAt(r, sha, p);
+      return out;
+    };
+    // Session 1 has no mask. The agent changes, makes, and removes paths.
+    const made = [file("changed.env", "v1"), file("made.env", "v1", true), file("same.env", "start"), file("dir/deep/new", "v1")];
+    const one = await succeeded(r.candidate(archiveOf([...made, file("a", "1")])));
+    const hidden = { "changed.env": "v1", "made.env": "v1", "same.env": "start", "dir/deep/new": "v1" };
+    // In the sessions 2 and 3, the container shows empty places. A removed path can have one too.
+    const empty = [...masked_paths.slice(0, 4).map((p) => file(p)), file("dir/deep/new"), file("dir/deep/old")];
+    const session = async (a: string, current_sha: string) => succeeded(r.candidate({ archive: archiveOf([...empty, file("a", a)]), placeholder_paths: [], masked_paths }, { current_sha }));
+    const two = await session("2", one.candidate_sha);
+    expect(await state(two.candidate_sha)).toEqual({ ...hidden, a: "2" });
+    expect(two.changed_paths).toEqual(["a", "changed.env", "dir/deep/new", "dir/deep/old", "made.env", "removed.env"]);
+    expect((await r.run.git.entries(two.candidate_sha)).get("made.env")?.mode).toBe("100755");
+    expect((await session("2", two.candidate_sha)).candidate_sha).toBe(two.candidate_sha);
+    const three = await session("3", two.candidate_sha);
+    expect(await state(three.candidate_sha)).toEqual({ ...hidden, a: "3" });
+
+    // The log contains only the first commit: the repeated session gives the same commit.
+    await r.run.resetBranch(one.candidate_sha);
+    expect((await session("2", one.candidate_sha)).candidate_sha).toBe(two.candidate_sha);
+    // The log contains no candidate commit: the entries of the start commit apply again.
+    await r.run.resetBranch(start);
+    expect(await state((await session("2", start)).candidate_sha)).toEqual({ "changed.env": "start", "removed.env": "start", "same.env": "start", "dir/deep/old": "start", a: "2" });
+  });
+
+  it("SBX-10 in the first session, a masked path keeps the entry of the start commit, also a file with ignore rules", async () => {
     const r = await sample();
     const copy = { archive: await changed(r, [file(".env"), file("src/b.ts"), file(".gitignore"), file("new.pem"), file("x.log")]), placeholder_paths: [], masked_paths: [".env", "src", ".gitignore", "new.pem"] };
     expect(await succeeded(r.candidate(copy))).toMatchObject({ candidate_sha: r.start, changed_paths: [], changed_ignore_files: [] });
