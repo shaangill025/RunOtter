@@ -175,8 +175,8 @@ Requirements: SBX-1 to SBX-8, POL-16, RUN-5.
 3. The proxy resolves the name itself. It refuses the request if one of the addresses is private, local, link-local, multicast, or a metadata address, for example `169.254.169.254` or `fd00:ec2::254`. It connects to the address that it examined, so a second DNS answer has no effect.
 4. The TLS server name must be the same as the `CONNECT` host. A connection with no server name, or with an encrypted name that hides it, is refused.
 5. The sidecar has limits for connections, time, and bytes. It reports the host, the decision, and the byte counts. It does not read the content.
-6. The allowlist is `network.hosts` of the policy snapshot, with exact names only. The proxy cannot ask a person, so an `allow` rule for `net.fetch` does not open it. A `deny` or `ask` rule for `net.fetch` removes the host. The hosts of Git services are refused for each container, also for the verification (I5).
-7. The allowlist can only become smaller during the run. A revocation (POL-17) uses `setNetwork` with a list that does not contain the host.
+6. The allowlist is `network.hosts` of the policy snapshot, with exact names only. The proxy cannot ask a person, so an `allow` rule for `net.fetch` does not open it. A `deny` or `ask` rule for `net.fetch` removes the host. The proxy refuses the hosts of Git services with the shared function `isGitServiceHost`, for each container, also for the verification (I5). Its list is not complete: a Git service with a different name is refused only if the policy does not name it.
+7. The allowlist can only become smaller during the run. For a revocation (POL-17), the run control calls `setNetwork` of an operating session with a list that does not contain the host. It stops an operating verification and starts it again (WP 2, step 9). A new container gets the revocations as an input, so it does not open the host again.
 
 ### Question channel
 
@@ -196,12 +196,12 @@ Requirements: VER-1, VER-3, VER-6, VER-10, VER-12, VER-13, RUN-7, RUN-8, RUN-9, 
    **Masks:** each file that `BASELINE_READ_EXCLUSIONS` excludes is an empty file in the copy, and `.harness/tasks/` is empty. If not, a test of the candidate could print `.env` or a verifier, and the repair input would give it to the agent. A check that needs such a file fails. This includes `.npmrc`, so `setup` sees an empty one. The report names each masked path (X17).
    **One exception:** a file that is excluded only because of a finding that a person permitted (I14) is not masked here. It is usually a test file, and an empty one would make the checks fail. It stays masked for the agent. If a pattern also excludes the file, it is masked in both.
    It mounts no folder of the host. It has a different network and a different sidecar than the agent.
-4. For `setup`, the network is open only to `network.hosts`. Before the first check, `setNetwork` gets `network.check_hosts` (VER-3). The default is an empty list (X6). Because a list can only become smaller, each check host must also be in `network.hosts`.
+4. For `setup`, the network is open only to `network.hosts`. Before the first check, `setNetwork` gets `network.check_hosts` (VER-3). The default is an empty list (X6). Because a list can only become smaller, the compilation removes each check host that is not in `network.hosts`. The policy stays valid.
 5. Each command is a separate `exec`. After it, the harness records the end, the time, and the output hash from its side. Then it ends all remaining processes. If they do not stop, the container starts again.
 6. Each result of a container in M2 has the origin `candidate` (VER-13). The host controls of step 2 have the origin `harness`.
 7. The container stops. Only then does the harness copy the named output files. It reads the archive as data: no links, no devices, no absolute paths, no `..`, and limits for size and count (VER-12, SEC-3).
 8. The harness calculates each hash, hides secrets, and writes to the evidence store. It then writes one `check.result` for each check (RUN-36).
-9. The harness removes the container. A new commit starts at step 1, and earlier evidence is stale (VER-4). After a crash, a new container does `setup` again, and then only the checks with no result in the log.
+9. The harness removes the container. A new commit starts at step 1, and earlier evidence is stale (VER-4). After a crash, or after a revocation stopped the verification, a new container does `setup` again, and then only the checks with no result in the log. A check that the abort signal stopped gives no result: it is not a failed check. If all results exist, `verify` starts no container and gives only the masked paths again.
 
 **Red-green proof (RUN-14).** The harness uses two new containers: one with the target commit plus the test file of the candidate commit, and one with the candidate commit. The test file must have the same hash in both. The first must end with `assertion-failed` and the second with `passed`. A build error, an import error, a time limit, no report, or an unknown report gives no proof. The origin is always `candidate`, because the test executes code of the commit. The PR must say this.
 
@@ -282,7 +282,7 @@ Requirements: SEC-6, RUN-10, GIT-3.
 1. It asks the gate for `git.push` and `pr.open`, as in foundation F7.
 2. The owner, the repository, and the branch come from the run record. They never come from the worktree, from the agent, or from a git configuration.
 3. It reads the remote branch. If the branch has the candidate SHA, the push is complete. If it has an unexpected SHA, the run stops. It never forces a push.
-4. It pushes from the private git folder, only through HTTPS. The token is not in the arguments, the address, the log, or a container. The caller can give a file with a CA certificate for the push and for the requests to the Git host. Only the acceptance test uses it, for the local Git host. The file never comes from the repository. No option permits plain `http` or turns off the examination of the certificate.
+4. It pushes from the private git folder, only through HTTPS. The token is not in the arguments, the address, the log, or a container. The code that makes the implementation can give it a different address and a file with a CA certificate, one time. The implementation uses them for its requests and for the push. Only the program of the acceptance test does this. `harness run` gives neither, and no option, variable, configuration file, or repository can give them. Nothing permits plain `http` or turns off the examination of the certificate.
 5. It looks for an open PR of this branch before it makes one, because a crash can occur after the first request (RUN-12).
 6. The PR contains the items of RUN-10, and a table with each criterion, its proof, the result, the origin, the environment, and the hash. The evidence store is local, so the PR must say that a reader cannot open it. The explanation of the agent is in its own part, with a label, a size limit, hidden secrets, and no active mention.
 7. The run control appends `publication.completed` and the change to `pr_open` in one append.
@@ -291,7 +291,7 @@ Requirements: SEC-6, RUN-10, GIT-3.
 
 ## Work package 5: M2 acceptance test
 
-One command makes a sample repository with a known bug, starts all parts, and shows each condition of SPEC.md section 11. The provider and the Git host are local programs. The containers are real.
+One command makes a sample repository with a known bug, starts all parts, and shows each condition of SPEC.md section 11. The provider and the Git host are local programs. The containers are real. The test has its own small program that calls the same function as `harness run`, and gives the address and the CA file of the local Git host.
 
 | Condition of SPEC.md | How the test shows it |
 | --- | --- |
@@ -300,7 +300,7 @@ One command makes a sample repository with a known bug, starts all parts, and sh
 | Replaced `.git`, nested repository, `.GIT` | The scripted provider makes each one with `bash`. No marker file exists on the host. The foundation part owns the control, and this test uses it |
 | A commit that writes its own proof | The first candidate commit prints a false success, writes false report files, tries to change the result, and stops with code 0. The recorded data comes from outside, and the origin is `candidate` |
 | One repair cycle | The first commit fails a check. The second commit passes. The log contains exactly one repair |
-| The run continues after a stop | The test stops the harness process in `running`, in `checking`, and between the push and `pr_open`, and then uses `harness run --continue` (foundation F6). The end state is the same, with one branch, one PR, and one settlement for each reservation |
+| The run continues after a stop | The test stops the harness process in `running`, in `checking`, and between the push and `pr_open`, and then continues the run with the same function as `harness run --continue` (foundation F6). The end state is the same, with one branch, one PR, and one settlement for each reservation |
 | `harness policy test` | The command operates in the sample repository |
 
 **Supervised test (I17).** The same task with one real model for each format, and one private repository. It needs a separate approval for the cost, the model names, the token, and the repository. It also compares the reported input tokens with the upper limit of I10.
@@ -443,6 +443,7 @@ The contract suites operate on the fake and on the real implementation. Tests th
 - **New container:** two commits have two container IDs. A file of the first is not in the second.
 - **Network:** `setup` can reach the permitted registry. The first check cannot, also through a process that started in `setup`.
 - **Red-green:** each value of `TestEnd` on each side. Only `assertion-failed` and then `passed` is a proof. A test that always fails, a test with a different hash, and a report with invalid data give no proof.
+- **Stop by a revocation:** the signal stops a check that operates. It has no result, the earlier results stay, and the next `verify` operates only the other checks, with no connection to the removed host. With all results in the log, no container starts.
 - **Repair input:** output of a passed check, of an earlier SHA, and of an evaluation verifier never comes to the agent.
 
 ### Gateway
