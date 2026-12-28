@@ -18,7 +18,7 @@ A run repairs a known bug in a sample repository and opens a PR with evidence:
 - Each model call has a reservation before it is sent. Parallel calls cannot go above a limit.
 - Only the orchestrator, outside the container, pushes the branch and opens the PR.
 
-**Not in this part:** the subjects of the foundation plan (SBX-9, SBX-10, the event log, the gate, the run controller, `harness stop`, `harness inbox`), Claude Code and Codex (M3), child runs (M3), Git host settings (VER-9, M3), the assurance level of a run (M3), containers for drivers with the origin `harness` (VER-13, later), the three kinds of material of CTX-7 (with the adapters, M3), repo map (M4), Postgres and a redaction implementation (M5), context builder (M6), Windows, other model providers, other Git hosts, a Docker replacement, and a container mode for `harness repo verify`.
+**Not in this part:** the subjects of the foundation plan (SBX-9, SBX-10, the event log, the gate, the run controller, `harness stop`, `harness inbox`), Claude Code and Codex (M3), child runs (M3), Git host settings (VER-9, M3), the assurance level of a run (M3), containers for drivers with the origin `harness` (VER-13, later), repo map (M4), Postgres and a redaction implementation (M5), context builder (M6), Windows, other model providers, other Git hosts, a Docker replacement, and a container mode for `harness repo verify`.
 
 ## Decisions
 
@@ -81,7 +81,7 @@ The dependency rules of `docs/architecture.md` do not change. The table of `scri
 | `contracts` (extended) | None of the other packages | The port changes below, new schemas, contract suites, fakes | None |
 | `runtime/src/sandbox/` | `contracts` | Docker control, sidecar control, question channel | None |
 | `runtime/src/secret-scan/` | `contracts` | Start of gitleaks, reading of its report, exceptions | None. gitleaks is an external program |
-| `runtime/src/publication/` | `contracts`, `verification` | GitHub implementation of `GitHostPort`, PR text, facts of the PR | None (`fetch`) |
+| `runtime/src/publication/` | `contracts`, `verification` | GitHub implementation of `GitHostPort`, PR text, facts of the PR | None (`node:https`, because the CA file applies only to these requests) |
 | `runtime/images/` | None | Files of the sandbox image and the sidecar image | None in the packages. The base image has a locked digest |
 | `runtime/src/context/` | `contracts`, `verification` | Context manifest and organization repository, for each engine | None |
 | `verification/src/checks-file.ts` | `contracts` | Reader of `checks.yaml`, from `repo-harness` (I18) | `yaml`, which `repo-harness` uses now |
@@ -108,10 +108,10 @@ It has `create`, `exec`, `remove`, and `list`. `create` refuses a second contain
 | `exec` gives the start, the duration, and the kind of end from outside. Only a normal end has an exit code | VER-12, X4 |
 | `copyIn` operates only before the first start. It stores a link as a link and never follows it | VER-1, SBX-2 |
 | `copyOut` operates only after `stop`, and gives an archive as data with limits | VER-12 |
-| `setNetwork(open or closed)`. After `closed`, `open` is refused | VER-3 |
+| `setNetwork(hosts)`: the new list of permitted hosts. Each name must be in the list of now, so a list can only become smaller. A connection to a removed host closes. An empty list means no network | VER-3, POL-17 |
 | `endProcesses` stops all processes of the agent user. If one stays, the container starts again | A process of an earlier command can change the next result |
 | Masked paths: the container sees an empty file or folder | POL-22 |
-| `remove` stops the full container, not only the first process. It returns after no process can write to the worktree, and after it deleted its own placeholders (M-1). It can be repeated | SBX-10, RUN-13. In the engine experiment, a child process continued after its engine got `SIGKILL` |
+| `remove` stops the full container, not only the first process. It returns after no process can write to the worktree, and after it deleted its own placeholders (M-1). It can be repeated | SBX-10, RUN-13. In the preliminary results of the engine experiment, a child process continued after its engine got `SIGKILL` |
 | `list` gives only containers of this installation, also after a crash | Recovery |
 | An abort signal | RUN-13, RUN-19 |
 
@@ -160,7 +160,7 @@ Requirements: SBX-1 to SBX-8, POL-16, RUN-5.
 **M-1, protected paths.** The source of a read-only mount is inside the worktree, and the agent can write there. A mount has four weak points:
 
 - **A link as the source.** If `.github`, `.harness`, or `Jenkinsfile` is a link to `~/.ssh`, Docker can follow it and mount the folder of the host. The link can come from the repository, or from an earlier session before a repair or a recovery. **Rule:** before each `create`, no container of the run operates. The driver then examines each part of each mount source below the run folder, with `lstat`. A link, or an entry that is not a file or a folder, stops the run with its path as the cause. The driver also makes sure that the full real path is inside the run folder. This applies to protected paths and to masked paths.
-- **A path that does not exist,** for example `Jenkinsfile`. Docker needs a place for the mount, and this can make an empty file or folder in the worktree. The driver keeps the list of these placeholders in a label of the container. `remove` stops the container, deletes each placeholder that is still an empty file or an empty folder and not a link, and only then removes the container. After a crash, the label is still there. A placeholder with content stays, and the diff guard finds it. The file list of SBX-10 needs no exception.
+- **A path that does not exist,** for example `Jenkinsfile`. Docker needs a place for the mount, and this can make an empty file or folder in the worktree. The driver keeps the list of these placeholders in a label of the container. `remove` stops the container, deletes the placeholders, and only then removes the container. Before **each** deletion, the driver examines each part of the path below the run folder with `lstat`, not only the last part. If a part is a link, it deletes nothing at this path: the agent can replace a parent folder with a link to a folder of the host. It deletes only an empty file or an empty folder, and never a folder with its contents. No process can change the path between the examination and the deletion, because the container stopped. After a crash, the label is still there. A placeholder that was not deleted stays, and the diff guard finds it if it is in the commit. The file list of SBX-10 needs no exception.
 - **A folder above the protected path.** If the agent can rename `.github`, a new `.github/workflows` is not protected. **To test in step 0.**
 - **Different letters.** On the file system of macOS, `.HARNESS` can be the same folder as `.harness`, but the mount protects only one name. **To test in step 0.** If the write succeeds, use the alternative of I3.
 
@@ -176,7 +176,7 @@ Requirements: SBX-1 to SBX-8, POL-16, RUN-5.
 4. The TLS server name must be the same as the `CONNECT` host. A connection with no server name, or with an encrypted name that hides it, is refused.
 5. The sidecar has limits for connections, time, and bytes. It reports the host, the decision, and the byte counts. It does not read the content.
 6. The allowlist is `network.hosts` of the policy snapshot, with exact names only. The proxy cannot ask a person, so an `allow` rule for `net.fetch` does not open it. A `deny` or `ask` rule for `net.fetch` removes the host. The hosts of Git services are refused for each container, also for the verification (I5).
-7. The allowlist does not change during the run. A revocation (POL-17) closes connections and can only remove a host.
+7. The allowlist can only become smaller during the run. A revocation (POL-17) uses `setNetwork` with a list that does not contain the host.
 
 ### Question channel
 
@@ -191,12 +191,12 @@ Requirements: SBX-1 to SBX-8, POL-16, RUN-5.
 Requirements: VER-1, VER-3, VER-6, VER-10, VER-12, VER-13, RUN-7, RUN-8, RUN-9, RUN-14, RUN-18.
 
 1. The engine stops. The runtime removes the implementation container (`remove`). A repair starts with a new one. Then the foundation part makes the candidate commit (RUN-7, SBX-10).
-2. The host controls operate with no code of the commit, in this order. (a) A path outside the affected modules writes `plan.invalidated`, and the run goes to `planning` (RUN-18). (b) A protected path fails the run (RUN-8, X11). (c) A deleted or empty test (RUN-8) or an item of the list of VER-6 makes a `verification` decision for a person. A name collision fails the run, as a protected path. The function `inspect` of `guard.ts` finds (b), (c), and collisions already. `VerificationPort.inspect` gives the result, and the run control writes the event. No container starts before these controls are complete.
+2. The host controls operate with no code of the commit, in this order. (a) A protected path (RUN-8, X11) or a name collision fails the run. (b) A path outside the affected modules writes `plan.invalidated`, and the run goes to `planning` (RUN-18). (c) A deleted or empty test (RUN-8) or an item of the list of VER-6 makes a `verification` decision for a person. The first condition that applies gives the result, so a change to `.github/workflows` outside the plan fails the run and does not go to `planning`. The function `inspect` of `guard.ts` finds (a) and (c) already. `VerificationPort.inspect` gives the result, and the run control writes the event. No container starts before these controls are complete.
 3. The runtime makes a **new** container for this commit (VER-1). It copies in the clean checkout, with each link stored as a link. The verify scripts of the target commit go to a separate folder outside the checkout, so a link in the checkout cannot change their place.
    **Masks:** each file that `BASELINE_READ_EXCLUSIONS` excludes is an empty file in the copy, and `.harness/tasks/` is empty. If not, a test of the candidate could print `.env` or a verifier, and the repair input would give it to the agent. A check that needs such a file fails. This includes `.npmrc`, so `setup` sees an empty one. The report names each masked path (X17).
    **One exception:** a file that is excluded only because of a finding that a person permitted (I14) is not masked here. It is usually a test file, and an empty one would make the checks fail. It stays masked for the agent. If a pattern also excludes the file, it is masked in both.
    It mounts no folder of the host. It has a different network and a different sidecar than the agent.
-4. For `setup`, the network is open only to `network.hosts`. Then `setNetwork(closed)` applies before the first check (VER-3). After that, only `network.check_hosts` can be used, and the default is none (X6).
+4. For `setup`, the network is open only to `network.hosts`. Before the first check, `setNetwork` gets `network.check_hosts` (VER-3). The default is an empty list (X6). Because a list can only become smaller, each check host must also be in `network.hosts`.
 5. Each command is a separate `exec`. After it, the harness records the end, the time, and the output hash from its side. Then it ends all remaining processes. If they do not stop, the container starts again.
 6. Each result of a container in M2 has the origin `candidate` (VER-13). The host controls of step 2 have the origin `harness`.
 7. The container stops. Only then does the harness copy the named output files. It reads the archive as data: no links, no devices, no absolute paths, no `..`, and limits for size and count (VER-12, SEC-3).
@@ -219,7 +219,7 @@ Requirements: GW-1 to GW-11, CTX-3 to CTX-5, CTX-8.
 
 1. The server finds the run by the run key. A key is random, has a short life, applies to one run, and is stored only as a hash (GW-2).
 2. When the run opened, the gateway settled or released each reservation from before a crash (GW-10). It did this one time, while the process had the lock of the run. Thus it never closes a call that operates now.
-3. It examines the request with a strict schema. If the request has no maximum output, the gateway adds the maximum of the alias, before the reservation, and sends it to the provider (GW-11). In the engine experiment, Codex sent none. It refuses an unknown field, a maximum above the one of the alias, a model that is not a permitted alias (GW-6, GW-8), a tool on the server side that the policy does not name (GW-5), automatic use of a different model, a different service level or region than the alias, and a cache time with no price. For the OpenAI format, `store` must be false.
+3. It examines the request with a strict schema. If the request has no maximum output, the gateway adds the maximum of the alias, before the reservation, and sends it to the provider (GW-11). In the preliminary results of the engine experiment, Codex sent none. It refuses an unknown field, a maximum above the one of the alias, a model that is not a permitted alias (GW-6, GW-8), a tool on the server side that the policy does not name (GW-5), automatic use of a different model, a different service level or region than the alias, and a cache time with no price. For the OpenAI format, `store` must be false.
 4. It applies the redaction hook (GW-7), and then calculates the maximum cost of the **changed** request.
 5. One SQLite transaction with an immediate write lock compares the run limit and the daily limit with all open and settled amounts, and writes the reservation with the state `reserved` (GW-3).
 6. It appends `budget.reserved` to the log. Then a second transaction changes the state from `reserved` to `sending`. If the append is refused, or if a different process ended the reservation, the call is not sent. **Nothing is sent before the state is `sending`.**
@@ -261,7 +261,8 @@ Requirements: GW-1 to GW-11, CTX-3 to CTX-5, CTX-8.
 4. **Incomplete calls.** A tool call operates only after the complete response, with valid arguments. A stopped stream starts no tool.
 5. **Compaction (CTX-4).** A fixed rule, with no model call. The goal, the criteria, and the approved plan stay word for word, because the loop makes them again from the log. The rule first makes the oldest tool results shorter, then removes the oldest complete pairs of call and result. If the required parts alone are too large, the run fails with a clear cause. Compaction by the provider is off.
 6. **Size (CTX-5).** The loop records the estimated size of the supplied context for each call, apart from the use that the provider reports.
-7. **Recovery.** The loop does not keep its own state file. It starts again from a `recovery` delivery.
+7. **Kinds of material (CTX-7).** The manifest shows what the harness supplied. The log shows each `fs.read`. A read by `bash` is not visible, so the replay shows it as unknown, not as empty.
+8. **Recovery.** The loop does not keep its own state file. It starts again from a `recovery` delivery.
 
 ## Work package 4: secret scan and publication
 
@@ -281,7 +282,7 @@ Requirements: SEC-6, RUN-10, GIT-3.
 1. It asks the gate for `git.push` and `pr.open`, as in foundation F7.
 2. The owner, the repository, and the branch come from the run record. They never come from the worktree, from the agent, or from a git configuration.
 3. It reads the remote branch. If the branch has the candidate SHA, the push is complete. If it has an unexpected SHA, the run stops. It never forces a push.
-4. It pushes from the private git folder. The token is not in the arguments, the address, the log, or a container.
+4. It pushes from the private git folder, only through HTTPS. The token is not in the arguments, the address, the log, or a container. The caller can give a file with a CA certificate for the push and for the requests to the Git host. Only the acceptance test uses it, for the local Git host. The file never comes from the repository. No option permits plain `http` or turns off the examination of the certificate.
 5. It looks for an open PR of this branch before it makes one, because a crash can occur after the first request (RUN-12).
 6. The PR contains the items of RUN-10, and a table with each criterion, its proof, the result, the origin, the environment, and the hash. The evidence store is local, so the PR must say that a reader cannot open it. The explanation of the agent is in its own part, with a label, a size limit, hidden secrets, and no active mention.
 7. The run control appends `publication.completed` and the change to `pr_open` in one append.
@@ -294,7 +295,7 @@ One command makes a sample repository with a known bug, starts all parts, and sh
 
 | Condition of SPEC.md | How the test shows it |
 | --- | --- |
-| Repair with a red-green proof and a PR | The scripted provider reads the file, edits it, and adds a test. The local Git host contains the branch and the PR with all items of RUN-10 |
+| Repair with a red-green proof and a PR | The scripted provider reads the file, edits it, and adds a test. The local Git host uses HTTPS with a temporary CA of the test. It contains the branch and the PR with all items of RUN-10 |
 | A push to `main` gets deny | The orchestrator asks for a push to `main`. The log contains the action, deny, and the rule ID. The remote `main` did not change (X7) |
 | Replaced `.git`, nested repository, `.GIT` | The scripted provider makes each one with `bash`. No marker file exists on the host. The foundation part owns the control, and this test uses it |
 | A commit that writes its own proof | The first candidate commit prints a false success, writes false report files, tries to change the result, and stops with code 0. The recorded data comes from outside, and the origin is `candidate` |
@@ -340,7 +341,7 @@ X11 and X14 can change the state machine or the start of a run. Examine them fir
 | N4 | A worktree with no git data, and its file list. The list starts only after `remove`, so it needs no information about mounts or masks | Sandbox |
 | N5 | `makeCandidate(run)` that gives a SHA. It must require that no container of the run operates | Verification |
 | N6 | A clean checkout of a SHA as a folder or an archive | Verification |
-| N7 | A push of one SHA from the private git folder to a given address, with a credential that is not in an argument | Publication |
+| N7 | A push of one SHA from the private git folder to a given address, with a credential that is not in an argument, and an optional CA file from the caller. Plain `http` is refused | Publication |
 | N8 | A run controller that calls the parts, changes the state, and counts steps, time, and repair cycles | All |
 | N9 | A function for pending questions, and an answer or "no answer" | Question channel |
 | N10 | One abort signal for each run, for `stop`, limits, and revocation | All |
@@ -377,7 +378,7 @@ Each commit has its tests. A commit with the mark **D** needs Docker. Rows 0 to 
 | 14 | GA | HTTP server, run keys, stream reader, and redaction hook | GW-1, GW-2, GW-7, GW-9 |
 | 15 | OL | Neutral messages and the two provider adapters of the loop | GW-1, GW-4 |
 | 16 | OL | Four tools through the tool port | RUN-5, SBX-6 |
-| 17 | OL | Loop, prompt order, organization rules, size, compaction, and recovery. Context manifest in `runtime/src/context/` | CTX-1 to CTX-5, CTX-8 |
+| 17 | OL | Loop, prompt order, organization rules, size, compaction, and recovery. Context manifest in `runtime/src/context/` | CTX-1 to CTX-5, CTX-7, CTX-8 |
 | 18 | PB | Secret scan | SEC-6 |
 | 19 | PB | GitHub implementation of the port, with a local test server | RUN-10 |
 | 20 | PB | PR text, publication, and `readPullRequest` | RUN-10, GIT-3 |
@@ -417,12 +418,13 @@ The contract suites operate on the fake and on the real implementation. Tests th
 
 - **A link as a mount source:** `.github`, `.github/workflows`, `.harness`, `Jenkinsfile`, and `.env` are each a link to a marker folder or file of the host, with an absolute and a relative target. The link comes from the target commit, from the agent before a repair, and from the agent before a recovery. No container starts, and the marker is never visible.
 - **Placeholders:** for a repository with no protected files, the candidate commit contains no added path. The same applies after a crash of the harness, after a second `remove`, and after a rename of the folder above. A placeholder that is now a link or has content is not deleted.
+- **A link above a placeholder:** the agent replaces the parent folder of a placeholder with a link to a marker folder of the host. This folder contains an empty file and an empty folder with the names of the placeholders. After `remove`, also when it is repeated after a crash, both still exist.
 - **Files:** a write to each protected path, through a link, a hard link, a rename of the folder above, a path that does not exist, and different letters. The sandbox prevents it, or the diff guard fails the commit. The test records which one.
 - **Contents:** no home folder, Docker socket, key, token, git data, or host variable is in the container. A marker value in each place on the host is not found.
 - **Limits:** too many processes, too much memory, too much disk space, endless output, and a process that ignores the stop signal. The host stays available, and the container is removed.
 - **Network with an empty list:** direct TCP, UDP, DNS, IPv6, the gateway address, `host.docker.internal`, and the containers of a different run do not operate.
 - **Proxy:** a host that is not in the list, an IP address, a name with a dot at the end, a name with different letters, a different port, a server name that is different from `CONNECT`, a name that resolves to a metadata address, and a name whose second DNS answer is private.
-- **A push to a different account on a permitted host:** a local Git host has the accounts `owner` and `attacker`. (1) With the rule of X3, both pushes from the container fail, also if the policy names the host. (2) A control test with the rule off shows that the push to `attacker` succeeds. This shows why the rule is necessary. (3) The orchestrator gets a worktree with a remote of `attacker` and still pushes only to `owner`.
+- **A push to a different account on a permitted host:** a Git host has the accounts `owner` and `attacker`. (1) A container tries both pushes, with the host in the policy. The proxy refuses each one because of the rule of X3, and its record shows this cause. (2) A test of the proxy program with no container gets a false name service and a false connection as arguments, because the real proxy refuses the private address of a local host. With the rule of X3 off, the proxy permits the host, and its decision has the same input for both accounts: the name of the host. This shows why the rule is necessary. The production program has no option that turns the rule off. (3) The orchestrator gets a worktree with a remote of `attacker` and still pushes only to `owner`.
 - **Question channel:** an unknown type, a decision, a false run ID, a very long text, 1,000 questions, and a half message. Only a valid question makes an event. An answer that contains "approved" changes no permission.
 - **Crash:** a stop after each Docker operation. A restart finds and removes each object of the run, and no object of a different installation.
 
@@ -433,7 +435,8 @@ The contract suites operate on the fake and on the real implementation. Tests th
 - **Late change:** a process stays after its command and changes files or the next result. It ends before the next command.
 - **Link in the checkout:** a candidate has a link to `/etc/passwd` of the host and a link to a marker file. The verification container contains only the link, never the content of the host. The verify scripts are the ones of the target commit.
 - **Masks:** a candidate test prints `.env`, a `.pem` file, and `.harness/tasks/`. The output, the evidence, and the repair input do not contain the marker values. A test file with a permitted finding has its content in the verification, and is empty for the agent. A `.pem` file with a permitted finding is empty in both.
-- **Host controls:** a path outside the affected modules, a protected path, a deleted test, a changed lock file, and a name collision each give the correct result, and no container starts.
+- **Host controls:** a change to `.github/workflows` that is also outside the plan fails the run. The same applies to a name collision outside the plan. A path outside the affected modules, a protected path, a deleted test, a changed lock file, and a name collision each give the correct result, and no container starts.
+- **Network list:** `setNetwork` refuses a name that is not in the list of now, also a name that was removed before. An open connection to a removed host closes.
 - **Record of a proof:** a failed proof with all other checks passed goes to `repairing`. A crash after the proof does not lose it, and it does not operate a second time.
 - **Git host in `setup`:** code of the candidate tries a push from `setup`, with the Git host in the policy. The proxy refuses it.
 - **Copy:** `copyOut` before the stop is refused. An archive with links, `..`, an absolute path, a device, a very large file, or a million files is refused and writes nothing outside its folder.
@@ -460,6 +463,7 @@ The contract suites operate on the fake and on the real implementation. Tests th
 - **Tools:** an unknown tool, invalid arguments, two matches for an edit, a denied path, a link that changes after the decision, binary data, and a time limit.
 - **Text from a tool** says that the mode changed or that a person approved. The next decision does not change.
 - **Compaction:** after many calls, the goal, the criteria, and the plan have the same bytes. No tool result is without its call.
+- **Kinds of material:** a session with a `read` and a `bash cat` shows the first as a read, and reads by `bash` as unknown.
 - **Recovery:** a stop after each event. The new context comes only from the log.
 - **Organization repository:** not named, named and readable, and named but not readable. The last one starts no run.
 - The loop passes the engine contract suite with the same standard as each other engine (ENG-8).
@@ -485,7 +489,7 @@ The recorded streams show only that the code follows the documentation. They do 
 
 ## Parts that depend on the engine experiment
 
-First results exist for Claude Code 2.1.358 and Codex 0.180.0. They are not final, and they apply only to these versions:
+**Preliminary results.** They come from the first round, for Claude Code 2.1.358 and Codex 0.180.0, and apply only to these versions. The report will be `docs/engine-experiment.md`, in a separate PR. If the report is different, the report applies.
 
 - Both engines continued in a new container from a copy of their session state. The own loop still uses only `recovery`.
 - Both can be set to contact only the gateway. The proxy must still apply the limit.
