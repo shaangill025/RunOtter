@@ -118,7 +118,7 @@ Because of the [Docker test](docker-test.md), the source is the archive of the v
 9. Make the commit with a fixed author (F8) and the time of the `engine.session` event `started` of this session. The event `ended` is not in the log yet and gets a new time at each attempt. A repeated commit for the same session thus gets the same SHA. If the files did not change, use the current commit (RUN-36).
 10. Move the reference with its expected old value. Then append `engine.session` (`ended`), `candidate.created` with the changed paths from `changes(start, candidate)`, and the change to `checking`, in one append.
 
-The driver gives two lists with the archive (plan-shared.md). The empty places that it made for absent protected paths are left out. A masked path keeps the entry of the current candidate commit, or of the start commit in the first session. If the current commit has no such path, the new commit has none.
+The driver gives two lists with the archive (plan-shared.md). The empty places that it made for absent protected paths are left out. A masked path keeps the entry of the current candidate commit, or of the start commit while the run has no candidate commit. If that commit has no such path, the new commit has none. Limit: if a session ends with no candidate commit, and a path that it changed is masked after that, this change is lost.
 
 **Push.** `push({ address, branch, sha, expected, credential, ca_file })` sends one commit from the private folder. The publication calls it.
 
