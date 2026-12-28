@@ -302,7 +302,7 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
 
   it("SBX-4 X16 a list of open files that 1,000 threads share does not delay the stop", LONG, () => use(async (i) => {
     const { sh } = await crowd(i), r = await sh(many(1000, false), 70_000);
-    expect([r.end, i.lost]).toEqual(["container-lost", [expect.stringMatching(/^the disk: "size \d{8} /)]]);
+    expect([r.end, i.lost]).toEqual(["container-lost", [expect.stringMatching(/^the disk: "(?:size|exact) \d{8} /)]]);
     expect(r.duration_ms).toBeLessThan(6000);
   }));
 
@@ -322,12 +322,62 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
     expect(r.duration_ms).toBeLessThan(15_000);
   }));
 
-  it("SBX-4 X16 an error of the measurement stops the container", LONG, () => use(async (i) => {
-    const { sh } = await started(i, []);
+  it("SBX-4 X16 an error of the measurement is not a size", LONG, () => use(async (i) => {
+    const { id, sh } = await started(i, []);
     // The control: folders that come and go are no error.
-    expect((await sh(`perl -e 'for (my $end = time + 4; time < $end;) { mkdir $_ for "t", "t/a", "t/a/b"; rmdir $_ for "t/a/b", "t/a", "t" }'`)).end).toBe("exited");
-    const r = await sh(`perl -e 'for (1 .. 30) { mkdir "d" x 200; chdir "d" x 200 or die } sleep 60'`, 70_000);
-    expect([r.end, i.lost]).toEqual(["container-lost", [expect.stringContaining("error: a file: File name too long")]]);
+    expect((await sh(`mkdir -m 0 closed; perl -e 'for (my $end = time + 4; time < $end;) { mkdir $_ for "t", "t/a", "t/a/b"; rmdir $_ for "t/a/b", "t/a", "t" }'`)).end).toBe("exited");
+    const meter = await containerOf(id, "meter"), { Path, Args } = await inspect<{ Path: string; Args: string[] }>(`/containers/${meter}/json`);
+    // The same program with a user who cannot read each folder.
+    const lines = await inside("--user=1001", meter, "timeout", "5", Path, ...Args);
+    expect(lines).toContain("error: a folder: Permission denied\n");
+    expect(lines).not.toContain("size");
+  }));
+
+  // Many folders, so that a name is old when the meter comes to it.
+  const folders = "mkdir many; perl -e 'mkdir \"many/$_\" for 1 .. 6000'; mkdir -p many/r0 a/x b";
+  it.each([
+    ["a folder with a new name each time", `exec perl -e 'chdir "many"; my $n = 0; while (1) { rename "r$n", "r" . ++$n }'`, "many/r0"],
+    ["a folder that moves between two places", `exec perl -e 'while (1) { rename "a/x", "b/x"; rename "b/x", "a/x" }'`, "a/x"],
+    ["files with new names each time", `exec perl -e 'chdir "many/r0"; my $n = 0; while (1) { $n++; rename $_, ".." . "/$_-$n" and rename "../$_-$n", $_ for "f1" .. "f4" }'`, "many/r0"],
+  ])("SBX-4 X16 the disk limit counts %s", LONG, (_name, move, place) => use(async (i) => {
+    const { sh } = await started(i, [], { limits: { ...i.spec().limits, disk_mb: 64 } });
+    // The files are open before the folder moves, so the writer does not need their names.
+    const script = `${folders}; perl -e 'for (1 .. 4) { open my $f, ">", "${place}/f$_" or die; push @f, $f } sleep 1; for my $f (@f) { syswrite $f, "x" x 1e6 for 1 .. 50 } sleep 60' & sleep 0.5; ${move}`;
+    expect((await sh(script, 70_000)).end).toBe("container-lost");
+    expect(i.lost).toEqual([expect.stringMatching(/^the disk: "(?:size|exact) \d{8,9} /)]);
+  }));
+
+  it("SBX-4 X16 an honest program that moves folders, and many short commands, continue while a different container uses the disk", LONG, () => use(async (i) => {
+    const mover = await started(i, [], { limits: { ...i.spec().limits, disk_mb: 64 } });
+    const writer = await started(i, [], { run_id: "0043", limits: { ...i.spec().limits, disk_mb: 1024 } });
+    const short = await started(i, [], { run_id: "0044", limits: { ...i.spec().limits, disk_mb: 64 } });
+    const [moved, written, ends] = await Promise.all([
+      mover.sh(`${folders}; perl -e 'chdir "many"; my $n = 0; for (my $end = time + 12; time < $end;) { rename "r$n", "r" . ++$n }'; for n in $(seq 1 20); do sleep 0.05; done; echo done`, 60_000),
+      writer.sh("for n in 1 2 3 4 5 6; do head -c 60M /dev/zero > f$n; sleep 1; done", 60_000),
+      (async () => {
+        const results: unknown[] = [];
+        for (const end = performance.now() + 12_000; performance.now() < end;) results.push((await short.sh("exit 3")).exit_code);
+        return [...new Set(results)];
+      })(),
+    ]);
+    expect(ends).toEqual([3]);
+    expect([moved.end, moved.exit_code, text(moved.stdout), written.end, i.lost]).toEqual(["exited", 0, "done\n", "exited", []]);
+  }));
+
+  it("SBX-4 SBX-10 a path that is too long for Docker is measured, and its files are not lost with no message", LONG, () => use(async (i) => {
+    const { id, sh } = await started(i, [file("a", "1")], { limits: { ...i.spec().limits, disk_mb: 64 } });
+    const deep = (more: string) => sh(`perl -e 'for (1 .. 30) { mkdir "d" x 200; chdir "d" x 200 or die } ${more} sleep 4'`, 70_000);
+    expect((await deep("")).end).toBe("exited");
+    // The session can end here. Its archive would not have all files.
+    await i.sandbox.stop(id);
+    await expect(finished(i, id)).rejects.toThrow(/has \d+ of \d+ names, probably because a path has more than about 4,000 bytes/);
+    await i.sandbox.remove(id);
+    const next = await i.sandbox.create(i.spec({ limits: { ...i.spec().limits, disk_mb: 64 } }), never());
+    if (!next.ok) throw new Error(next.reason);
+    const write = `for my $n (1 .. 4) { open my $f, ">", $n; print $f "x" x 1e6 for 1 .. 40 } sleep 60;`;
+    const r = await i.sandbox.exec(next.container_id, { command: ["perl", "-e", `for (1 .. 30) { chdir "d" x 200 or die } ${write}`], timeout_ms: 70_000, max_output_bytes: 100 }, never());
+    expect(r.ok && r.result.end).toBe("container-lost");
+    expect(i.lost).toEqual([expect.stringMatching(/^the disk: "(?:size|exact) /)]);
   }));
 
   it.each(["size", "free"])("SBX-4 X16 a meter with no line `%s` stops the container", LONG, (what) => use(async (i) => {

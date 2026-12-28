@@ -15,6 +15,8 @@ export interface CommandInput {
   readonly timeout_ms: number;
   readonly max_output_bytes: number;
   readonly interrupted: Promise<Interruption>;
+  /** Executes the start of the command at a time in which nothing freezes the container. */
+  readonly start: <T>(work: () => Promise<T>) => Promise<T>;
   /** The time does not count while this is true. */
   readonly isPaused: () => boolean;
 }
@@ -27,7 +29,7 @@ export interface CommandOutcome {
 
 const sleep = (ms: number) => new Promise<"tick">((done) => { setTimeout(() => { done("tick"); }, ms); });
 /** After the end of the command, its last output can still be on the way. A process in the background can keep the stream open. */
-const LAST_OUTPUT_MS = 300;
+const LAST_OUTPUT_MS = 300, START_MS = 60_000;
 
 /** One command, observed from outside the container: the daemon gives the exit code, and the clock of the harness gives the time. */
 export async function runInContainer(docker: DockerEngine, c: CommandInput): Promise<CommandOutcome> {
@@ -52,8 +54,16 @@ export async function runInContainer(docker: DockerEngine, c: CommandInput): Pro
 
   let id: string, socket: Socket;
   try {
-    ({ Id: id } = await docker.json<{ Id: string }>("POST", `/containers/${c.container}/exec`, { body: agentExec(c.command, c.stdin !== undefined, c.folder) }));
-    socket = await docker.hijack(`/exec/${id}/start`, { body: { Detach: false, Tty: false } });
+    [id, socket] = await c.start(async () => {
+      const { Id } = await docker.json<{ Id: string }>("POST", `/containers/${c.container}/exec`, { body: agentExec(c.command, c.stdin !== undefined, c.folder) });
+      const s = await docker.hijack(`/exec/${Id}/start`, { body: { Detach: false, Tty: false } });
+      // Docker answers before the process exists.
+      for (const end = performance.now() + START_MS; ; await sleep(5)) {
+        const { Pid, ExitCode } = await docker.json<{ Pid: number; ExitCode: number | null }>("GET", `/exec/${Id}/json`);
+        if (Pid > 0 || ExitCode !== null) return [Id, s];
+        if (performance.now() > end) throw new Error("the command did not start");
+      }
+    });
   } catch (e) {
     if (hasStatus(e, 404, 409)) return outcome("lost");
     if (hasStatus(e, 400, 500)) return outcome("not-started");

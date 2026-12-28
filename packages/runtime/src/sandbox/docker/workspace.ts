@@ -72,6 +72,8 @@ export interface ReadLimits {
   readonly wait_ms: number;
   /** The name of the volume, for the message. */
   readonly volume: string;
+  /** The number of names in the volume without the sockets. The driver always gives it: Docker silently leaves out a path that is too long for it. */
+  readonly names?: number;
 }
 type HardLink = Extract<RawEntry, { type: "hard-link" }>;
 const ENTRY_BYTES = 512;
@@ -81,6 +83,9 @@ const MAX_OVERHEAD = 4096;
 /** The plan has a limit for the archive too, so the run fails. Nothing gives a part of the files: it could look complete. */
 const tooLarge = ({ bytes, volume }: ReadLimits) => new Error(
   `the files of the run are larger than the disk limit of ${bytes} bytes, so the harness cannot use them and the work of this session is lost for the run. The Docker volume ${volume} has the files until the harness removes it`);
+
+const notComplete = (found: number, { names, volume }: ReadLimits) => new Error(
+  `the archive of Docker has ${found} of ${String(names)} names, probably because a path has more than about 4,000 bytes. The harness cannot use a part of the files, so the work of this session is lost for the run. The Docker volume ${volume} has the files until the harness removes it`);
 
 /** Waits for each step of Docker, with one limit for all of them together. */
 export class Patience {
@@ -133,7 +138,7 @@ export async function* readWorkspace(open: (path: string) => Promise<AsyncIterab
   /** What a hard link can have as its target. For a file, only its size. */
   const targets = new Map<string, number | Extract<ArchiveEntry, { type: "link" | "refused" }>>();
   const isHidden = (path: string) => parentsOf(path).some((p) => hidden.has(p));
-  let left = limits.bytes;
+  let left = limits.bytes, found = 0;
   const count = (bytes: number) => {
     left -= bytes;
     if (left < 0) throw tooLarge(limits);
@@ -141,6 +146,7 @@ export async function* readWorkspace(open: (path: string) => Promise<AsyncIterab
   const read = async (path: string, root?: string) =>
     readTar(patient(await patience.wait(open(path)), patience, limits), root);
   for await (const e of await read(TREE, TREE)) {
+    found++;
     count(ENTRY_BYTES + (e.type === "file" ? e.content.length : 0));
     if (e.type === "file") targets.set(e.path, e.content.length);
     else if (e.type === "link" || e.type === "refused") targets.set(e.path, e);
@@ -152,6 +158,7 @@ export async function* readWorkspace(open: (path: string) => Promise<AsyncIterab
       else same.push(e);
     } else yield e;
   }
+  if (limits.names !== undefined && limits.names !== found) throw notComplete(found, limits);
   for (const [name, all] of links) {
     const target = targets.get(name);
     if (target === undefined) throw new Error("the archive has a hard link whose target is not in it");

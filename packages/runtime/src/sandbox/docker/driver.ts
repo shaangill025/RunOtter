@@ -17,7 +17,7 @@ import { SidecarLink } from "./link.ts";
 import {
   AGENT_UID, LABEL, type Labels, VOLUME_PLACE, agentContainer, externalNetwork, internalNetwork, keeperContainer, readerContainer, meterContainer, sidecarContainer, MIN_FREE_BYTES,
 } from "./settings.ts";
-import { readMeterLine } from "./meter.ts";
+import { type Size, needsExact, readMeterLine } from "./meter.ts";
 import { type TarFile, readTar, writeTar } from "./tar.ts";
 import { Patience, Refusal, checkedFiles, noFiles, placeFiles, readWorkspace } from "./workspace.ts";
 
@@ -93,6 +93,8 @@ interface Box {
   /** One operation in the agent container at a time: the end of the processes of one command would end a different one. */
   queue: Promise<unknown>;
   network: Promise<unknown>;
+  /** The start of a command and a frozen container exclude each other: Docker starts nothing in a frozen container. */
+  freezer: Promise<unknown>;
   /** Who answers. `undefined`: nobody, so the container needs no channel. */
   ask: Ask | undefined;
 }
@@ -190,7 +192,7 @@ export class DockerSandbox implements SandboxPort {
     const box: Box = {
       id, spec, image, volume, spellings: [], read_only: read_only.filter((p) => p !== undefined), keeper: "", agent: undefined, sidecar: undefined, external: undefined, link: undefined, meter: undefined,
       hosts: spec.hosts, filled: false, verifyFilled: false, layout: undefined, starting: undefined, ended: false, stopped, end, ooms: 0,
-      queue: Promise.resolve(), network: Promise.resolve(), ask: undefined,
+      queue: Promise.resolve(), network: Promise.resolve(), freezer: Promise.resolve(), ask: undefined,
     };
     // The name of the keeper is fixed, so two processes cannot make two containers for one run and purpose.
     if (!(await this.#makeKeeper(box))) return no("run-has-container");
@@ -420,15 +422,17 @@ export class DockerSandbox implements SandboxPort {
     await this.#docker.delete(`/containers/${this.#name(id, "meter")}`, { force: true, v: true });
     const labels = this.#labels(spec.run_id, spec.purpose, { [LABEL.sandbox]: id, [LABEL.role]: "meter", [LABEL.image]: spec.image });
     const meter = await this.#make(box, "meter", meterContainer(await this.#image(this.#options.sidecar_image), box.volume, labels, agent, spec.limits.seconds + 60));
-    const socket = await this.#docker.hijack(`/containers/${meter}/attach`, { query: { stream: true, stdout: true } });
+    const socket = await this.#docker.hijack(`/containers/${meter}/attach`, { query: { stream: true, stdin: true, stdout: true } });
     box.meter = socket;
     await new Promise<void>((done) => {
       let rest = "";
+      const last: { exact?: Size; answer?: (() => void) | undefined } = {};
       const timers: { free?: NodeJS.Timeout; size?: NodeJS.Timeout } = {};
       // A size that is not known is not a small size.
       const lost = (cause: string) => {
         clearTimeout(timers.free);
         clearTimeout(timers.size);
+        last.answer?.();
         if (box.meter === socket) void this.#lose(box, cause);
         done();
       };
@@ -442,12 +446,22 @@ export class DockerSandbox implements SandboxPort {
         for (const line of lines) {
           if (box.meter !== socket) return;
           const m = readMeterLine(line);
-          if (m === undefined || ("free" in m ? m.free < MIN_FREE_BYTES : m.size > limit)) {
+          if (m === undefined || ("size" in m ? m.size > limit : m.free < MIN_FREE_BYTES)) {
             lost(`the disk: ${JSON.stringify(line.slice(0, 200))}, limit ${limit}`);
             return;
           }
-          wait("free" in m ? "free" : "size", SILENT_METER_MS);
-          if ("size" in m) done();
+          wait("size" in m ? "size" : "free", SILENT_METER_MS);
+          if (!("size" in m)) continue;
+          if (m.exact || last.exact === undefined) {
+            // The first one is exact too: no command operates before it.
+            last.exact = m;
+            last.answer?.();
+          } else if (last.answer === undefined && needsExact(last.exact, m, limit)) {
+            const answer = new Promise<void>((end) => { last.answer = end; });
+            this.#frozen(box, agent, async () => { socket.write("exact\n"); await answer; })
+              .catch((e: unknown) => { lost(`the exact measurement: ${String(e)}`); }).finally(() => { last.answer = undefined; });
+          }
+          done();
         }
       });
       wait("free", FIRST_MEASURE_MS);
@@ -513,7 +527,7 @@ export class DockerSandbox implements SandboxPort {
     try {
       const r = await runInContainer(this.#docker, {
         container, folder, command: request.command, ...(request.stdin && { stdin: request.stdin }), timeout_ms: request.timeout_ms, max_output_bytes: request.max_output_bytes,
-        interrupted: Promise.race([aborted, box.stopped]), isPaused: () => box.link?.hasOpenQuestion === true,
+        interrupted: Promise.race([aborted, box.stopped]), start: (work) => this.#exclusive(box, work), isPaused: () => box.link?.hasOpenQuestion === true,
       });
       if (r.end === "aborted") {
         await this.#endAll(box);
@@ -538,9 +552,9 @@ export class DockerSandbox implements SandboxPort {
       await this.#endAll(box);
       return { end, ...output };
     }
-    if (end === "not-started" && (await this.#operates(container))) return { end, ...output };
+    if (end === "not-started" && (await this.#operates(box, container))) return { end, ...output };
     // 137 is also the code of a process that stopped itself. Only a container that still operates shows this.
-    if (end === "exited" && exit_code !== undefined && (exit_code !== 137 || (await this.#operates(container)))) return { end, exit_code, ...output };
+    if (end === "exited" && exit_code !== undefined && (exit_code !== 137 || (await this.#operates(box, container)))) return { end, exit_code, ...output };
     await this.#lose(box, `the container did not operate after a command: ${end} ${exit_code ?? ""}`);
     const memory = before === 0 && (await this.#inspect(container))?.State.OOMKilled === true;
     return { end: memory ? "memory-limit" : "container-lost", ...output };
@@ -567,9 +581,9 @@ export class DockerSandbox implements SandboxPort {
   }
 
   /** Docker can say "running" for a short time after the end. A command that ends well is a proof. */
-  async #operates(container: string): Promise<boolean> {
+  async #operates(box: Box, container: string): Promise<boolean> {
     const r = await runInContainer(this.#docker, {
-      container, command: ["true"], folder: "/", timeout_ms: 5000, max_output_bytes: 0, interrupted: new Promise(() => undefined), isPaused: () => false,
+      container, command: ["true"], folder: "/", timeout_ms: 5000, max_output_bytes: 0, start: (work) => this.#exclusive(box, work), interrupted: new Promise(() => undefined), isPaused: () => false,
     });
     return r.end === "exited" && r.exit_code === 0;
   }
@@ -580,9 +594,8 @@ export class DockerSandbox implements SandboxPort {
    * frozen container, no process starts or ends, so the list is exact.
    * Not only the processes: if the first thread of a process ended, the process looks dead (Z) and its other threads operate.
    */
-  async #agentThreads(container: string): Promise<number> {
-    await this.#docker.json("POST", `/containers/${container}/pause`);
-    try {
+  async #agentThreads(box: Box, container: string): Promise<number> {
+    return this.#frozen(box, container, async () => {
       const [inspection, top] = await Promise.all([
         this.#inspect(container), this.#docker.json<{ Processes: string[][] | null }>("GET", `/containers/${container}/top`, { query: { ps_args: "-eLo pid,uid,stat" } }),
       ]);
@@ -592,9 +605,23 @@ export class DockerSandbox implements SandboxPort {
       if (inspection?.State.Paused !== true || first === undefined) throw new Error("the processes of the container are not known");
       // A process of which each thread ended waits only for its parent. It cannot write.
       return all.filter((p) => p.uid !== first.uid && !p.stat.startsWith("Z")).length;
-    } finally {
-      await this.#docker.json("POST", `/containers/${container}/unpause`);
-    }
+    });
+  }
+
+  #exclusive<T>(box: Box, work: () => Promise<T>): Promise<T> {
+    const result = box.freezer.then(work);
+    box.freezer = result.catch(() => undefined);
+    return result;
+  }
+  #frozen<T>(box: Box, container: string, work: () => Promise<T>): Promise<T> {
+    return this.#exclusive(box, async () => {
+      await this.#docker.json("POST", `/containers/${container}/pause`);
+      try {
+        return await work();
+      } finally {
+        await this.#docker.json("POST", `/containers/${container}/unpause`);
+      }
+    });
   }
 
   /**
@@ -607,9 +634,9 @@ export class DockerSandbox implements SandboxPort {
     try {
       for (let n = 0; n < 3; n++) {
         await runInContainer(this.#docker, {
-          container, command: ["sh", "-c", "kill -9 -1"], folder: "/", timeout_ms: 2000, max_output_bytes: 0, interrupted: new Promise(() => undefined), isPaused: () => false,
+          container, command: ["sh", "-c", "kill -9 -1"], folder: "/", timeout_ms: 2000, max_output_bytes: 0, start: (work) => this.#exclusive(box, work), interrupted: new Promise(() => undefined), isPaused: () => false,
         });
-        if ((await this.#agentThreads(container)) === 0) return;
+        if ((await this.#agentThreads(box, container)) === 0) return;
       }
       // One stayed, for example because it makes new processes faster than they end. The meter ends too.
       const meter = box.meter;
@@ -763,8 +790,8 @@ export class DockerSandbox implements SandboxPort {
           r.socket.setTimeout(0);
           return r as AsyncIterable<Buffer> & { destroy: () => unknown };
         };
-        const sockets = await socketsOf(reader);
-        yield* readWorkspace(open, masked, sockets, limits);
+        const { sockets, names } = await socketsOf(reader);
+        yield* readWorkspace(open, masked, sockets, { ...limits, names });
       } finally {
         await docker.delete(`/containers/${reader}`, { force: true, v: true });
       }
@@ -772,7 +799,8 @@ export class DockerSandbox implements SandboxPort {
     return { [Symbol.asyncIterator]: read };
   }
 
-  async #sockets(reader: string): Promise<ArchiveEntry[]> {
+  /** The sockets, and the number of all other names. The archive of Docker has no socket. */
+  async #sockets(reader: string): Promise<{ sockets: ArchiveEntry[]; names: number }> {
     const socket = await this.#docker.hijack(`/containers/${reader}/attach`, { query: { stream: true, stdout: true } });
     const parts: Buffer[] = [];
     const streams = new Demultiplexer((_s, part) => parts.push(part));
@@ -783,8 +811,11 @@ export class DockerSandbox implements SandboxPort {
     await new Patience(REST_MS).wait(ended);
     socket.destroy();
     if (StatusCode !== 0) throw new Error("the list of the files is not complete");
-    const names = Buffer.concat(parts).toString("utf8").split("\0").filter((n) => n !== "");
-    return names.map((n) => ({ type: "refused", path: n.slice(`${VOLUME_PLACE}/${TREE}/`.length), reason: "special-file" }));
+    const names = Buffer.concat(parts).toString("utf8").split("\0").slice(0, -1), sockets = names.filter((n) => n !== "");
+    return {
+      sockets: sockets.map((n) => ({ type: "refused", path: n.slice(`${VOLUME_PLACE}/${TREE}/`.length), reason: "special-file" })),
+      names: names.length - sockets.length,
+    };
   }
 
   async remove(containerId: string): Promise<void> {
