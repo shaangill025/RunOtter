@@ -34,6 +34,23 @@ describe("the start of a run", () => {
     expect(await textAt(r, c.candidate_sha, "a")).toBe("2");
   });
 
+  it("SBX-10 the attributes of the start commit change no byte of the worktree, so no edit gives no change", async () => {
+    const repo = new SampleRepo();
+    const files = { "a.bat": "echo\n", "v.c": "$Id$\n", "u.txt": "text\n", "sub/m.txt": "a\r\nb\n", "f.bin": "x\n" };
+    repo.commit(files);
+    // The attributes come in a second commit, so git stores the bytes of the first one.
+    writeFileSync(join(repo.dir, ".gitattributes"), "*.bat text eol=crlf\n*.c ident\nu.txt working-tree-encoding=UTF-16LE\nsub/* text=auto eol=crlf\n*.bin filter=lfs\n");
+    repo.git("add", ".gitattributes");
+    repo.git("commit", "-qm", "attributes");
+    const start = repo.git("rev-parse", "HEAD"), r = await prepared(repo, start);
+    for (const [path, text] of Object.entries(files)) expect(readFileSync(join(r.run.files, path), "latin1"), path).toBe(text);
+    expect(await succeeded(r.candidate(archiveOfFolder(r.run.files)))).toMatchObject({ candidate_sha: start, changed_paths: [] });
+    // The same private folder gives exact bytes to later parts, also after it was opened again.
+    const out = join(tempFolder(), "out");
+    await RunWorktree.open({ folder: r.folder, run_id: "0042" }).git.checkout(start, out);
+    expect(readFileSync(join(out, "a.bat"), "latin1")).toBe("echo\n");
+  });
+
   it("SBX-10 two paths that can be one file, a path with a backslash, and an incomplete history stop the start and leave nothing", async () => {
     const repo = new SampleRepo();
     const blob = repo.gitInput("x", "hash-object", "-w", "--stdin");
@@ -155,9 +172,28 @@ describe("ignore rules, empty places, and masks", () => {
     expect(await r.candidate(await changed(r, [{ type: "refused", path: ".gitignore", reason: "special-file" }]))).toEqual({ ok: false, refused: [{ path: ".gitignore", reason: "special-file" }] });
   });
 
-  it("SBX-10 two folders that a file system can join do not share their ignore rules", async () => {
+  it("SBX-10 ignore rules never apply to a different folder that a file system can join, also if it has no rules", async () => {
+    const nfc = "caf\u00e9", nfd = "cafe\u0301";
+    const repo = new SampleRepo(), start = repo.commit({ "src/.gitignore": "*.py\n", [`${nfc}/.gitignore`]: "*.py\n", "deep/a/.gitignore": "*.py\n" });
+    const r = await prepared(repo, start), all = await entriesOf(archiveOfFolder(r.run.files));
+    for (const [path, rules] of [["SRC/new.py", "src"], ["Src/x/other.py", "src"], [`${nfd}/new.py`, nfc], ["DEEP/A/new.py", "deep/a"], ["Deep/x", "deep/a"]] as const)
+      expect(await r.candidate(archiveOf([...all, file(path)])), path).toEqual({ ok: false, refused: [{ path: `${rules}/.gitignore`, reason: "name-collision" }] });
+    // With no rules in the two folders, or if one of them is left out, nothing can apply to the wrong folder.
+    expect((await succeeded(r.candidate(archiveOf([...all, file("p/x"), file("P/y.py")])))).changed_paths).toEqual(["P/y.py", "p/x"]);
+    await r.run.resetBranch(start);
+    expect((await succeeded(r.candidate(archiveOf([...all, file(".gitignore", "SRC/\n"), file("SRC/x")])))).changed_paths).toEqual([".gitignore"]);
+  });
+
+  it("SBX-10 a folder with a name like .gitignore stops the run with a path if it has rules", async () => {
     const r = await sample();
-    expect(await r.candidate(await changed(r, [file("p/.gitignore", "x"), file("P/.gitignore", "y")]))).toMatchObject({ ok: false, refused: [{ reason: "name-collision" }] });
+    for (const path of [".Gitignore/.gitignore", ".Gitignore/a/.gitignore"])
+      expect(await r.candidate(await changed(r, [file(path, "x")]))).toEqual({ ok: false, refused: [{ path, reason: "name-collision" }] });
+    expect((await succeeded(r.candidate(await changed(r, [file(".Gitignore/x")])))).changed_paths).toEqual([".Gitignore/x"]);
+  });
+
+  it("SBX-10 two folders with rules that a file system can join stop the run", async () => {
+    const r = await sample();
+    expect(await r.candidate(await changed(r, [file("p/.gitignore", "x"), file("P/.gitignore", "y")]))).toEqual({ ok: false, refused: ["P", "p"].map((p) => ({ path: `${p}/.gitignore`, reason: "name-collision" })) });
   });
 
   it("SBX-10 an empty place is not a change, but a place with content is", async () => {

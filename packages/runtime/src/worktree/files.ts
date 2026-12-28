@@ -11,7 +11,7 @@ export type RefusedReason =
   | "git-name"
   /** An entry that stays as in the start commit (a submodule or a masked file) and an entry of the archive exclude each other. */
   | "path-conflict"
-  /** Two folders with ignore rules that a file system can join. */
+  /** A file system can join a folder with ignore rules, or a folder above it, with a different one. The rules could apply to both. */
   | "name-collision";
 export interface RefusedPath {
   readonly path: string;
@@ -78,6 +78,7 @@ export async function listFiles(git: PrivateGit, copy: WorkspaceCopy, commits: {
     // One level of folders at a time, so one git process examines all names of a level.
     for (let level = [""]; level.length > 0;) {
       const names: { path: string; node: Node }[] = [];
+      for (const folder of level) ignore.announce(folder);
       for (const folder of level) {
         const path = folder === "" ? IGNORE : `${folder}/${IGNORE}`, node = tree.get(path);
         const rules = isMasked(path) ? kept.get(path) : node?.type === "entry" ? node.entry : undefined;
@@ -236,23 +237,30 @@ class ContentStore {
   }
 }
 
-/** A folder that contains only copies of the `.gitignore` files. */
+/**
+ * A folder that contains only copies of the `.gitignore` files. The file system of the host can join names that are
+ * different in the archive: `SRC` and `src`, or two Unicode forms of one name.
+ */
 class IgnoreFolder {
   readonly dir: string;
-  readonly #folders = new Map<string, string>();
+  /** Each folder of the list and each ignore file, by the name that a file system can use for it. */
+  readonly #names = new Map<string, Set<string>>();
 
   constructor(dir: string) {
     this.dir = dir;
     mkdirSync(dir, { mode: 0o700 });
   }
 
-  /** False if a different folder can have the same place on this file system. Its rules would then apply here. */
+  /** All folders of a level come first, also those with no rules: the rules of a different folder could apply to them. */
+  announce(path: string): void {
+    const names = this.#names.get(foldPath(path)) ?? new Set();
+    this.#names.set(foldPath(path), names.add(path));
+  }
+
+  /** False, and no file, if the rules could apply to a different folder. */
   add(path: string, content: Uint8Array): boolean {
-    for (const p of parentsOf(path)) {
-      const other = this.#folders.get(foldPath(p));
-      if (other !== undefined && other !== p) return false;
-      this.#folders.set(foldPath(p), p);
-    }
+    this.announce(path);
+    if ([...parentsOf(path), path].some((p) => (this.#names.get(foldPath(p))?.size ?? 0) > 1)) return false;
     mkdirSync(dirname(join(this.dir, path)), { recursive: true });
     writeFileSync(join(this.dir, path), content, { flag: "wx" });
     return true;

@@ -152,6 +152,17 @@ export class PrivateGit {
     return git;
   }
 
+  /**
+   * From now on, each checkout from this folder writes the exact bytes of the commit. Without this, the file
+   * `.gitattributes` of the commit can change line ends, `$Id$`, and the character encoding. `info/attributes` has
+   * priority over the files of the commit.
+   */
+  keepBytes(): void {
+    mkdirSync(join(this.dir, "info"), { recursive: true });
+    // git refuses the form `-working-tree-encoding`.
+    writeFileSync(join(this.dir, "info/attributes"), "* -text -ident -filter !eol !working-tree-encoding\n");
+  }
+
   /** A new folder with the same configuration that can read the objects of a repository. Only `copyFrom` uses it. */
   makeSource(dir: string, objects: string): void {
     if (/[\n"]/.test(objects)) throw new IncorrectInputError("the path of the repository contains a character that git cannot use");
@@ -294,7 +305,8 @@ export class PrivateGit {
 
   /**
    * Writes the files of a commit, or of one folder of it, to a new folder. The folder contains no git data.
-   * No filter operates, so a file of Git LFS stays a pointer.
+   * No filter operates, so a file of Git LFS stays a pointer. The attributes of the commit for line ends, `ident`, and the
+   * encoding have an effect, if `keepBytes` was not called.
    */
   async checkout(commit: string, target: string, folder?: string): Promise<void> {
     const tree = folder === undefined ? commit : `${commit}:${folder}`;
