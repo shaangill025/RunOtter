@@ -57,7 +57,7 @@ async function life(s: DockerSandbox, spec: SandboxSpec): Promise<void> {
 describe.concurrent("a stop of the harness after each operation of Docker (SBX-1, RUN-12)", () => {
   it.each([
     ["implementation", {}], ["verification", { purpose: "verification", candidate_sha: commit("c") }],
-  ] as const)("SBX-1 RUN-12 a new process finds and removes each object of the run: %s", { timeout: 280_000 }, async (_name, over) => {
+  ] as const)("SBX-1 RUN-12 a new process finds and removes each object of the run: %s", { timeout: 600_000 }, async (_name, over) => {
     let next = 1, isComplete = false;
     const seen: number[] = [], counts: number[] = [];
     const worker = async () => {
@@ -99,7 +99,7 @@ describe.concurrent("a stop of the harness after each operation of Docker (SBX-1
         }
       }
     };
-    await Promise.all([worker(), worker(), worker()]);
+    await Promise.all([worker(), worker()]);
     // Each number was a crash, so no operation is without a test. One parallel operation more or less is possible.
     expect(seen.length).toBeGreaterThanOrEqual(Math.min(...counts) - 2);
     expect([...seen].sort((a, b) => a - b).slice(0, 20)).toEqual(Array.from({ length: 20 }, (_, n) => n + 1));

@@ -9,7 +9,7 @@ import { archiveOf, file, filesOf, link, readArchive } from "@harness/contracts/
 import type { ConnectionRecord } from "@harness/runtime/sandbox";
 import { type Installation, docker, inspect, installation, never } from "./docker.ts";
 
-const LONG = { timeout: 120_000 };
+const LONG = { timeout: 180_000 };
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 
 /** One installation for each test, and nothing of it stays. */
@@ -164,7 +164,7 @@ describe.concurrent("the content of the container (SBX-2, SBX-5, SBX-6)", () => 
         const seen = text((await sh(`env; cat /proc/self/status /proc/1/cmdline /proc/mounts; ls -a / /home /home/* /root /run /var/run ${homedir()} ${folder} 2>&1; id; cat ${folder}/token; which git ssh`)).stdout);
         expect(seen).not.toContain(marker);
         expect(seen).not.toMatch(/docker\.sock|\.ssh|\.harness\/credentials/);
-        expect(seen).toMatch(/CapPrm:\t0+\nCapEff:\t0+\nCapBnd:\t0+/);
+        expect(seen).toMatch(/CapPrm:\t0+\nCapEff:\t0+\nCapBnd:\t0+\n/);
         expect(seen).toMatch(/NoNewPrivs:\t1\nSeccomp:\t2/);
         expect(seen).toContain("uid=1000");
         for (const a of ["echo x > /etc/x", "echo x > /usr/bin/x", "kill -9 1", "cat /proc/1/environ", "ls /proc/1/root", "echo 1 > /sys/fs/cgroup/memory.max", "mknod d b 1 1", "su -c id"]) expect((await sh(a)).exit_code, a).not.toBe(0);

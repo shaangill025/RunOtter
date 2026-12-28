@@ -4,8 +4,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { SandboxPort, SandboxSpec } from "@harness/contracts";
 import { POLICY, makeSandboxSpec } from "@harness/contracts/testing";
+import { vi } from "vitest";
 import { DockerSandbox, type DockerSandboxOptions } from "@harness/runtime/sandbox";
 import { DockerEngine } from "../../src/sandbox/docker/engine.ts";
+
+// Each test has some containers, and up to four files operate at one time. More tests at one time overload a small computer.
+vi.setConfig({ maxConcurrency: 2 });
 
 const run = promisify(execFile);
 const packages = fileURLToPath(new URL("../../../", import.meta.url));

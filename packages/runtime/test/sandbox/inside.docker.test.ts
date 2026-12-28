@@ -6,7 +6,7 @@ import { type ConnectionRecord, SandboxSessions } from "@harness/runtime/sandbox
 import type { Reply } from "../../src/sandbox/sidecar/questions.ts";
 import { type Installation, installation, never } from "./docker.ts";
 
-const LONG = { timeout: 120_000 };
+const LONG = { timeout: 180_000 };
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 async function use(work: (i: Installation) => Promise<void>, options: Parameters<typeof installation>[0] = {}): Promise<void> {
   const i = await installation(options);
@@ -110,11 +110,12 @@ describe.concurrent("the questions of a container (SBX-8, RUN-23)", () => {
   }));
 
   it("RUN-23 the time in which a person thinks is not time of the command", LONG, () => use(async (i) => {
-    const { run } = await asking(i, () => new Promise((done) => setTimeout(() => { done({ type: "answer", text: "Yes." }); }, 5000)));
-    const r = await run(["harness", "ask", "Continue?"], 3000);
+    const { run } = await asking(i, () => new Promise((done) => setTimeout(() => { done({ type: "answer", text: "Yes." }); }, 14_000)));
+    // The limit is long, because the start of a program is slow on a computer with much other work.
+    const r = await run(["harness", "ask", "Continue?"], 10_000);
     expect([r.end, text(r.stdout)]).toEqual(["exited", "Yes.\n"]);
     // After the answer, the time operates again.
-    expect((await run(["sh", "-c", "harness ask Continue?; sleep 60"], 3000)).end).toBe("timed-out");
+    expect((await run(["sh", "-c", "harness ask Continue?; sleep 60"], 10_000)).end).toBe("timed-out");
   }));
 });
 

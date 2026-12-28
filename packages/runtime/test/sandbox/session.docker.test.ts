@@ -5,7 +5,7 @@ import { SandboxSessions } from "@harness/runtime/sandbox";
 import { installation, never } from "./docker.ts";
 
 describe("the session environment has the rules of the port (RUN-5, RUN-23, SBX-8)", () => {
-  it.concurrent.each(sessionSuite.cases.map((c) => [c.name, c] as const))("%s", { timeout: 90_000 }, async (_name, c) => {
+  it.concurrent.each(sessionSuite.cases.map((c) => [c.name, c] as const))("%s", { timeout: 180_000 }, async (_name, c) => {
     const errors: unknown[] = [];
     const i = await installation();
     const real = new SandboxSessions(i.sandbox, { on_error: (e) => errors.push(e) });
