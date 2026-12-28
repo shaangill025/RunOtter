@@ -132,6 +132,8 @@ describe("a hostile worktree", () => {
     writeFileSync(outside, "2");
     writeFileSync(join(dir, "a"), "1");
     writeFileSync(b, "2");
+    // Linux measures the time of a change in steps of some milliseconds.
+    await new Promise((done) => setTimeout(done, 30));
     const all = archiveOfFolder(dir)[Symbol.asyncIterator]();
     expect((await all.next()).value).toMatchObject({ path: "a" });
     const other = join(dir, "c");
