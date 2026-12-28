@@ -156,6 +156,35 @@ describe("a changed object store", () => {
     expect((await git.changes(base.diffBase, commit)).map((c) => c.path)).toContain(".github/workflows/evil.yml");
   });
 
+  it("VER-20 a forged shallow file does not hide that a merge deletes a file of the target branch", async () => {
+    const repo = new SampleRepo();
+    const first = repo.commit({ a: "1" });
+    const tip = repo.commit({ ".github/workflows/ci.yml": "ci" });
+    repo.git("checkout", "-q", "-b", "work");
+    const x = repo.commit({ b: "1" });
+    repo.git("checkout", "-q", "-b", "side", first);
+    const side = repo.commit({ c: "1" });
+    const commit = repo.git("commit-tree", `${first}^{tree}`, "-p", x, "-p", side, "-m", "merge");
+    const honest = await open(repo.dir);
+    const base = await findBase(honest, commit, { target: "main" });
+    expect(base.diffBase).toBe(tip);
+    expect((await honest.changes(tip, commit)).map((c) => [c.path, c.change])).toEqual([[".github/workflows/ci.yml", "deleted"]]);
+    writeFileSync(join(repo.dir, ".git/shallow"), `${x}\n`);
+    expect(repo.git("merge-base", "main", commit)).toBe(first);
+    await expect(findBase(await open(repo.dir), commit, { target: "main" })).rejects.toThrow("not complete");
+  });
+
+  it("VER-22 an old commit with an unusual date does not prevent a verification", async () => {
+    const repo = new SampleRepo();
+    const tree = repo.git("rev-parse", `${repo.commit({ a: "1" })}^{tree}`);
+    const old = repo.gitInput(`tree ${tree}\nauthor t <t@example.com> 1 +051800\ncommitter t <t@example.com> 1 +051800\n\nold\n`, "hash-object", "-t", "commit", "-w", "--literally", "--stdin");
+    repo.git("reset", "-q", "--hard", old);
+    const base = repo.commit({ a: "2" }), commit = repo.commit({ a: "3" });
+    const git = await open(repo.dir);
+    expect((await findBase(git, commit, { base })).diffBase).toBe(base);
+    expect(await git.changes(old, commit)).toHaveLength(1);
+  });
+
   it("VER-22 packed objects, a shallow clone, and objects of a different repository can be read", async () => {
     const repo = new SampleRepo();
     repo.commit({ a: "1" });
@@ -171,11 +200,14 @@ describe("a changed object store", () => {
     }
   });
 
-  it("VER-22 a program git in the repository, or a relative search path, is not used", async () => {
+  it.each(["node_modules/.bin", "../linked/bin"])("VER-22 a program git in %s of the repository, or a relative search path, is not used", async (folder) => {
     const repo = new SampleRepo();
     const commit = repo.commit({ a: "1" });
+    repo.git("worktree", "add", "-q", "../linked", "-b", "x");
+    // The form of `git worktree add --relative-paths`, which older versions of git do not have.
+    writeFileSync(join(repo.dir, ".git/worktrees/linked/gitdir"), "../../../../linked/.git\n");
     const { program, marker } = markerProgram(tempFolder());
-    const bin = join(repo.dir, "node_modules/.bin");
+    const bin = join(repo.dir, folder);
     mkdirSync(bin, { recursive: true });
     cpSync(program, join(bin, "git"));
     const old = process.env["PATH"];
@@ -220,7 +252,7 @@ describe("the base", () => {
 
   it("VER-20 the order is --base, --target, the local setting, and the default branch of origin", async () => {
     const repo = new SampleRepo();
-    const [a, b, c, d] = [repo.commit({ a: "1" }), repo.commit({ a: "2" }), repo.commit({ a: "3" }), repo.commit({ a: "4", target_branch: "x" })];
+    const [a, b, c, d] = [repo.commit({ a: "1" }), repo.commit({ a: "2" }), repo.commit({ a: "3" }), repo.commit({ a: "4" })];
     repo.remoteBranch("first", a, true);
     repo.remoteBranch("second", b);
     repo.remoteBranch("third", c);

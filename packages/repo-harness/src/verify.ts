@@ -56,7 +56,7 @@ const LIMITS = {
   always: [
     "The harness reads the target branch and its newest commit from this repository. A person or a program that changed the folder .git could select a different commit. Compare the SHA of the rules commit with the Git host (VER-20).",
     "The list of secret patterns is not complete. The evidence can contain a secret (VER-11).",
-    "The harness counts the tests in each test file. It does not find a weaker assertion or a test that a helper removes (RUN-8).",
+    "The harness counts the tests in each test file. This is an estimate. It does not find a weaker assertion, a test that other code removes, or each unusual form (RUN-8).",
   ],
   accepted: "The harness did not examine who made the decision. A full SHA does not show that a person gave a permission (VER-15).",
   host: [

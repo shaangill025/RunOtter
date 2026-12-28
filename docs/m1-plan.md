@@ -136,7 +136,7 @@ M1 has two PRs: commits 2 to 6, and commits 7 to 9. **State:** the first PR cont
 
 1. `--execute-on-host` gives the code all permissions of the user. The code can then change the evidence store too. VER-12 is possible only with the container of M2.
 2. A package manifest script can change what `pnpm test` does. VER-6 finds this and asks a person. It does not prevent it.
-3. The harness counts the test calls in a test file, with no comments, texts, and skipped tests. Fewer tests need a decision. A weaker assertion, or a test that a helper removes, is not found.
+3. The harness counts the test calls in a test file, with no comments, texts, and skipped tests. Fewer tests need a decision. This is an estimate: a weaker assertion, a test that other code removes, or an unusual form is not found.
 4. The checkout contains no git data, so a check that uses `git` does not operate. Files in Git LFS are pointers in the checkout, because no filter of the user operates.
 5. **Windows is not verified.** M1 is for macOS and Linux. This does not delay M1.
 6. `--accept` and `--execute-on-host` record a decision. They do not show that a person made it: an agent with a shell on the host can give them. In M2, an agent operates in the container and a run has no such argument.

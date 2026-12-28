@@ -59,7 +59,7 @@ export function foldersOf(at: RepositoryLocation): string[] {
   const list = join(at.commonDir, "worktrees");
   const linked = (existsSync(list) ? readdirSync(list) : []).flatMap((n) => {
     const file = textOf(join(list, n, "gitdir"));
-    return file === undefined ? [] : [dirname(file.trim())];
+    return file === undefined ? [] : [dirname(resolve(join(list, n), file.trim()))];
   });
   return [...linked, ...(at.worktree === undefined ? [] : [at.worktree]), ...main, at.gitDir, at.commonDir];
 }

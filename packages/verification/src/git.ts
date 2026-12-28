@@ -77,6 +77,8 @@ export class GitReader {
   /** Has the objects of the repository as alternates. Only the copy reads it. */
   readonly #source: string;
   readonly #program: string;
+  /** The history of the repository is not complete, or an agent wrote that it is not. */
+  isShallow = false;
   readonly #copied = new Map<string, Promise<void>>();
   readonly #env: NodeJS.ProcessEnv;
 
@@ -116,6 +118,7 @@ export class GitReader {
     const objects = join(this.at.commonDir, "objects");
     if (/[\n"]/.test(objects)) throw new IncorrectInputError("the path of the repository contains a character that git cannot use");
     const shallow = textOf(join(this.at.commonDir, "shallow"));
+    this.isShallow = shallow !== undefined && shallow.trim() !== "";
     if (shallow !== undefined) writeFileSync(join(this.#git, "shallow"), shallow);
     cpSync(this.#git, this.#source, { recursive: true });
     mkdirSync(join(this.#source, "objects/info"), { recursive: true });
@@ -145,7 +148,7 @@ export class GitReader {
     let r = await this.#start(["cat-file", "-t", sha]);
     if (r.code !== 0) {
       try {
-        await this.#copyOnce(sha, ["--filter=tree:0"]);
+        await this.#copyOnce(sha, ["--filter=tree:0"], []);
       } catch (e) {
         throw e instanceof IncorrectInputError ? wrong : e;
       }
@@ -161,7 +164,7 @@ export class GitReader {
     const tree = /^tree ([0-9a-f]+)\n/.exec((await this.#run(["cat-file", "commit", commit])).toString("latin1"))?.[1];
     if (tree === undefined) throw new IncorrectInputError(`the commit ${commit} is damaged`);
     try {
-      await this.#copyOnce(tree, []);
+      await this.#copyOnce(tree, [], ["--fsck-objects"]);
       await this.#run(["rev-list", "--objects", "--quiet", tree]);
     } catch (e) {
       if (e instanceof IncorrectInputError) throw new IncorrectInputError(`the files of the commit ${commit} are absent or damaged: ${e.message}`);
@@ -169,19 +172,20 @@ export class GitReader {
     }
   }
 
-  #copyOnce(object: string, options: string[]): Promise<void> {
+  /** The form is examined only for files: an old commit with an unusual date must not prevent a verification. */
+  #copyOnce(object: string, select: string[], examine: string[]): Promise<void> {
     const known = this.#copied.get(object);
     if (known !== undefined) return known;
-    const copy = this.#copy(object, options);
+    const copy = this.#copy(object, select, examine);
     this.#copied.set(object, copy);
     return copy;
   }
 
-  #copy(object: string, options: string[]): Promise<void> {
+  #copy(object: string, select: string[], examine: string[]): Promise<void> {
     return new Promise((done, fail) => {
       const start = (gitDir: string, args: string[]) => spawn(this.#program, args, { cwd: this.#dir, env: { ...this.#env, GIT_DIR: gitDir }, timeout: TIME_LIMIT_MS, stdio: ["pipe", "pipe", "pipe"] });
-      const from = start(this.#source, ["pack-objects", "--revs", "--stdout", "-q", ...options]);
-      const to = start(this.#git, ["index-pack", "--stdin", "--fsck-objects"]);
+      const from = start(this.#source, ["pack-objects", "--revs", "--stdout", "-q", ...select]);
+      const to = start(this.#git, ["index-pack", "--stdin", ...examine]);
       let message = "", open = 2, failed = false;
       const end = (code: number | null) => {
         if (code !== 0) failed = true;

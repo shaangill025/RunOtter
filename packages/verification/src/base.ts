@@ -25,6 +25,8 @@ export async function findBase(git: GitReader, commit: string, option: BaseOptio
       throw new IncorrectInputError("the commit of --base is not an ancestor of the examined commit");
     return { diffBase: option.base, rulesCommit: option.base, source: "the option --base" };
   }
+  // An incomplete history gives an older merge base, and a merge can then hide a deleted file of the target branch.
+  if (git.isShallow) throw new IncorrectInputError("the history of this repository is not complete (.git/shallow); get the full history, or give --base");
   const { ref, source } = await targetBranch(git, option?.target);
   const tip = readRef(git.at, ref);
   if (tip === undefined) throw new IncorrectInputError(`the target branch ${ref} (${source}) does not exist`);

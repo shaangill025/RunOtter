@@ -55,11 +55,12 @@ describe("the diff guard", () => {
     const manifest = (over: object) => ({ "package.json": JSON.stringify({ name: "x", description: "a", scripts: { test: "vitest" }, ...over }) });
     expect(await conditions({ "pnpm-lock.yaml": "2", "sub/.npmrc": "script-shell=/usr/bin/true", "vitest.config.ts": "x" }))
       .toEqual(["lock-file pnpm-lock.yaml", "package-manager-config sub/.npmrc", "test-config vitest.config.ts"]);
-    expect(await conditions({ ...manifest({ description: "b", dependencies: { a: "1" }, workspaces: ["x"] }), "Cargo.toml": "x" })).toEqual([]);
-    for (const over of [{ vitest: {} }, { scripts: { test: "true" } }, { scripts: { test: "vitest", pretest: "x" } }, { jest: {} }, { packageManager: "x@1" }])
+    expect(await conditions({ ...manifest({ description: "b", dependencies: { a: "1" } }), "Cargo.toml": "x" })).toEqual([]);
+    for (const over of [{ vitest: {} }, { overrides: { a: "1" } }, { workspaces: ["x"] }, { scripts: { test: "true" } }, { scripts: { test: "vitest", pretest: "x" } }, { jest: {} }, { packageManager: "x@1" }])
       expect(await conditions(manifest(over)), JSON.stringify(over)).toEqual(["manifest-script package.json"]);
     expect(await conditions({ "package.json": "{" })).toEqual(["manifest-script package.json"]);
     expect(await conditions({ "package.json": { link: "x" } })).toEqual(["manifest-script package.json"]);
+    expect(await conditions({ Gemfile: "system('x')" })).toEqual(["manifest-script Gemfile"]);
     expect(await conditions({ Makefile: "test:\n\ttrue\n", "p/package.json": "{\"scripts\":{\"a\":\"b\"}}" })).toEqual(["manifest-script Makefile", "manifest-script p/package.json"]);
   });
 
@@ -76,9 +77,9 @@ describe("the diff guard", () => {
 
   it("RUN-8 fewer tests in a file need a decision, but more tests or a changed text do not", async () => {
     const two = "const p = [\"src/**\", \"x/**/y\"];\nit(\"a\", f);\ntest('b', f);\n";
-    const change = async (after: string) => {
+    const change = async (after: string, before = two) => {
       const repo = new SampleRepo();
-      const base = repo.commit({ "a.test.ts": two }), commit = repo.commit({ "a.test.ts": after });
+      const base = repo.commit({ "a.test.ts": before }), commit = repo.commit({ "a.test.ts": after });
       const git = await GitReader.open(repo.dir);
       onTestFinished(() => { git.close(); });
       return (await inspect(git, commit, await git.changes(base, commit), TESTS)).map((c) => c.kind);
@@ -86,8 +87,16 @@ describe("the diff guard", () => {
     for (const [after, kinds] of [
       [two.replace("test('b', f);", ""), ["deleted-test"]], [two.replace("test('b', f);", "// test('b', f);"), ["deleted-test"]],
       [two.replace("test('b', f);", "test.skip('b', f);"), ["deleted-test"]], [two.replace("test('b', f);", "const s = \"test('b', f)\";"), ["deleted-test"]],
+      ...["test('b', { skip: true }, f);", "test.skipIf(true)('b', f);", "test.only('b', f);", "test('b', { only: true }, f);"].map((t) => [two.replace("test('b', f);", t), ["deleted-test"]] as const),
       ["const p = [\"src/**\", \"x/**/y\"];\n", ["empty-test"]], ["const ok = /x/.test(\"x\");\n", ["empty-test"]],
       [`${two}it("c", f);\n`, []], [two.replace("'b'", "'renamed'"), []],
     ] as const) expect(await change(after), after).toEqual(kinds);
+    const go = "func TestA(t *testing.T) { f(context.Background()) }\nfunc TestB(t *testing.T) {}\n";
+    expect(await change("func TestA(t *testing.T) { f(context.Background()); g(context.Background()) }\n", go)).toEqual(["deleted-test"]);
+    expect(await change(go.replace("context.Background()", "nil"), go)).toEqual([]);
+    expect(await change("it('a', f);\n", "test.beforeEach(g);\nit('a', f);\n")).toEqual([]);
+    const regex = "const r = /[/*]/;\nconst q = /\"/;\nit('a', f);\nit('b', f); /* end */\n";
+    expect(await change(`${regex}// x\n`, regex)).toEqual([]);
+    expect(await change(regex.replace("it('a', f);\n", ""), regex)).toEqual(["deleted-test"]);
   });
 });

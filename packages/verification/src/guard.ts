@@ -3,9 +3,9 @@ import { type Condition, foldPath, isProtectedPath, matchesPath, sensitiveFileKi
 import { type Change, type GitReader, isFile } from "./git.ts";
 
 /** The fields of package.json that contain scripts, or the configuration of a package manager or a test tool (VER-6). */
-const MANIFEST_FIELDS = ["scripts", "packageManager", "devEngines", "pnpm", "yarn", "jest", "vitest", "mocha", "ava", "nyc", "c8", "tap"];
+const MANIFEST_FIELDS = ["scripts", "packageManager", "devEngines", "pnpm", "yarn", "workspaces", "overrides", "resolutions", "jest", "vitest", "mocha", "ava", "nyc", "c8", "tap"];
 /** Manifests that can contain scripts, but that the harness does not read. Each change to one needs a decision (VER-6). */
-const OPAQUE_MANIFESTS = ["pyproject.toml", "setup.py", "build.rs", "composer.json", "rakefile", "makefile", "gnumakefile", "deno.json", "deno.jsonc", "build.gradle", "build.gradle.kts", "pom.xml"];
+const OPAQUE_MANIFESTS = ["pyproject.toml", "setup.py", "build.rs", "composer.json", "gemfile", "rakefile", "makefile", "gnumakefile", "deno.json", "deno.jsonc", "build.gradle", "build.gradle.kts", "pom.xml"];
 
 /** Finds each condition that needs a decision from a person. It reads the commits and executes nothing. */
 export async function inspect(git: GitReader, commit: string, changes: readonly Change[], testFiles: readonly string[]): Promise<Condition[]> {
@@ -22,8 +22,9 @@ export async function inspect(git: GitReader, commit: string, changes: readonly 
       else if (!isFile(c.after)) add("deleted-test", "the test file is not a file now");
       else {
         const [before, now] = [await countTests(git, c.before.sha), await countTests(git, c.after.sha)];
-        if (now === 0 && (before > 0 || c.before.sha !== c.after.sha)) add("empty-test", `the file contains no active test now; before: ${before}`);
-        else if (now < before) add("deleted-test", `the file contains fewer active tests: ${before} before, ${now} now`);
+        if (now.active === 0 && (before.active > 0 || c.before.sha !== c.after.sha)) add("empty-test", `the file contains no active test now; before: ${before.active}`);
+        else if (now.active < before.active) add("deleted-test", `the file contains fewer active tests: ${before.active} before, ${now.active} now`);
+        else if (now.only > before.only) add("deleted-test", "the file selects only some of its tests now");
       }
     }
   }
@@ -50,18 +51,23 @@ async function manifestChange(git: GitReader, c: Change): Promise<string | undef
   return fields.length === 0 ? undefined : `changed fields: ${fields.join(", ")}`;
 }
 
+const CALL = "(?:it|test|describe|suite|scenario|context|specify)";
+const MODIFIER = "(?:only|each|for|concurrent|sequential|parallel|serial|describe|failing|fails|skip|todo|skipIf|runIf)";
 /**
  * A call or a declaration of a test in the usual tools for JavaScript, Python, Go, Rust, Java, Ruby, and Swift.
- * A method with the name `test`, for example of a regular expression, is not a test.
+ * Not a test: a method with the name `test` of a regular expression, a hook such as `test.beforeEach`, or `context.` of Go.
  */
-const TEST = /(?<![.\w$])(?:(?:Deno|t)\.)?(?:it|test|describe|suite|scenario|specify|context)\b\s*[.("'`]|\bdef\s+test|\bclass\s+Test|\bfunc\s+[Tt]est|#\[(?:\w+::)*test|@(?:Parameterized)?Test\b|\bfc\.assert\b/g;
-/** A test that does not operate. */
-const INACTIVE = /(?<![\w$])(?:it|test|describe|suite|context|specify)\.(?:skip|todo)\b|@(?:pytest\.mark\.skip|unittest\.skip|Disabled|Ignore)\b|#\[ignore\b/g;
-/** A text, or a comment. The order of the characters decides which one starts first. */
-const TEXT_OR_COMMENT = /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/.*$|^[ \t]*#(?!\[).*$/gm;
+const TEST = new RegExp(`(?<![.\\w$])(?:(?:Deno|t)\\.)?${CALL}(?:\\.${MODIFIER}\\b)*\\s*[("'\`]|\\bdef\\s+test|\\bclass\\s+Test|\\bfunc\\s+[Tt]est|#\\[(?:\\w+::)*test|@(?:Parameterized)?Test\\b|\\bfc\\.assert\\b`, "g");
+/** A test that does not operate, or that operates only sometimes. */
+const INACTIVE = /(?<![\w$])(?:it|test|describe|suite|context|specify)\.(?:skip|todo|skipIf|runIf|fails)\b|[{,]\s*(?:skip|todo)\s*:|@(?:pytest\.mark\.skip|unittest\.skip|Disabled|Ignore)\b|#\[ignore\b/g;
+/** Stops all other tests of the file. */
+const ONLY = /(?<![\w$])(?:it|test|describe|suite|context|specify)\.only\b|[{,]\s*only\s*:/g;
+/** A text, a regular expression, or a comment. The order of the characters decides which one starts first. */
+const TEXT_OR_COMMENT = /((?<=[=(,:;!&|?{}[]\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/.*$|^[ \t]*#(?!\[).*$/gm;
 
-/** The number of tests that can operate. It is an estimate: a renamed helper or a weaker assertion is not found. */
-async function countTests(git: GitReader, sha: string): Promise<number> {
+/** The tests that can operate. It is an estimate: a renamed helper or a weaker assertion is not found. */
+async function countTests(git: GitReader, sha: string): Promise<{ active: number; only: number }> {
   const code = (await git.blob(sha)).toString("utf8").replace(TEXT_OR_COMMENT, (_, text: string | undefined) => (text === undefined ? "" : '""'));
-  return Math.max(0, (code.match(TEST) ?? []).length - (code.match(INACTIVE) ?? []).length);
+  const count = (r: RegExp) => (code.match(r) ?? []).length;
+  return { active: Math.max(0, count(TEST) - count(INACTIVE)), only: count(ONLY) };
 }
