@@ -8,8 +8,8 @@ const MANIFEST_FIELDS = ["scripts", "packageManager", "devEngines", "pnpm", "yar
 const OPAQUE_MANIFESTS = ["pyproject.toml", "setup.py", "build.rs", "composer.json", "rakefile", "makefile", "gnumakefile", "deno.json", "deno.jsonc", "build.gradle", "build.gradle.kts", "pom.xml"];
 
 /** Finds each condition that needs a decision from a person. It reads the commits and executes nothing. */
-export async function inspect(git: GitReader, changes: readonly Change[], testFiles: readonly string[]): Promise<Condition[]> {
-  const found: Condition[] = [];
+export async function inspect(git: GitReader, commit: string, changes: readonly Change[], testFiles: readonly string[]): Promise<Condition[]> {
+  const found: Condition[] = (await git.collisions(commit, changes)).map((c) => ({ kind: "name-collision", path: c.path, detail: `a file system can use the same name for ${c.with}` }));
   for (const c of changes) {
     const add = (kind: Condition["kind"], detail: string) => found.push({ kind, path: c.path, detail });
     if (isProtectedPath(c.path)) add("protected-path", `the protected path is ${c.change}`);
@@ -17,7 +17,7 @@ export async function inspect(git: GitReader, changes: readonly Change[], testFi
     if (sensitive !== undefined) add(sensitive, `the file is ${c.change}`);
     const manifest = await manifestChange(git, c);
     if (manifest !== undefined) add("manifest-script", manifest);
-    if (testFiles.some((p) => matchesPath(p, c.path)) && isFile(c.before)) {
+    if (testFiles.some((p) => matchesPath(foldPath(p), foldPath(c.path))) && isFile(c.before)) {
       if (c.after === undefined) add("deleted-test", "the test file is deleted");
       else if (!isFile(c.after)) add("deleted-test", "the test file is not a file now");
       else {

@@ -63,7 +63,7 @@ The column "From" gives the milestone where the control starts to operate. A con
 | T28 | A push removes a commit that a person added to the branch | A1 | The push names the commit that the caller read. A different commit stops the push | GIT-2 | M0, M1 |
 | T29 | A changed, expired, or incomplete token gets permissions | A3, B6 | Signature first, then each claim, then the expiry time. An agent token has no more permissions than its person | IDN-1, IDN-3, ORG-4 | M0, M2 |
 | T30 | A workflow or an agent accepts a protected change with no decision of a person | A3 | The PR workflow never contains `--accept`. A person starts a separate workflow from the target branch, and the report names the record. **Partial**: the harness cannot examine who gave an argument, and on GitHub a PR can change its own workflow until VER-9 | VER-15, VER-21 | M1 |
-| T31 | A commit defines its own checks, selects its own base, or starts from an old commit with weaker checks, and the result looks independent | A3, A4 | The checks come from the newest commit of the target branch. Its own checks give code 4, not a success. The commit cannot select the base | VER-2, VER-19, VER-20 | M1 |
+| T31 | A commit defines its own checks, selects its own base, or starts from an old commit with weaker checks, and the result looks independent | A3, A4 | The checks come from the newest commit of the target branch. Its own checks give code 4, not a success. The commit cannot select the base. The name of each object is calculated again. **Partial**: an agent that can write to `.git` can move the local target branch | VER-2, VER-19, VER-20 | M1 |
 
 ## What M0 contains
 

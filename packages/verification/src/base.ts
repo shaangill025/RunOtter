@@ -17,6 +17,7 @@ export type BaseOption = { readonly base: string } | { readonly target: string }
  * a commit that starts from an old commit could use old, weaker checks. No file of the commit has an effect.
  */
 export async function findBase(git: GitReader, commit: string, option: BaseOption): Promise<Base> {
+  await git.requireCommit(commit, "the commit");
   if (option !== undefined && "base" in option) {
     await git.requireCommit(option.base, "the base");
     if (option.base === commit) throw new IncorrectInputError("the base is the examined commit");

@@ -143,7 +143,8 @@ M1 has two PRs: commits 2 to 6, and commits 7 to 9. **State:** the first PR cont
 7. A change to `checks.yaml` is examined with the old file. The new checks apply after the merge.
 8. On a Git host that uses the workflow file of the commit for a PR, such as GitHub for `pull_request`, a PR can change its own check. The result is information for the reviewer (VER-21). The settings of VER-9 come in M3.
 9. A process that leaves its process group continues after the time limit. Only a container can stop it.
-10. The reftable format of git is not supported. The command stops with code 64.
+10. An agent that can write to `.git` can move the local copy of the target branch, for example to a commit with weaker checks. The report shows the SHA. In CI, a new clone prevents this.
+11. The reftable format of git is not supported. The command stops with code 64.
 
 ## Definition of done
 

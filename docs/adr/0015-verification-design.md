@@ -5,6 +5,7 @@
 | Decision | Reason | Alternative |
 | --- | --- | --- |
 | The harness reads the references and the location of the repository with file operations. git operates only in the private folder | A git process in the repository reads its configuration, which an agent can change | git with many safe options. Each new option of git is a new risk |
+| The reader copies each necessary object through `index-pack` | git does not compare an object with its name, and it trusts the commit graph. The cross-model review used both to hide changes, and also a folder with the same name two times | Only switch off the commit graph. A changed object stays hidden |
 | One function calculates the result, and the report schema calls it too | A report cannot state a success that its own commands do not show | The caller sets the result |
 | Folders are compared by device and file number | A link, or capital letters in a name, do not hide that a folder is in a known folder of the repository | Comparison of names |
 | The path comparison for protected files joins more names than a file system does | A decision that was not necessary costs less than a protected file that was not found | An exact comparison |

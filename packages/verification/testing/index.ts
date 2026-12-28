@@ -23,8 +23,12 @@ export class SampleRepo {
   }
 
   git(...args: string[]): string {
+    return this.gitInput("", ...args);
+  }
+
+  gitInput(input: string | Uint8Array, ...args: string[]): string {
     return execFileSync("git", args, {
-      cwd: this.dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      cwd: this.dir, encoding: "utf8", input, stdio: ["pipe", "pipe", "pipe"],
       env: {
         PATH: process.env["PATH"], HOME: dirname(this.dir), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",

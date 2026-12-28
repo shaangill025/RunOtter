@@ -16,7 +16,7 @@ export type ExecutionBasis = (typeof EXECUTION_BASES)[number];
 const zCondition = z.strictObject({
   kind: z.enum([
     "protected-path", "lock-file", "package-manager-config", "test-config", "manifest-script",
-    "deleted-test", "empty-test", "no-independent-checks",
+    "deleted-test", "empty-test", "name-collision", "no-independent-checks",
   ]),
   path: zText,
   detail: zText,

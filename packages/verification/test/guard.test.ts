@@ -14,7 +14,7 @@ async function conditions(change: Files): Promise<string[]> {
   const commit = repo.commit(change);
   const git = await GitReader.open(repo.dir);
   onTestFinished(() => { git.close(); });
-  return (await inspect(git, await git.changes(base, commit), TESTS)).map((c) => `${c.kind} ${c.path}`).sort();
+  return (await inspect(git, commit, await git.changes(base, commit), TESTS)).map((c) => `${c.kind} ${c.path}`).sort();
 }
 
 describe("the diff guard", () => {
@@ -35,6 +35,20 @@ describe("the diff guard", () => {
     expect(await conditions({ ".harness": null, ".github": { link: "src" } })).toEqual([
       "protected-path .github", "protected-path .github/workflows/ci.yml", "protected-path .harness/checks.yaml",
     ]);
+  });
+
+  it("VER-15 a path that a file system can join with a different path needs a decision", async () => {
+    const repo = new SampleRepo();
+    const base = repo.commit(START);
+    const blob = repo.gitInput("{}", "hash-object", "-w", "--stdin");
+    for (const path of ["SRC/evil.ts", "package.JSON", "src/A.ts"]) {
+      repo.git("read-tree", base);
+      repo.git("update-index", "--add", "--cacheinfo", `100644,${blob},${path}`);
+      const commit = repo.git("commit-tree", repo.git("write-tree"), "-p", base, "-m", "x");
+      const git = await GitReader.open(repo.dir);
+      onTestFinished(() => { git.close(); });
+      expect((await inspect(git, commit, await git.changes(base, commit), TESTS)).map((c) => c.kind), path).toContain("name-collision");
+    }
   });
 
   it("VER-6 a lock file, a tool configuration, and a script of a manifest need a decision, but a description does not", async () => {
@@ -67,7 +81,7 @@ describe("the diff guard", () => {
       const base = repo.commit({ "a.test.ts": two }), commit = repo.commit({ "a.test.ts": after });
       const git = await GitReader.open(repo.dir);
       onTestFinished(() => { git.close(); });
-      return (await inspect(git, await git.changes(base, commit), TESTS)).map((c) => c.kind);
+      return (await inspect(git, commit, await git.changes(base, commit), TESTS)).map((c) => c.kind);
     };
     for (const [after, kinds] of [
       [two.replace("test('b', f);", ""), ["deleted-test"]], [two.replace("test('b', f);", "// test('b', f);"), ["deleted-test"]],

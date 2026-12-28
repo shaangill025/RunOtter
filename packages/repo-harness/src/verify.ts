@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
   type ChecksFile, type CommandResult, type Condition, EXECUTION_BASES, type EvidenceItem, type ExecutionBasis, VERIFY_EXIT,
-  type VerifyReport, matchesPath, verifyReportFormat, verifyResult,
+  type VerifyReport, foldPath, matchesPath, verifyReportFormat, verifyResult,
 } from "@harness/contracts";
 import {
   type BaseOption, FileEvidenceStore, GitReader, IncorrectInputError, findBase, hideSecrets, inspect, runCommand,
@@ -54,6 +54,7 @@ export function checkArguments(a: VerifyArguments): { base: BaseOption; basis: E
 
 const LIMITS = {
   always: [
+    "The harness reads the target branch and its newest commit from this repository. A person or a program that changed the folder .git could select a different commit. Compare the SHA of the rules commit with the Git host (VER-20).",
     "The list of secret patterns is not complete. The evidence can contain a secret (VER-11).",
     "The harness counts the tests in each test file. It does not find a weaker assertion or a test that a helper removes (RUN-8).",
   ],
@@ -74,14 +75,13 @@ export async function verifyCommit(a: VerifyArguments, env: NodeJS.ProcessEnv = 
   try {
     const store = new FileEvidenceStore(evidenceFolder(a.evidence, git.at, env));
     const path = searchPath(a.toolPaths ?? [], git.at);
-    await git.requireCommit(a.commit, "the commit");
     const base = await findBase(git, a.commit, option);
     const independent = await readChecks(git, base.rulesCommit);
     const checks = independent ?? (await readChecks(git, a.commit));
     if (checks === undefined) throw new IncorrectInputError(`neither the rules commit nor the commit has ${CHECKS_PATH}`);
 
     const changes = await git.changes(base.diffBase, a.commit);
-    const conditions: Condition[] = await inspect(git, changes, checks.test_files);
+    const conditions: Condition[] = await inspect(git, a.commit, changes, checks.test_files);
     if (independent === undefined) conditions.push({ kind: "no-independent-checks", path: CHECKS_PATH, detail: "the rules commit does not contain this file" });
 
     const runId = `verify-${a.commit.slice(0, 12)}-${started.replaceAll(/[-:.]/g, "")}`;
@@ -93,7 +93,7 @@ export async function verifyCommit(a: VerifyArguments, env: NodeJS.ProcessEnv = 
         origin: item.origin, environment: item.environment, created_at: new Date().toISOString(),
       }, content);
       if (!r.ok) throw new Error(`the evidence store refused the item ${id}: ${r.reason}`);
-      evidence.push({ id, origin: item.origin, environment: item.environment, ...(item.name === undefined ? {} : { name: item.name }) });
+      evidence.push({ id, origin: item.origin, environment: item.environment, ...(item.name === undefined ? {} : { name: hideSecrets(Buffer.from(item.name)).toString("utf8") }) });
       return id;
     };
     const changed = changes.map((c) => ({ path: c.path, change: c.change }));
@@ -154,7 +154,7 @@ async function execute(x: Execution): Promise<{ commands: CommandResult[]; varia
     for (const d of ["home", "tmp", "evidence"]) mkdirSync(at(d), { mode: 0o700 });
     const environment = commandEnvironment(x.checks, { path: x.path, home: at("home"), tmp: at("tmp") }, x.env);
     const planned = plan(x.checks, x.changed, at("scripts"), at("evidence"));
-    if (planned.some((p) => p.type === "verify")) await x.git.checkout(`${x.scripts}:${VERIFY_FOLDER}`, at("scripts"));
+    if (planned.some((p) => p.type === "verify")) await x.git.checkout(x.scripts, at("scripts"), VERIFY_FOLDER);
 
     const commands: CommandResult[] = [];
     let setupFailed = false;
@@ -176,7 +176,7 @@ async function execute(x: Execution): Promise<{ commands: CommandResult[]; varia
 
 /** Setup, root checks, and checks of the changed modules, then the scripts. No option can remove one. */
 function plan(checks: ChecksFile, changed: readonly { path: string }[], scripts: string, evidence: string): Planned[] {
-  const modules = checks.modules.filter((m) => changed.some((c) => m.paths.some((p) => matchesPath(p, c.path) || matchesPath(`${p}/**`, c.path))));
+  const modules = checks.modules.filter((m) => changed.some((c) => m.paths.some((p) => [p, `${p}/**`].some((q) => matchesPath(foldPath(q), foldPath(c.path))))));
   const script = (s: ChecksFile["verify"][number], n: number, module?: string): Planned => ({
     id: s.id, type: "verify", run: [...s.run, join(scripts, s.script)], exit: 0, seconds: s.seconds,
     evidenceFolder: join(evidence, String(n)), ...(module === undefined ? {} : { module }),
@@ -213,7 +213,7 @@ async function runPlanned(p: Planned, cwd: string, environment: CommandEnvironme
   const status = r.ended === "exit" ? (r.exit === p.exit && kept !== undefined ? "passed" : "failed") : r.ended === "signal" ? "failed" : r.ended;
   return {
     ...describeCommand(p), status, duration_ms: r.durationMs, evidence,
-    ...(r.exit === undefined ? {} : { exit: r.exit }), ...(details.length === 0 ? {} : { detail: details.join("; ") }),
+    ...(r.exit === undefined ? {} : { exit: r.exit }), ...(details.length === 0 ? {} : { detail: hideSecrets(Buffer.from(details.join("; ")), environment.secrets).toString("utf8") }),
   };
 }
 

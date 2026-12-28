@@ -120,6 +120,15 @@ describe("the verify scripts", () => {
     expect([r.exit_code, r.commands.map((c) => [c.id, c.module])]).toEqual([1, [["root", undefined], ["m", "billing"]]]);
   });
 
+  it("REPO-7 a different use of capital letters does not avoid the checks of a module", async () => {
+    const s = sample({ modules: [{ name: "src", paths: ["src/**"], checks: [check("strict", "exit 1")] }] }, { b: "1" });
+    s.repo.git("read-tree", s.base);
+    s.repo.git("update-index", "--add", "--cacheinfo", `100644,${s.repo.gitInput("x", "hash-object", "-w", "--stdin")},SRC/evil.ts`);
+    s.commit = s.repo.git("commit-tree", s.repo.git("write-tree"), "-p", s.base, "-m", "x");
+    expect((await verify(onHost(s))).exit_code).toBe(2);
+    expect((await verify(onHost(s, accept(s)))).exit_code).toBe(1);
+  });
+
   it("VER-19 with no file in the rules commit, the scripts and the test patterns come from the commit itself", async () => {
     const own = { ".harness/checks.yaml": checksYaml({ test_files: ["**/*.spec"], verify: [script("own", "own.sh")] }), ".harness/verify/own.sh": "exit 0\n", "a.spec": null };
     const s = sample(null, own, { "a.spec": "it('x', f)", ".harness/verify/own.sh": "exit 1\n" });
