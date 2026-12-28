@@ -12,6 +12,7 @@
     "test": "vitest run",
     "check:trace": "node scripts/trace.ts --check",
     "check:boundaries": "node scripts/boundaries.ts",
+    "acceptance": "node .harness/verify/acceptance.mjs",
     "trace": "node scripts/trace.ts --write",
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm check:trace && pnpm check:boundaries"
   },

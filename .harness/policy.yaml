@@ -1,0 +1,4 @@
+# The rules for agents in this repository. An agent must not change this file (POL-5, POL-18).
+# Tier 0: a run makes only a plan. An action with no rule gets the decision deny, but an agent can read the worktree.
+schema_version: 1
+tier: 0

@@ -112,7 +112,7 @@ A command is a list of words, with no shell.
 | 8 | audit | REPO-6, REPO-11, REPO-13 |
 | 9 | A repo harness for RunOtter itself, a CI job that uses it, sample repository, the two CI workflows, threat model, and M1 report | QLT-4, VER-21 |
 
-M1 has three PRs: commits 2 to 6, commits 7 and 8, and commit 9. Commit 9 changes only protected files and their documents, so a person decides about it (VER-19, VER-21). **State:** the first two PRs contain the commits 2 to 8. The CI workflows and the repo harness of RunOtter do not exist yet, so M1 is not complete.
+M1 has three PRs: commits 2 to 6, commits 7 and 8, and commit 9. Commit 9 changes only protected files and their documents, so a person decides about it (VER-19, VER-21). **State:** all commits exist. [The report](m1-report.md) shows the result and what needs a person.
 
 ## Tests
 
