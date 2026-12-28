@@ -63,7 +63,7 @@ $XDG_STATE_HOME/runotter/         # or ~/.local/state/runotter, as in M1
   log.db                          # events of all runs
   runs/<org>/<run>/lock.db        # one executor
   runs/<org>/<run>/git/           # private git data; no container mounts it (SBX-9)
-  runs/<org>/<run>/worktree/      # the only folder that the container mounts (SBX-2)
+  runs/<org>/<run>/worktree/      # the clean files; the container gets a copy in a volume (I3)
 ```
 
 IDs become folder names with the function `nameOf` of the evidence store, because macOS does not see the difference between capital and small letters.
@@ -103,20 +103,22 @@ Two pure functions of `contracts` are used by both halves: `exclusionOf(resoluti
 4. Refuse the start commit if two of its paths can be the same file (`GitReader.collisions`).
 5. Write the files to `worktree/` with `checkout-index`. The folder contains no `.git` entry.
 
-**Candidate commit** (after `SandboxPort.remove`)
+**Candidate commit** (after `copyOut`)
+
+Because of the [Docker test](docker-test.md), the source is the archive of the volume, not a folder of the host. A small interface gives the names as bytes, the kind of each entry, the text of a link, the execute bit, and the content. The steps below use it in the place of `lstat` and `O_NOFOLLOW`. It never unpacks the archive. The tests also use an implementation for a folder.
 
 1. Walk through the worktree with file operations, one folder at a time. Use `lstat`, read names as bytes, and never follow a link.
 2. In each folder: if a name can be `.git` for a file system or git, keep the path as an error. If `.gitignore` is a normal file, copy it to the ignore folder. If it is a link, do not use it (SBX-10).
 3. Ask git about the names of this folder, in the ignore folder. Do not enter a folder that is left out. An error of step 2 in a folder that is left out has no effect.
 4. Add each path of the target commit and of the start commit that exists and that was left out. Examine each part of the path: if a parent is a link, the path does not exist.
 5. Fail the run with the path as the reason for: a name like `.git`, a pipe, a socket, a device, a name that is not UTF-8, a name with `\`, or a file above 100 MB (G8).
-6. Open each file with `O_NOFOLLOW`, compare its device and file number with step 1, and give the bytes to `hash-object --stdin --no-filters`. A link is stored as the text of its target. The mode is `100755` if the owner can execute the file, or else `100644`.
+6. For a folder, open each file with `O_NOFOLLOW` and compare its device and file number with step 1. The archive needs neither. Give the bytes to `hash-object --stdin --no-filters`. A link is stored as the text of its target. The mode is `100755` if the owner can execute the file, or else `100644`.
 7. Keep each submodule entry of the start commit as it is (G8).
 8. Build a new index from the list. **Compare the index with the list.** A difference is an error of the harness and fails the run.
 9. Make the commit with a fixed author (F8) and the time of the `engine.session` event `started` of this session. The event `ended` is not in the log yet and gets a new time at each attempt. A repeated commit for the same session thus gets the same SHA. If the files did not change, use the current commit (RUN-36).
 10. Move the reference with its expected old value. Then append `engine.session` (`ended`), `candidate.created` with the changed paths from `changes(start, candidate)`, and the change to `checking`, in one append.
 
-The list has no exception for empty places of the sandbox: `remove` deletes them first.
+The driver gives two lists with the archive (plan-shared.md). The empty places that it made for absent protected paths are left out. A masked path keeps the entry of the start commit.
 
 **Push.** `push({ address, branch, sha, expected, credential, ca_file })` sends one commit from the private folder. The publication calls it.
 

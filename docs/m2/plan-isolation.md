@@ -7,7 +7,7 @@ Labels: decisions are I1 to I18, gaps are X1 to X17, and needs from the other pl
 Marks in this plan:
 
 - **Checked**: read in SPEC.md, in the code, or in official documentation on 2026-12-27.
-- **To test**: an assumption. No container was started for this plan. Step 0 of the commit list must test it before the contracts are fixed.
+- **To test**: an assumption. No container was started for this plan. The [Docker test](docker-test.md) answered the questions of the sandbox. No other assumption is tested.
 
 ## Goal
 
@@ -28,7 +28,7 @@ The approved decisions stay: strict TypeScript, pnpm workspaces, Zod, TypeScript
 | --- | --- | --- | --- | --- |
 | I1 | Which container runtime on macOS? | Local Docker, behind `SandboxPort`. All Docker code is in one folder. On a Mac, containers operate in a Linux VM ([Docker][d-mac]). Docker Desktop is free for personal use and for small businesses; a larger company needs a subscription ([license][d-lic]) | **Apple `container`**: one VM for each container, which is a stronger limit, but it needs macOS 26 and Apple silicon, its [command reference][a-ref] shows no process limit (SBX-4), and name lookup between containers is limited. Examine it again after M2. **Docker Sandboxes**: [one microVM for each sandbox][d-sbx], but it brings its own network and credential rules, which would be a second policy system | User confirms |
 | I2 | How does the harness control Docker? | The Docker Engine API on the local socket, with `node:http`. The daemon reports the exit code of each command | The `docker` command: some of its own errors use the same exit codes as the command in the container. A client library: a new production dependency | Review |
-| I3 | How does the worktree get into the implementation container? | A bind mount of the worktree only, with protected paths mounted read-only on top. Before each `create`, the driver refuses a link in a mount source (M-1). The diff guard is the second control (M-2) | A Docker volume that is case-sensitive: it removes the problem of `.HARNESS`, but the file list of SBX-10 must then read an archive. Use it if step 0 shows that the mount is not sufficient. This changes both plans, so step 0 comes before the contracts | Review, after step 0 |
+| I3 | How does the worktree get into the implementation container? | **Changed after the [Docker test](docker-test.md).** A Docker volume with a copy of the files. It respects capital letters. Masked files are not in it, protected paths are read-only mounts of parts of the volume, and the folders above them are mounts too. After the stop, the harness reads an archive and does not unpack it. The diff guard is the second control (M-2) | A bind mount of the worktree: on macOS, `cat .ENV` printed the masked `.env`, and `JENKINSFILE` changed the protected `Jenkinsfile` | **User**, because SBX-2 needs a change of its text |
 | I4 | How does the container get network access? | No access by default. A second container, the **sidecar**, has the proxy and the question channel. The agent container is only on an internal network | A proxy on the host: an internal network can still reach host services on its gateway address, unless the network uses the mode `isolated` ([Docker][d-iso]) | Review |
 | I5 | Can a container reach a Git host or a package registry? | No container can reach a Git host, also if the policy names it. This includes `setup` of the verification, because it executes code of the candidate. A registry only if the policy names it. A person must know the remaining risk (limit 1) | Permit `github.com`, as in the example of SPEC.md section 5: a list of hosts cannot separate two accounts, so code can push data to an account of an attacker | **User** |
 | I6 | Where do the four tools operate? | The loop operates outside the container. All four tools, also read, write, and edit, operate in the container through `SandboxPort.exec` | Read and write on the host: a link that changes between the decision and the operation can lead outside the worktree (T8, T9 of the threat model). The loop in the container: it would need the run key | Review |
@@ -98,20 +98,20 @@ An `engines/own-loop` that needs the gateway gets only `baseUrl` and `runKey`. I
 
 ### `SandboxPort`
 
-It has `create`, `exec`, `remove`, and `list`. `create` refuses a second container for the same run.
+It has `create`, `exec`, `remove`, and `list`. New: `stop`, `copyIn`, `copyOut`, `setNetwork`, `endProcesses`, and the removal of a volume. `create` refuses a second container for the same run.
 
 | Behavior | Why |
 | --- | --- |
 | A purpose: implementation or verification. One active container for each run and purpose. A verification container names its candidate commit | VER-1. There is no `driver` purpose in M2: no acceptance condition needs it |
-| `create` refuses a mount source with a link in one of its parts below the run folder | SBX-2, see M-1 |
+| `create` refuses a protected or masked path with a link in one of its parts | SBX-2, see M-1 |
 | `exec` gets standard input as bytes, and gives output as bytes with a size limit and a hash | A file content must not be in an argument. A text can change bytes |
 | `exec` gives the start, the duration, and the kind of end from outside. Only a normal end has an exit code | VER-12, X4 |
 | `copyIn` operates only before the first start. It stores a link as a link and never follows it | VER-1, SBX-2 |
-| `copyOut` operates only after `stop`, and gives an archive as data with limits | VER-12 |
+| `copyOut` operates only after `stop`, and gives an archive as data with limits. The implementation container uses it too (I3). No code unpacks the archive on the host: on macOS, two names can become one file | VER-12, SBX-10 |
 | `setNetwork(hosts)`: the new list of permitted hosts. Each name must be in the list of now, so a list can only become smaller. A connection to a removed host closes. An empty list means no network | VER-3, POL-17 |
 | `endProcesses` stops all processes of the agent user. If one stays, the container starts again | A process of an earlier command can change the next result |
 | Masked paths: the container sees an empty file or folder | POL-22 |
-| `remove` stops the full container, not only the first process. It returns after no process can write to the worktree, and after it deleted its own placeholders (M-1). It can be repeated | SBX-10, RUN-13. In part A of the engine experiment, a child process continued after its engine got `SIGKILL` |
+| `remove` stops the full container, not only the first process. It returns after no process can write to the volume. It can be repeated. It does not remove the volume | SBX-10, RUN-13. In part A of the engine experiment, a child process continued after its engine got `SIGKILL` |
 | `list` gives only containers of this installation, also after a crash | Recovery |
 | An abort signal | RUN-13, RUN-19 |
 
@@ -153,20 +153,22 @@ Requirements: SBX-1 to SBX-8, POL-16, RUN-5.
 
 1. The image name must contain a digest. The driver refuses a tag. It compares the digest of the local image and records it (SBX-7). It never downloads an image during a run.
 2. The container has a read-only root file system, a small temporary folder with a size limit, no capabilities, `no-new-privileges`, the default seccomp profile, a user that is not root, an init process of a different user, and limits for CPU, memory, processes, and time ([options][d-run]). The swap limit is the same as the memory limit.
-3. It mounts only the worktree. It has no Docker socket, no home folder, and no variable of the host environment (SBX-2).
-4. In `planning`, the full worktree is mounted read-only (RUN-3). In `running` and `repairing`, a new container gets write access.
+3. It mounts only the volume with the copy of the worktree (I3). It has no Docker socket, no home folder, and no variable of the host environment (SBX-2).
+4. In `planning`, the full volume is mounted read-only (RUN-3). In `running` and `repairing`, a new container gets write access.
 5. Each container, network, and volume has labels with the installation ID, the run ID, and the purpose. After a crash, the runtime finds them by label. It removes only objects with its own installation ID.
 
-**M-1, protected paths.** The source of a read-only mount is inside the worktree, and the agent can write there. A mount has four weak points:
+**M-1, protected paths.** The [Docker test](docker-test.md) changed this part. The driver makes one volume for each run and gives it the files as an archive before the first start. Rules:
 
-- **A link as the source.** If `.github`, `.harness`, or `Jenkinsfile` is a link to `~/.ssh`, Docker can follow it and mount the folder of the host. The link can come from the repository, or from an earlier session before a repair or a recovery. **Rule:** before each `create`, no container of the run operates. The driver then examines each part of each mount source below the run folder, with `lstat`. A link, or an entry that is not a file or a folder, stops the run with its path as the cause. The driver also makes sure that the full real path is inside the run folder. This applies to protected paths and to masked paths.
-- **A path that does not exist,** for example `Jenkinsfile`. Docker needs a place for the mount, and this can make an empty file or folder in the worktree. The driver keeps the list of these placeholders in a label of the container. `remove` stops the container, deletes the placeholders, and only then removes the container. Before **each** deletion, the driver examines each part of the path below the run folder with `lstat`, not only the last part. If a part is a link, it deletes nothing at this path: the agent can replace a parent folder with a link to a folder of the host. It deletes only an empty file or an empty folder, and never a folder with its contents. No process can change the path between the examination and the deletion, because the container stopped. After a crash, the label is still there. A placeholder that was not deleted stays, and the diff guard finds it if it is in the commit. The file list of SBX-10 needs no exception.
-- **A folder above the protected path.** If the agent can rename `.github`, a new `.github/workflows` is not protected. **To test in step 0.**
-- **Different letters.** On the file system of macOS, `.HARNESS` can be the same folder as `.harness`, but the mount protects only one name. **To test in step 0.** If the write succeeds, use the alternative of I3.
+- **Names.** The volume respects capital letters, so `.HARNESS` is a different folder and has no effect on `.harness`. If the agent makes such a folder, the candidate commit has a name collision, and the run fails.
+- **Read-only parts.** Each protected path is a read-only mount of the same part of the volume. The folders above them, `.github` and `.gitlab`, are also mounts, with write access. If not, the agent can rename `.github` and make a new one.
+- **A path that does not exist,** for example `Jenkinsfile`. The driver puts an empty file or folder in the volume and mounts it read-only. It keeps the list of these places in a label of the volume. The agent cannot change them, so the file list of SBX-10 leaves out exactly the paths of this list.
+- **Links.** Docker refuses a part of the volume that is a link to the outside. The driver also refuses to start if a protected path, a masked path, or a folder above them is a link in the archive or in the last file list.
+- **No folder of the host** is mounted in the container.
+- **Life of the volume.** It stays for a repair and for a recovery, with the labels of the run. The runtime removes it when the run ends.
 
 **M-2, second control.** The diff guard fails each candidate commit that changes a protected path (RUN-8). The checks come from the target commit. Thus a write that goes around the mount cannot change the checks of the run.
 
-**M-3, excluded files.** `bash cat .env` goes around the gate. The driver masks each existing path that `BASELINE_READ_EXCLUSIONS` excludes. The mask exists only in the container. The file on the host stays, so the file list of SBX-10 reads the real content. A test must show that a mask never becomes a change or a deletion in the candidate commit.
+**M-3, excluded files.** `bash cat .env` goes around the gate. The driver does not put the content of a path that `BASELINE_READ_EXCLUSIONS` excludes into the volume. It puts an empty file or folder there, as a read-only mount. For these paths, the candidate commit keeps the entry of the start commit. A test must show that a mask never becomes a change or a deletion in the candidate commit.
 
 ### Proxy
 
@@ -190,7 +192,7 @@ Requirements: SBX-1 to SBX-8, POL-16, RUN-5.
 
 Requirements: VER-1, VER-3, VER-6, VER-10, VER-12, VER-13, RUN-7, RUN-8, RUN-9, RUN-14, RUN-18.
 
-1. The engine stops. The runtime removes the implementation container (`remove`). A repair starts with a new one. Then the foundation part makes the candidate commit (RUN-7, SBX-10).
+1. The engine stops. The runtime stops the implementation container, reads the archive (`copyOut`), and removes the container (`remove`). A repair starts with a new container on the same volume. Then the foundation part makes the candidate commit (RUN-7, SBX-10).
 2. The host controls operate with no code of the commit, in this order. (a) A protected path (RUN-8, X11) or a name collision fails the run. (b) A path outside the affected modules writes `plan.invalidated`, and the run goes to `planning` (RUN-18). (c) A deleted or empty test (RUN-8) or an item of the list of VER-6 makes a `verification` decision for a person. The first condition that applies gives the result, so a change to `.github/workflows` outside the plan fails the run and does not go to `planning`. The function `inspect` of `guard.ts` finds (a) and (c) already. `VerificationPort.inspect` gives the result, and the run control writes the event. No container starts before these controls are complete.
 3. The runtime makes a **new** container for this commit (VER-1). It copies in the clean checkout, with each link stored as a link. The verify scripts of the target commit go to a separate folder outside the checkout, so a link in the checkout cannot change their place.
    **Masks:** each file that `BASELINE_READ_EXCLUSIONS` excludes is an empty file in the copy, and `.harness/tasks/` is empty. If not, a test of the candidate could print `.env` or a verifier, and the repair input would give it to the agent. A check that needs such a file fails. This includes `.npmrc`, so `setup` sees an empty one. The report names each masked path (X17).
@@ -326,7 +328,7 @@ This plan does not change SPEC.md. A person must approve each text.
 | X13 | The daily budget has no time zone | Add to GW-3: "The day is the UTC day of the reservation." (I11) |
 | X14 | **Removed after the review.** The assurance level of a run is work of M3 (section 11). One question stays: ASR-2 rejects a run with no confirmed level, but M2 calculates none | The question and the proposed text are in `plan-shared.md`. The person decides |
 | X15 | With a personal token, the author of an agent PR is the person. GIT-4 cannot separate them by name | Add to GIT-4: "If the agent and the person use the same account, an object that the harness made has the kind `agent`. The harness must keep the IDs of these objects. Each other object has the kind of the account." |
-| X16 | SBX-4 has no limit for disk space. A bind mount can fill the disk of the host | Add "disk space" to SBX-4: "If the container runtime has no such limit, the runtime must measure the size and stop the container." |
+| X16 | SBX-4 has no limit for disk space. A volume can fill the disk of Docker | Add "disk space" to SBX-4: "If the container runtime has no such limit, the runtime must measure the size and stop the container." |
 | X17 | VER-2 wants a clean checkout of the commit. POL-22 excludes files of the same checkout from the agent, but a check can print them, and VER-10 gives this output to the agent | Add to VER-2: "In a verification for a run, each file that POL-22 excludes must be empty. A file that is excluded only because of a finding that a person permitted (SEC-6) keeps its content. The report must name the empty files." |
 
 X11 and X14 can change the state machine or the start of a run. Examine them first, together with the foundation plan. X12 completes foundation G10.
@@ -338,7 +340,7 @@ X11 and X14 can change the state machine or the start of a run. Examine them fir
 | N1 | `append(event, idempotency key)` that is durable when it returns and hides secrets first (EVT-4) | All |
 | N2 | `gate(action)` with a decision, a rule ID, and an action digest, and a wait for `ask` | Own loop, publication |
 | N3 | A policy snapshot with aliases, hosts, limits, and image, and a signal for a revocation | Sandbox, gateway |
-| N4 | A worktree with no git data, and its file list. The list starts only after `remove`, so it needs no information about mounts or masks | Sandbox |
+| N4 | A worktree with no git data, and its file list. The list starts only after `copyOut`. It needs the two lists of the driver: the places for absent protected paths, and the masked paths | Sandbox |
 | N5 | `makeCandidate(run)` that gives a SHA. It must require that no container of the run operates | Verification |
 | N6 | A clean checkout of a SHA as a folder or an archive | Verification |
 | N7 | A push of one SHA from the private git folder to a given address, with a credential that is not in an argument, and an optional CA file from the caller. Plain `http` is refused | Publication |
@@ -364,7 +366,7 @@ Each commit has its tests. A commit with the mark **D** needs Docker. Rows 0 to 
 | 0 | SB | **Before the contracts:** the Docker test DT-1 to DT-8 of `plan-shared.md`. Its code is temporary and is not merged. **D** | – |
 | 1 | S | Shared commit S1: the approved changes of SPEC.md and of the architecture document, and the ADRs for the decisions | – |
 | 2 | S | Shared commits S2 to S4: root files, support for `packages/engines/*`, schemas, ports, contract suites, fakes, and the scripted provider | SBX-1, VER-12, GW-3, RUN-14 |
-| 3 | SB | The tests of step 0 as permanent tests, and the check of mount sources and placeholders. **D** | SBX-2, SBX-3 |
+| 3 | SB | The tests of step 0 as permanent tests, and the check of links, places, and masks in the volume. **D** | SBX-2, SBX-3 |
 | 4 | SB | Docker driver: create, exec, limits, labels, removal, digest. **D** | SBX-1, SBX-4, SBX-6, SBX-7, POL-16 |
 | 5 | SB | Mounts, masks, copy in, stop, copy out, end of processes. **D** | SBX-2, SBX-5, VER-12 |
 | 6 | SB | Proxy as a program with no Docker, and its tests | SBX-3 |
@@ -416,9 +418,9 @@ The contract suites operate on the fake and on the real implementation. Tests th
 
 ### Sandbox
 
-- **A link as a mount source:** `.github`, `.github/workflows`, `.harness`, `Jenkinsfile`, and `.env` are each a link to a marker folder or file of the host, with an absolute and a relative target. The link comes from the target commit, from the agent before a repair, and from the agent before a recovery. No container starts, and the marker is never visible.
-- **Placeholders:** for a repository with no protected files, the candidate commit contains no added path. The same applies after a crash of the harness, after a second `remove`, and after a rename of the folder above. A placeholder that is now a link or has content is not deleted.
-- **A link above a placeholder:** the agent replaces the parent folder of a placeholder with a link to a marker folder of the host. This folder contains an empty file and an empty folder with the names of the placeholders. After `remove`, also when it is repeated after a crash, both still exist.
+- **A link at a protected or masked path:** `.github`, `.github/workflows`, `.harness`, `Jenkinsfile`, and `.env` are each a link to the outside, with an absolute and a relative target. The link comes from the target commit, from the agent before a repair, and from the agent before a recovery. No container starts. A link that comes between `create` and `start` also stops the start.
+- **Empty places:** for a repository with no protected files, the candidate commit contains no added path. The same applies after a crash of the harness, and after an attempt to rename the folder above. A masked file is the same in the start commit and the candidate commit.
+- **Capital letters:** the agent makes `.HARNESS/policy.yaml`, `JENKINSFILE`, and `.ENV`, and reads `.ENV`. No protected file changes, no secret is visible, and the candidate commit fails with a name collision. The test operates on macOS and Linux.
 - **Files:** a write to each protected path, through a link, a hard link, a rename of the folder above, a path that does not exist, and different letters. The sandbox prevents it, or the diff guard fails the commit. The test records which one.
 - **Contents:** no home folder, Docker socket, key, token, git data, or host variable is in the container. A marker value in each place on the host is not found.
 - **Limits:** too many processes, too much memory, too much disk space, endless output, and a process that ignores the stop signal. The host stays available, and the container is removed.
@@ -499,7 +501,7 @@ Source: the [report of part A](../engine-experiment.md), only for Claude Code 2.
 | After a `SIGKILL` of an engine, its child process continued | `remove` always stops the full container (P7) | The adapter makes the last event if the engine gives none |
 | Both engines operate with a read-only system, no privileges, and folders that they can write for their state | None. The own loop needs no such folder | M3 adds a writable folder for the state of the engine to the port. It is not inside the worktree |
 | The sandbox of Codex does not start with no privileges | None | The container is its only limit. The harness does not give it more permissions for this |
-| A project file can remove the control of an engine. An empty read-only folder on top of `.codex` stopped the tested case (proposal P8) | None. The masked paths of the port give an empty file or folder for a path that exists | The harness adds `.codex` to the masked paths. M3 must also make the mask read-only, and make it if the path does not exist. The rules of M-1 for a link and a placeholder then apply. A `.codex` that is a file is still open |
+| A project file can remove the control of an engine. An empty read-only folder on top of `.codex` stopped the tested case (proposal P8) | None. The masked paths of the port give an empty read-only file or folder (M-3) | The harness adds `.codex` to the masked paths, also if it does not exist. The rules of M-1 for a link and an empty place then apply. A `.codex` that is a file is still open |
 | An agent can write to the configuration folder of its own engine. This was not tested | None | The configuration files are read-only, or the adapter writes them again before each start |
 | With normal settings, an engine contacts other addresses | None. The proxy applies the limit | The adapter uses the settings of the report |
 

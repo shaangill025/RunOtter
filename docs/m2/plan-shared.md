@@ -8,8 +8,8 @@ IDs: F and G are decisions and gaps of the foundation plan. I and X are those of
 
 | Step | Contents | Owner |
 | --- | --- | --- |
-| 0 | The permission for the Docker test, and the answers to P1, P2, and P7 of the [engine experiment](../engine-experiment.md). Part A is complete | Person |
-| 1 | The Docker test (last section). Its result can change I3 and I4 and the port of the sandbox | Session SB |
+| 0 | The answers to I3 and to P1, P2, and P7 of the [engine experiment](../engine-experiment.md). Part A is complete | Person |
+| 1 | The Docker test. **Complete:** [docker-test.md](docker-test.md). It changes I3. I4 stays | – |
 | – | **The approval of M2.** Nothing below starts before it | Person |
 | S1 | The approved changes of SPEC.md, `docs/architecture.md`, the ADRs, and the threat model | Shared session |
 | S2 | Root files, empty packages, and the move of the reader of `checks.yaml` | Shared session |
@@ -259,9 +259,11 @@ export type AskPerson = (question: { text: string; blocking: boolean }, signal: 
 
 **Corrections for the sandbox port**
 
-- `remove` deletes the empty places that the driver made for protected paths that did not exist. The file list of SBX-10 has no exception for them. After a crash, the driver must still know them, for example from a label.
+- The driver gives two lists after `copyOut`: the empty places that it made for absent protected paths, and the masked paths. The file list of SBX-10 leaves out the first and keeps the entry of the start commit for the second. After a crash, the lists come from a label of the volume.
+- `SessionEnvironment.close` gives the archive and the two lists, not a folder.
+- `end` of `check.result` uses the rules for DT-7 in [docker-test.md](docker-test.md).
 - M2 has the purposes `implementation` and `verification`, and no `driver`.
-- `remove` returns only when the host sees the last write of the container.
+- `copyOut` starts only after the stop, so the archive contains the last write.
 - `list` gives each container of the installation with its run and purpose.
 - **Masks (POL-22) apply to both purposes.** If the verification container shows `.env`, a candidate test can print it, and the repair input then gives it to the agent. The two containers of a red-green proof have the same masks. Two results of this rule:
   - `**/.npmrc` is in the exclusions, so `setup` and the checks see an empty file. This repository has such a file. A check that needs a masked file fails, and the report names the masked paths.
@@ -372,8 +374,8 @@ F and G are in plan-foundation.md, and I and X are in `plan-isolation.md`. S1 ch
 | P3: is an answer with no decision a failure? | Accept it, but it makes ASR-8 a little weaker. It has no effect on M2, so it can also wait until M3 |
 | P6 and P8: the rules of the gateway for a used budget, and the empty mount | Accept them. The output limit of P6 was in the plan before. Its status 429 is new in M2. Only M3 needs P8 |
 | P4: the gateway supplies the model snapshot | Do not decide now. M3 |
-| Docker test (2 hours, local containers) | Permit it before the approval of M2: its result can change I3 and I4 |
-| I1: container runtime. Necessary before the Docker test | Local Docker, behind `SandboxPort` |
+| I3: a volume in the place of the bind mount, because a masked secret was readable on macOS | Yes. New text for SBX-2: “The container must mount only the worktree, or a volume that contains only a copy of its files.” |
+| I1: container runtime | Local Docker, behind `SandboxPort` |
 | Assurance level (ASR-2, next section) | It stays in M3. M2 records `not-calculated` |
 | F2: control plane as a separate process | No. The same API, in the process of the command |
 | F3: signing key of the local token issuer | An Ed25519 key in a file with mode 0600 |
@@ -438,7 +440,7 @@ In both cases, a setting of the repository on the Git host is not the control �
 
 ## Docker test before the contracts
 
-This test starts containers, so it needs its own permission of the person (step 0). It uses only temporary folders and an image with a locked digest. It is not production code. The limit is 2 hours. **S3 and S4 wait for its result**, because an alternative of I3 (a volume in the place of a mount) also changes how stream A reads the worktree.
+This test started containers, so it had its own permission of the person. It uses only temporary folders and an image with a locked digest. It is not production code. The limit is 2 hours. **The test is complete, and [docker-test.md](docker-test.md) has the answers.** S3 and S4 waited for it, because an alternative of I3 (a volume in the place of a mount) also changes how stream A reads the worktree.
 
 | # | Question | If the result is bad |
 | --- | --- | --- |
@@ -451,4 +453,4 @@ This test starts containers, so it needs its own permission of the person (step 
 | DT-7 | Does the Engine API give the exit code, the memory limit, and a lost container as different results? | Change the values of `end` in `check.result` |
 | DT-8 | Can the same container lose its network after `setup`, also for a process that operates already? | Two containers and a copy between them |
 
-The result is one table with the versions of Docker, the file system, and the operating system. It goes into the ADR for I3 and I4 in S1. Linux results come from the CI job later, and a different result there needs a new decision.
+The result goes into the ADR for I3 and I4 in S1. Linux results come from the CI job later, and a different result there needs a new decision.
