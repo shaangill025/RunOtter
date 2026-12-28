@@ -325,7 +325,7 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
   it("SBX-4 X16 an error of the measurement stops the container", LONG, () => use(async (i) => {
     const { sh } = await started(i, []);
     // The control: folders that come and go are no error.
-    expect((await sh("for n in $(seq 1 4000); do mkdir -p t/a/b; rm -r t; done")).end).toBe("exited");
+    expect((await sh(`perl -e 'for (my $end = time + 4; time < $end;) { mkdir $_ for "t", "t/a", "t/a/b"; rmdir $_ for "t/a/b", "t/a", "t" }'`)).end).toBe("exited");
     const r = await sh(`perl -e 'for (1 .. 30) { mkdir "d" x 200; chdir "d" x 200 or die } sleep 60'`, 70_000);
     expect([r.end, i.lost]).toEqual(["container-lost", [expect.stringContaining("error: a file: File name too long")]]);
   }));

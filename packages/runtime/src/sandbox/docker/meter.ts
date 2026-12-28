@@ -11,6 +11,9 @@
  * of a process is empty, and a thread can have its own list of open files. So the program examines each thread, but it
  * reads a list or a memory that threads share only one time (`kcmp`). It reads a process immediately when it finds it.
  *
+ * With AppArmor, Linux refuses to show a process that Docker starts in the container, until it has the profile of the
+ * container. The program reads it again until it can, or until the limit of time stops the container.
+ *
  * It is Perl, because the image has it and Node cannot call `kcmp`. It prints no text of the agent.
  */
 const PROGRAM = String.raw`
@@ -21,7 +24,8 @@ use POSIX ();
 $| = 1;
 my ($place, $seconds, $limit) = @ARGV;
 sub fail { print "error: $_[0]\n"; exit 1 }
-sub gone { $!{ENOENT} || $!{ESRCH} || $!{ENOTDIR} || fail("$_[0]: $!") }
+my $refused = 0;
+sub gone { return $refused = 1 if $_[0] eq "an open file" && $!{EACCES}; $!{ENOENT} || $!{ESRCH} || $!{ENOTDIR} || fail("$_[0]: $!") }
 my $calls = { aarch64 => [272, 43], x86_64 => [312, 137] }->{(POSIX::uname())[4]} or fail("this processor is not known");
 my ($kcmp, $statfs) = @$calls;
 
@@ -50,7 +54,7 @@ if ($child == 0) {
 }
 
 my $dev = (stat $place)[0];
-$SIG{ALRM} = sub { fail("no size in $limit seconds") };
+$SIG{ALRM} = sub { fail("no size in $limit seconds" . ($refused ? ", a process cannot be read" : "")) };
 for (my $end = time + $seconds; time < $end; sleep 1) {
   alarm $limit;
   my ($length, $blocks, $n) = (0, 0, 0);
@@ -72,10 +76,14 @@ for (my $end = time + $seconds; time < $end; sleep 1) {
         my ($type, $folder, $known) = @$_;
         next if grep { syscall($kcmp, $thread, $_, $type, 0, 0) == 0 } @$known;
         push @$known, $thread;
-        each_name("/proc/$thread/$folder", "the open files", sub {
-          my @s = stat $_[0] or return gone("an open file");
-          $add->(@s) if $s[3] == 0 && $s[0] == $dev && S_ISREG($s[2]) && !$seen{$s[1]}++;
-        });
+        do {
+          select undef, undef, undef, 0.02 if $refused;
+          $refused = 0;
+          each_name("/proc/$thread/$folder", "an open file", sub {
+            my @s = stat $_[0] or return gone("an open file");
+            $add->(@s) if $s[3] == 0 && $s[0] == $dev && S_ISREG($s[2]) && !$seen{$s[1]}++;
+          });
+        } while $refused;
       }
     });
   });
