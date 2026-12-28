@@ -36,7 +36,7 @@ S2 changes `.github/workflows/`, `package.json`, `pnpm-workspace.yaml`, `pnpm-lo
 | `plan.approved` | Optional `waiver`: rule name, owner, expiry date | – | G3, ORG-6 |
 | `check.result`, source `check` | `end` (`exited`, `timed-out`, `memory-limit`, `container-lost`, `not-started`), `duration_ms`, `output_hash`, and `exit_code` only if `end` is `exited` | `passed` needs `exited` | X4, VER-12, VER-18 |
 | `check.result`, source `proof` (new) | The ID is `proof-<n>`. `criterion` is `n`, the same number as in the evidence item. `proof_type`: `red-green` or `test`. `candidate_end`, and `target_end` only for `red-green`, are values of `TestEnd`. `output_hash`. A failed proof is a failed check, so the run can repair it | `passed` agrees with `redGreenProves`, or for `test` with the end `passed`. The publication needs a satisfactory result for each criterion of the task: `proof-<n>` for these two types, and `verify-<script>` for the type `verify`. `human-review` has no result and stays open in the PR (X10) | RUN-9, RUN-14 |
-| `model.call` | `usage` in the place of the two counts of today: input as `fresh`, `cache-write`, `cache-read`, and output as `text`, `reasoning`. The kinds do not overlap. No `usage` if it is not known. Also `price_list_version`, `max_input_tokens`, and `max_output_tokens` | – | GW-3, GW-11 |
+| `model.call` | `usage` in the place of the two counts of today: `fresh`, `cache-write`, `cache-read`, `output`, and optional `reasoning`. The three input kinds do not overlap: `fresh` is only the input with no cache. `reasoning` is a **part of** `output`, for information, with no price of its own. If the use is not known, `usage` is absent. Zero would be a false statement. Also `price_list_version`, `max_input_tokens`, and `max_output_tokens` | – | GW-3, GW-11 |
 | `run.state` with the cause `pr_merged` or `pr_closed` | `pr_end`: the login and the kind of the person who ended the PR, and the head commit | Exactly these two causes contain it | GIT-1, GIT-3 |
 
 - **Reserved check IDs:** `proof-`, `setup-`, and `verify-` are prefixes of the harness for a run. `setup-<id>` and `verify-<id>` record the other commands of `checks.yaml` (VER-18). S3 adds the rule that a check in version 2 of `checks.yaml` cannot start with one of them.
@@ -90,11 +90,11 @@ The files are in `~/.harness/`. An agent has no access to them.
 | --- | --- | --- |
 | `org.yaml` | Teams, roles, exceptions, knowledge, profile (SPEC.md section 4), and `repositories` (below) | Policy owner |
 | `policy/organization.yaml`, `policy/teams/<team>.yaml` | Layers in the format of `policy.yaml` | Policy owner |
-| `models.yaml` | The price list with its version. For each alias: `format`, `base_url`, `region`, `snapshot`, `context_window`, `input_addition`, `max_output_tokens`, `data_label`, a price for each kind of token, the size from which a long input has a different price, and the **name** of the credential | Budget owner |
+| `models.yaml` | The price list with its version. For each alias: `format`, `base_url`, `region`, `snapshot`, `context_window`, `input_addition`, `max_output_tokens`, `cache_duration`, `data_label`, a price for each kind of token, the size from which a long input has a different price, and the **name** of the credential | Budget owner |
 | `keys/signing.pem` | F3 | `harness init` |
 | `credentials/<name>` | Provider keys and the git token (I16). No other file contains a value | Person |
 
-The gateway adds `max_output_tokens` of the alias to a request that has none, before it calculates the reservation, and refuses a larger value (GW-11).
+The gateway adds `max_output_tokens` of the alias to a request that has none, before it calculates the reservation, and refuses a larger value (GW-11). An alias has one `cache_duration`, and the gateway refuses a different one, so one price for `cache-write` is sufficient.
 
 `models.yaml` is separate from `org.yaml`, because prices change more frequently and a different role owns them. The gateway reads it, and the control plane does not.
 
@@ -117,14 +117,14 @@ Each interface has a contract suite and one fake. The names can change in S4. Th
 | Interface | Operations | Implemented by | Called by |
 | --- | --- | --- | --- |
 | `ControlPlaneClient` | `compilePolicy`, `decide`, `decidePublication`, `authorize`, `issueAgentToken` | C | C, D |
-| `SessionEnvironment` | `open(run, phase)` gives `tools` and a stream of questions. `close` returns only after no process of the container can write | SB | D |
+| `SessionEnvironment` | `open(input, signal)` with the run, the phase, the worktree, the policy snapshot, and the paths with a permitted finding (to mask) gives `tools` and a stream of questions. `close` returns only after no process of the container can write | SB | D |
 | `SandboxPort` (extended) | The table in `plan-isolation.md`, with the corrections below | SB | SB, VC |
-| `SecretScanPort` | `scan(folder, exceptions)` | PB | D |
+| `SecretScanPort` | `scan(input, signal)`. The input has the folder, the exceptions, and the target: the full worktree, or only the changed files of a candidate commit. The result has the fields of `secret.scan` | PB | D |
 | `ContextPort` | `build(run, phase, reason, feedback)` gives the manifest and the texts, and reads the organization repository | OL | D |
-| `VerificationPort` | `inspect`, `verify` | VC | D |
+| `VerificationPort` | `inspect`, `verify`, `repairInput` | VC | D |
 | `PublicationPort` | `publish`, `readPullRequest` | PB | D |
 | `BudgetJournal` | `read(run)`, `append(event)` | B | GA |
-| `GatewayPort` (extended) | `start`, `stop`, `openRun`, `closeRun` | GA | D |
+| `GatewayPort` (extended) | `start`, `stop`, `openRun` with the permitted aliases and `server_tools` of the snapshot, `revoke(run, model or key)` (POL-17), and `closeRun`, which also operates in a process that did not open the run | GA | D |
 | `ToolPort` | The four tools in the container. `SessionEnvironment` gives it, and `RunContext.tools` contains it | SB, OL | OL |
 | `EngineAdapter` | Provisional. `RunContext` gets `tools` and `ask` | OL | D |
 
@@ -155,12 +155,17 @@ export interface PublicationDecisionInput {
   readonly revocations: readonly Revocation[];
 }
 
+/** `RunIdentity` exists in `engine/adapter.ts` and contains the target commit and the start commit. */
+export interface CandidateInput { readonly run: RunIdentity; readonly candidate_sha: string; readonly git_folder: string }
+
 export interface VerificationPort {
   /** Executes no code of the commit: RUN-8, RUN-18, VER-6, and collisions of names. */
-  inspect(input: { run: RunIdentity; candidate_sha: string; plan: Plan }): Promise<Inspection>;
+  inspect(input: CandidateInput & { plan: Plan }): Promise<Inspection>;
   /** Gives each result to `record` when it exists. `done` has the IDs that the log contains already. */
-  verify(input: { run: RunIdentity; candidate_sha: string; task: Task; done: ReadonlySet<string> },
-    record: (result: Payload<"check.result">, evidence: readonly EvidenceItem[]) => Promise<void>, signal: AbortSignal): Promise<{ complete: boolean }>;
+  verify(input: CandidateInput & { task: Task; policy: PolicySnapshot; permitted_findings: readonly string[]; done: ReadonlySet<string> },
+    record: (result: Payload<"check.result">, evidence: readonly EvidenceItem[]) => Promise<void>, signal: AbortSignal): Promise<{ complete: boolean; masked_paths: readonly string[] }>;
+  /** VER-10. From the events and the evidence store only, so it gives the same result after a crash. D gives it to `ContextPort`. */
+  repairInput(input: { run: RunIdentity; candidate_sha: string; events: readonly RunEvent[] }): Promise<readonly Feedback[]>;
 }
 export type Inspection =
   | { result: "satisfactory" }
@@ -168,11 +173,32 @@ export type Inspection =
   | { result: "decision"; cause: "test-removed" | "dependency-or-test-config-changed"; paths: readonly string[] }
   | { result: "outside-plan"; paths: readonly string[] };                 // plan.invalidated (RUN-18)
 
+export interface PublicationInput {
+  readonly run: RunIdentity;
+  readonly git_folder: string;
+  readonly git_host: GitHostEntry;               // from org.yaml, never from the worktree
+  readonly branch: string;
+  readonly target_branch: string;
+  readonly candidate_sha: string;
+  readonly expected_remote_sha: string | undefined;   // undefined: the branch must not exist
+  readonly task: Task;
+  readonly policy_hash: Sha256;
+  readonly cost: MicroUsd;
+  readonly results: readonly Payload<"check.result">[];
+  readonly evidence: readonly EvidenceItem[];
+  readonly open_criteria: readonly number[];     // `human-review` (X10)
+  readonly unanswered_questions: readonly string[];   // RUN-23
+  readonly explanation: string;                  // text of the agent, only data
+  readonly assurance: "not-calculated";          // see the open question
+  readonly idempotency_key: string;
+}
+
 export interface PublicationPort {
   /** Reads the remote branch and the PR first, so it can be repeated after a crash. */
   publish(input: PublicationInput, signal: AbortSignal): Promise<{ ok: true; pr_id: string; branch: string } | { ok: false; reason: string }>;
   /** Facts only. It writes no event. */
-  readPullRequest(run: RunIdentity, prId: string): Promise<{ pr: PullRequest; comments: readonly ReviewComment[] } | undefined>;
+  /** `own_objects`: the IDs that the harness made, for the kind of an author (GIT-4, X15). */
+  readPullRequest(input: { git_host: GitHostEntry; pr_id: string; own_objects: readonly string[] }): Promise<{ pr: PullRequest; comments: readonly ReviewComment[] } | undefined>;
 }
 
 export interface BudgetJournal {
