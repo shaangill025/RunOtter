@@ -76,6 +76,33 @@ describe("the secret patterns", () => {
     expect(text).toBe("before [secret hidden]");
   });
 
+  it("VER-11 hides a password in an address also if it is not ASCII text", () => {
+    // In UTF-8, the last byte of these characters is 0xA0 or 0x85. They are not white space.
+    for (const password of ["p\u00e0ss", "\u00e0", "p\u00a0ss", "p\u0145ss", "\u4e20\u3000x"])
+      for (const user of ["me", "\u00e0"])
+        expect(hideSecrets(Buffer.from(["https://", user, ":", password, "@example.com/x"].join(""))).toString()).toBe(`https://${user}:[secret hidden]@example.com/x`);
+    // Usual white space still ends an address.
+    for (const space of [" ", "\t", "\n"]) expect(hideSecrets(Buffer.from(`https://me:a${space}b@c`)).toString()).toBe(`https://me:a${space}b@c`);
+  });
+
+  it("VER-11 hides each form of an sk- key, also in a path, and keeps a usual file name", () => {
+    const tail = "aB3-xY_9".repeat(6);
+    for (const form of ["ant-api03-", "proj-", "svcacct-", "admin-", "or-v1-", ""]) {
+      const key = join2("sk", "-", form, tail);
+      expect(hideSecrets(Buffer.from(`docs/${key}.md`)).toString()).toBe("docs/[secret hidden].md");
+    }
+    for (const key of [join2("sk", "-", "a1b2c3d4e5".repeat(4)), join2("sk", "-", "abcdefghij".repeat(3), "7"), join2("sk", "-ant-", "abcdefghij".repeat(3)), join2("sk", "-proj-", "abcdefghij".repeat(3))])
+      expect(hideSecrets(Buffer.from(key)).toString()).toBe("[secret hidden]");
+    for (const path of ["docs/sk-translation-guide-for-users.md", "src/sk-locale_messages_for_the_invoice.ts"]) expect(hideSecrets(Buffer.from(path)).toString()).toBe(path);
+  });
+
+  it("VER-11 the time for a long text with many starts of a key stays small", () => {
+    const text = "sk-".repeat(300_000);
+    const start = performance.now();
+    expect(hideSecrets(Buffer.from(text)).toString()).toBe(text);
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+
   it("VER-11 hides a password in an address, an authorization header, and a given value, and keeps other bytes", () => {
     expect(hideSecrets(Buffer.from("https://me:pass-word@example.com/x")).toString()).toBe("https://me:[secret hidden]@example.com/x");
     expect(hideSecrets(Buffer.from("Authorization: Bearer abcdefghij")).toString()).toBe("Authorization: Bearer [secret hidden]");

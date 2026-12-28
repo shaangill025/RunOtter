@@ -2,8 +2,9 @@
 import { randomUUID } from "node:crypto";
 import {
   type EventType, type HarnessEvent, MoneyError, type Payload, ReplayError, type RunEvent, type RunInit, type RunSnapshot, type Sha256, type StoragePort,
-  configHash, describeInvalid, eventFormat, isRunEvent, manifestHash, planHash, policyHash, rebuildRun, recordDigest, taskHash,
+  describeInvalid, eventFormat, isRunEvent, rebuildRun, recordDigest,
 } from "@harness/contracts";
+import { type Draft, withNewHashes } from "./hashes.ts";
 import { incompletePair } from "./pairs.ts";
 import type { Redactor } from "./redaction.ts";
 
@@ -46,21 +47,23 @@ type Common = Required<WriterOptions>;
 
 const ATTEMPTS = 5;
 
-/** Calculates again the hashes that a payload contains together with their data. */
-const NEW_HASH: { readonly [T in EventType]?: (p: Payload<T>) => Payload<T> } = {
-  "run.state": (p) => ("init" in p ? { ...p, init: { ...p.init, task_hash: taskHash(p.init.task) } } : p),
-  "policy.recorded": ({ policy }) => ({ policy: { ...policy, hash: policyHash(policy) } }),
-  "config.recorded": (p) => ({ ...p, config_hash: configHash(p.identity) }),
-  "plan.proposed": (p) => ({ ...p, plan_hash: planHash(p.plan) }),
-  "context.delivered": (p) => ({ ...p, manifest_hash: manifestHash(p.manifest) }),
-  "decision.resolved": (p) => (p.kind === "question" && p.task !== undefined ? { ...p, task_hash: taskHash(p.task) } : p),
-};
-const withNewHash = <T extends EventType>(type: T, payload: Payload<T>): Payload<T> => NEW_HASH[type]?.(payload) ?? payload;
-
 /** `raw` is the events as they were stored. Only they give the correct digest (DAT-4). */
 interface Loaded { readonly raw: readonly unknown[]; readonly run: StoredRun }
 
 class NotAnEvent extends Error {}
+
+/** The replay does not examine the link between two manifests. A link to a hash that the log does not have is of no use. */
+function unknownManifest(before: readonly RunEvent[], added: readonly RunEvent[]): string | undefined {
+  const known = new Set<Sha256>();
+  for (const { envelope, payload } of [...before, ...added]) {
+    if (!("manifest" in payload)) continue;
+    const previous = payload.manifest.previous_manifest_hash;
+    if (previous !== undefined && !known.has(previous) && envelope.seq > before.length)
+      return `event ${envelope.seq}: previous_manifest_hash is not the hash of a manifest in the log`;
+    known.add(payload.manifest_hash);
+  }
+  return undefined;
+}
 
 /** The only writer of the events of one run. Get it from `EventLog`, so that a process has one for each run. */
 export class RunWriter {
@@ -103,6 +106,10 @@ export class RunWriter {
   /**
    * One operation: all its events or none. `key` names the operation in this run. If the log has the key already, the
    * stored event is the answer and `decide` is not called. The key must thus contain all that makes two operations different.
+   *
+   * The writer hides secrets, so the stored data and its hash can be different from what the caller supplied. In one append,
+   * the writer corrects the references. For a later append it cannot: the caller must take the task, the policy, the plan,
+   * the manifest, and their hashes from `run`, and not from data that it still has. An old hash gives `not-possible`.
    */
   append<R = never>(key: string, decide: Decide<R>): Promise<WriteResult<R>> {
     return this.#inOrder(async () => {
@@ -152,6 +159,8 @@ export class RunWriter {
       if (e instanceof ReplayError || e instanceof MoneyError) return { ok: false, reason: "not-possible", detail: redactor.text(e.message) };
       throw e;
     }
+    const link = unknownManifest(before?.run.events ?? [], added);
+    if (link !== undefined) return { ok: false, reason: "not-possible", detail: link };
     const stored = await storage.append(added);
     const [first] = added;
     if (stored.ok && first !== undefined) return { ok: true, repeated: false, first, run: { events: [...(before?.run.events ?? []), ...added], snapshot } };
@@ -162,24 +171,24 @@ export class RunWriter {
 
   #build(before: Loaded | undefined, key: string, who: { team_id: string; actor_id: string; agent_id?: string }, input: readonly NewEvent[]): RunEvent[] {
     const raw: unknown[] = [...(before?.raw ?? [])];
+    const envelopes = input.map(({ type, actor_id, caused_by }, i) => ({
+      id: this.#c.newId(), schema_version: 1, seq: raw.length + i + 1, ts: new Date(this.#c.now()).toISOString(), type,
+      org_id: this.#c.org_id, scope: "run", run_id: this.run_id, ...who,
+      ...(actor_id === undefined ? {} : { actor_id }), ...(caused_by === undefined ? {} : { caused_by }), ...(i === 0 ? { idempotency_key: key } : {}),
+    }));
+    // The hashes of the caller must agree with its data. Only then a new hash, for the data with no secrets, is correct.
+    const drafts = withNewHashes(input.map((e, i): Draft => ({
+      type: e.type, payload: "payload" in e ? this.#c.redactor.data(this.#parse({ envelope: envelopes[i], payload: e.payload }).payload) : undefined,
+    })));
     const added: RunEvent[] = [];
     let state = before?.run.snapshot.state;
     let config: Sha256 | undefined = before?.run.snapshot.config?.hash;
-    for (const [i, { type, actor_id, caused_by, ...rest }] of input.entries()) {
-      const envelope = {
-        id: this.#c.newId(), schema_version: 1, seq: raw.length + 1, ts: new Date(this.#c.now()).toISOString(), type,
-        org_id: this.#c.org_id, scope: "run", run_id: this.run_id, ...who,
-        ...(actor_id === undefined ? {} : { actor_id }), ...(caused_by === undefined ? {} : { caused_by }), ...(i === 0 ? { idempotency_key: key } : {}),
-      };
-      const make = (payload: unknown): RunEvent => {
-        if (type === "config.recorded") config = (payload as Payload<"config.recorded">).config_hash;
-        return this.#parse({ envelope: { ...envelope, ...(config === undefined ? {} : { config_hash: config }) }, payload });
-      };
-      const payload = "payload" in rest ? rest.payload : { end_state: state, digest: recordDigest(raw), event_count: raw.length };
-      // The hashes of the caller must agree with its data. Only then a new hash, for the data with no secrets, is correct.
-      const given = make(payload);
-      const { redactor } = this.#c;
-      const event = redactor.finds(given.payload) ? make(withNewHash(type, redactor.data(given.payload))) : given;
+    for (const [i, { type, payload }] of drafts.entries()) {
+      if (type === "config.recorded") config = (payload as Payload<"config.recorded">).config_hash;
+      const event = this.#parse({
+        envelope: { ...envelopes[i], ...(config === undefined ? {} : { config_hash: config }) },
+        payload: type === "run.finalized" ? { end_state: state, digest: recordDigest(raw), event_count: raw.length } : payload,
+      });
       if ("to" in event.payload) state = event.payload.to;
       raw.push(event);
       added.push(event);
