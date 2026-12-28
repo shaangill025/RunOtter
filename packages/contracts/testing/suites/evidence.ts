@@ -31,11 +31,14 @@ export const evidenceSuite: ContractSuite<EvidencePort> = {
       assert.deepEqual(await s.put(meta(), bytes("y")), { ok: false, reason: "duplicate-id" });
     }),
     contractCase("VER-13 keeps the origin and the environment as the caller stated them, and refuses an item without them", async (s) => {
-      await s.put(meta({ origin: "harness", environment: "host" }), bytes("x"));
-      await s.put(meta({ id: "ev-2", origin: "candidate", environment: "container" }), bytes("x"));
-      assert.deepEqual((await s.list("my-co", "0042")).map((i) => [i.origin, i.environment]), [["harness", "host"], ["candidate", "container"]]);
-      const { origin, ...rest } = meta({ id: "ev-3" });
-      assert.deepEqual(await s.put(rest as EvidenceMeta, bytes("x")), { ok: false, reason: "invalid" });
+      await s.put(meta({ origin: "harness", environment: "none" }), bytes("x"));
+      await s.put(meta({ id: "ev-2", origin: "candidate", environment: "host" }), bytes("x"));
+      assert.deepEqual((await s.list("my-co", "0042")).map((i) => [i.origin, i.environment]), [["harness", "none"], ["candidate", "host"]]);
+      assert.deepEqual(await s.put(meta({ id: "ev-3", origin: "harness", environment: "host" }), bytes("x")), { ok: false, reason: "invalid" });
+      for (const key of ["origin", "environment"]) {
+        const rest = Object.fromEntries(Object.entries(meta({ id: "ev-3" })).filter(([k]) => k !== key));
+        assert.deepEqual(await s.put(rest as unknown as EvidenceMeta, bytes("x")), { ok: false, reason: "invalid" }, key);
+      }
     }),
     contractCase("VER-11 a different run or organization cannot read an item, also with the correct ID", async (s) => {
       await s.put(meta(), bytes("x"));
