@@ -221,7 +221,7 @@ Requirements: GW-1 to GW-11, CTX-3 to CTX-5, CTX-8.
 2. When the run opened, the gateway settled or released each reservation from before a crash (GW-10). It did this one time, while the process had the lock of the run. Thus it never closes a call that operates now.
 3. It examines the request with a strict schema. If the request has no maximum output, the gateway adds the maximum of the alias, before the reservation, and sends it to the provider (GW-11). In part A of the engine experiment, Codex sent none. It refuses an unknown field, a maximum above the one of the alias, a model that is not a permitted alias (GW-6, GW-8), a tool on the server side that the policy does not name (GW-5), automatic use of a different model, a different service level or region than the alias, and a cache time with no price. For the OpenAI format, `store` must be false.
 4. It applies the redaction hook (GW-7), and then calculates the maximum cost of the **changed** request.
-5. One SQLite transaction with an immediate write lock compares the run limit and the daily limit with all open and settled amounts, and writes the reservation with the state `reserved` (GW-3).
+5. One SQLite transaction with an immediate write lock compares the run limit and the daily limit with all open and settled amounts, and writes the reservation with the state `reserved` (GW-3). If the call would go above a limit, the gateway answers with status 429 and `x-should-retry: false`, and sends nothing (P6, if the person accepts it). The loop does not repeat the call. Commit 14 has a test for this.
 6. It appends `budget.reserved` to the log. Then a second transaction changes the state from `reserved` to `sending`. If the append is refused, or if a different process ended the reservation, the call is not sent. **Nothing is sent before the state is `sending`.**
 7. It sends the request once. Each retry is a new call with a new reservation.
 8. It sends the stream to the loop and reads the usage itself. It does not trust a cost from the loop.
@@ -357,7 +357,7 @@ In part A of the engine experiment, neither engine made a `.git` entry. Thus the
 
 ## Commits
 
-Each commit has its tests. A commit with the mark **D** needs Docker. Rows 0 to 2 are the common steps of [`plan-shared.md`](plan-shared.md). They are here only as a summary.
+Each commit has its tests. A commit with the mark **D** needs Docker. Rows 0 to 2 are the common steps of [`plan-shared.md`](plan-shared.md). They are here only as a summary. Row 0 is step 1 of that plan.
 
 | # | Stream | Contents | Main requirement IDs |
 | --- | --- | --- | --- |
@@ -397,7 +397,7 @@ Rows 0 to 2 come first, in the order of `plan-shared.md`. After a person merged 
 | SB, sandbox | `packages/runtime/src/sandbox/`, `packages/runtime/images/`, and their tests | Commit 2 |
 | VC, verification | `packages/verification/src/container/`, and its tests | Commit 2, and foundation stream A for `GitReader`. The last test of commit 9 waits for commit 7 |
 | GA, gateway | `packages/gateway/` | Commit 2, N13 |
-| OL, own loop | `packages/engines/own-loop/`, `packages/runtime/src/context/`, and their tests | Commit 2. Commit 17 also waits for the experiment |
+| OL, own loop | `packages/engines/own-loop/`, `packages/runtime/src/context/`, and their tests | Commit 2 |
 | PB, scan and publication | `packages/runtime/src/secret-scan/`, `packages/runtime/src/publication/`, and their tests | Commit 2. The real push waits for N7 |
 
 Rules for the sessions:
@@ -490,7 +490,7 @@ The recorded streams show only that the code follows the documentation. They do 
 
 ## Results of the engine experiment for this plan
 
-Source: the [report of part A](../engine-experiment.md), only for Claude Code 2.1.358 and Codex 0.180.0. M2 uses only the own loop. The table adds no work to M2: each effect in M2 was in this plan before.
+Source: the [report of part A](../engine-experiment.md), only for Claude Code 2.1.358 and Codex 0.180.0. M2 uses only the own loop. For M2, P6 adds one rule: the status of the refusal when the budget is used. Each other effect in M2 was in this plan before.
 
 | Result | Effect in M2 | Effect in M3 |
 | --- | --- | --- |
@@ -499,7 +499,7 @@ Source: the [report of part A](../engine-experiment.md), only for Claude Code 2.
 | After a `SIGKILL` of an engine, its child process continued | `remove` always stops the full container (P7) | The adapter makes the last event if the engine gives none |
 | Both engines operate with a read-only system, no privileges, and folders that they can write for their state | None. The own loop needs no such folder | M3 adds a writable folder for the state of the engine to the port. It is not inside the worktree |
 | The sandbox of Codex does not start with no privileges | None | The container is its only limit. The harness does not give it more permissions for this |
-| A project file can remove the control of an engine. An empty read-only folder on top of `.codex` stopped the tested case (proposal P8) | None. The masked paths of the port already give an empty folder | The harness adds `.codex` to the masked paths. The rules of M-1 for a link then apply. A `.codex` that is a file is still open |
+| A project file can remove the control of an engine. An empty read-only folder on top of `.codex` stopped the tested case (proposal P8) | None. The masked paths of the port give an empty file or folder for a path that exists | The harness adds `.codex` to the masked paths. M3 must also make the mask read-only, and make it if the path does not exist. The rules of M-1 for a link and a placeholder then apply. A `.codex` that is a file is still open |
 | An agent can write to the configuration folder of its own engine. This was not tested | None | The configuration files are read-only, or the adapter writes them again before each start |
 | With normal settings, an engine contacts other addresses | None. The proxy applies the limit | The adapter uses the settings of the report |
 
