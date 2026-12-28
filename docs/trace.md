@@ -6,18 +6,44 @@ An ID in this table has its **contract part** in the code: a type, a validator, 
 that the contract suite examines on a fake. It does not state that the runtime behaviour exists.
 Production behaviour starts at the milestone that SPEC.md gives.
 
-Implemented IDs: 14
+Implemented IDs: 40
 
 | ID | Code | Tests |
 | --- | --- | --- |
+| ORG-1 | `packages/contracts/src/schemas/events.ts`<br>`packages/contracts/src/schemas/evidence.ts` | `packages/contracts/test/schemas/events.test.ts: ORG-1 a run event needs the team, the actor, the run, and the sequence number`<br>`packages/contracts/test/schemas/formats.test.ts: ORG-1 an evidence record names its organization, team, and run` |
+| POL-2 | `packages/contracts/src/schemas/action.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-2 POL-13 action` |
+| POL-3 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-3 POL-19 deny is the most strict decision, and only a read in the worktree has the default allow` |
+| POL-7 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-7 limits are whole numbers, and amounts are exact USD` |
+| POL-8 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-8 POL-14 has the assurance minimum, the engines, the models, and the PR limit` |
+| POL-13 | `packages/contracts/src/schemas/action.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-13 no rule can allow a destructive action`<br>`packages/contracts/test/schemas/formats.test.ts: POL-2 POL-13 action` |
+| POL-14 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-8 POL-14 has the assurance minimum, the engines, the models, and the PR limit` |
+| POL-17 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: POL-17 a revocation has no effect that gives a permission` |
+| POL-19 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-3 POL-19 deny is the most strict decision, and only a read in the worktree has the default allow` |
+| POL-20 | `packages/contracts/src/schemas/action.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-20 a policy can only make a class more strict` |
+| POL-21 | `packages/contracts/src/schemas/policy.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-21 the tier is 0 or 1, the lowest applies, and the default is 0` |
+| POL-22 | `packages/contracts/src/schemas/read-exclusions.ts` | `packages/contracts/test/schemas/formats.test.ts: POL-22 baseline read exclusions` |
+| RUN-1 | `packages/contracts/src/schemas/task.ts` | `packages/contracts/test/schemas/formats.test.ts: RUN-1 refuses a task with no criterion, or a criterion with no proof` |
+| RUN-14 | `packages/contracts/src/schemas/task.ts` | `packages/contracts/test/schemas/formats.test.ts: RUN-14 red-green needs a failed assertion on the target commit and a pass on the candidate` |
+| RUN-21 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: RUN-21 an outcome is a revert, a defect, or an incident` |
+| RUN-29 | `packages/contracts/src/schemas/decision.ts` | `packages/contracts/test/schemas/events.test.ts: RUN-29 only an answered question has an answer or a changed task`<br>`packages/contracts/test/schemas/formats.test.ts: RUN-29 a pending decision has a kind, an origin, and an expiry time after the request` |
+| RUN-31 | `packages/contracts/src/schemas/plan.ts` | `packages/contracts/test/schemas/formats.test.ts: RUN-31 a plan needs an ID, a version, a task hash, steps, and modules with paths` |
+| RUN-35 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: RUN-35 the first event has the full start data`<br>`packages/contracts/test/schemas/events.test.ts: RUN-35 only the cause limit_reached names a limit, and it must name one` |
+| VER-4 | `packages/contracts/src/schemas/evidence.ts` | `packages/contracts/test/schemas/formats.test.ts: VER-4 evidence has the candidate commit and a content hash, and is stale for a different commit` |
+| CTX-1 | `packages/contracts/src/schemas/manifest.ts` | `packages/contracts/test/schemas/formats.test.ts: CTX-1 CTX-2 each manifest names the manifest before it` |
+| CTX-2 | `packages/contracts/src/schemas/manifest.ts` | `packages/contracts/test/schemas/formats.test.ts: CTX-1 CTX-2 each manifest names the manifest before it`<br>`packages/contracts/test/schemas/formats.test.ts: CTX-2 refuses an item with no reason, or with lines in the wrong order` |
+| GW-9 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: GW-9 an uncertain settlement releases nothing` |
+| EVT-2 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: EVT-2 envelope`<br>`packages/contracts/test/schemas/formats.test.ts: EVT-2 event` |
+| EVT-7 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: EVT-7 event types` |
+| EVT-10 | `packages/contracts/src/schemas/events.ts` | `packages/contracts/test/schemas/events.test.ts: EVT-10 digest of the execution record` |
 | DAT-1 | `packages/contracts/src/formats/canonical.ts` | `packages/contracts/test/formats/canonical.test.ts: DAT-1 RFC 8785 conformance: %s`<br>`packages/contracts/test/formats/canonical.test.ts: DAT-1 canonical hash` |
-| DAT-2 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-2 data with no version is refused` |
-| DAT-3 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-3 a writer writes only the newest version and refuses an unknown field` |
+| DAT-2 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-2 data with no version is refused`<br>`packages/contracts/test/schemas/formats.test.ts: DAT-2 %s` |
+| DAT-3 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-3 a writer writes only the newest version and refuses an unknown field`<br>`packages/contracts/test/schemas/formats.test.ts: DAT-3 refuses an unknown field at each depth, so a typing error is not silent` |
 | DAT-4 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-4 a reader reads each earlier version and does not change the stored data`<br>`packages/contracts/test/formats/version.test.ts: DAT-4 a format cannot exist without a reader for each earlier version` |
-| DAT-5 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-5 a reader refuses the version %s and names it` |
+| DAT-5 | `packages/contracts/src/formats/version.ts` | `packages/contracts/test/formats/version.test.ts: DAT-5 a reader refuses the version %s and names it`<br>`packages/contracts/test/schemas/events.test.ts: DAT-5 a reader refuses an event with a newer or missing version` |
 | DAT-6 | `packages/contracts/src/formats/money.ts` | `packages/contracts/test/formats/money.test.ts: DAT-6 stored money` |
 | DAT-7 | `packages/contracts/src/formats/money.ts` | `packages/contracts/test/formats/money.test.ts: DAT-7 cost of a call` |
 | DAT-8 | `packages/contracts/src/formats/money.ts` | `packages/contracts/test/formats/money.test.ts: DAT-8 range of money` |
+| EVAL-9 | `packages/contracts/src/schemas/config-identity.ts` | `packages/contracts/test/schemas/formats.test.ts: EVAL-9 each part of the configuration changes its hash, and an unknown model is a stated fact` |
 | QLT-1 | `eslint.config.js` | `scripts/checks.test.ts: QLT-1 strict mode is on and the lint rules refuse the type any` |
 | QLT-2 | `scripts/trace.ts` | `scripts/checks.test.ts: QLT-2 trace check` |
 | QLT-3 | `.github/workflows/ci.yml` | `scripts/checks.test.ts: QLT-3 CI runs lint, types, and tests` |
