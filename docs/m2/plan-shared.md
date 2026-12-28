@@ -272,7 +272,7 @@ export type AskPerson = (question: { text: string; blocking: boolean }, signal: 
 
 **Corrections for the sandbox port**
 
-- The driver gives two lists after `copyOut`: the empty places that it made for absent protected paths, and the masked paths. The file list of SBX-10 leaves out the first and keeps the entry of the start commit for the second. After a crash, the lists come from a label of the volume.
+- The driver gives two lists after `copyOut`: the empty places that it made for absent protected paths, and the masked paths. The file list of SBX-10 leaves out the first and keeps the entry of the current candidate commit, or of the start commit while the run has no candidate commit, for the second. After a crash, the lists come from a label of the volume.
 - `SessionEnvironment.close` gives the archive and the two lists, not a folder.
 - `SessionEnvironment.resolve(path)` finds the real path in the container for the gate (POL-22). SB implements it, D calls it, and S4 has its type and its fake.
 - `SandboxPort` lists and removes the volumes of a run by label. SB implements it, and D calls it.

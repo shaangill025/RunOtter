@@ -62,8 +62,11 @@ describe("the private git folder of a run", () => {
     expect(statSync(dir).mode & 0o077).toBe(0);
     // A changed configuration does not stay.
     writeFileSync(join(dir, "config"), `${text}[core]\n\tfsmonitor = /bin/false\n`);
+    const attributes = readFileSync(join(dir, "info/attributes"), "utf8");
+    rmSync(join(dir, "info"), { recursive: true });
     const git = PrivateGit.open(dir);
     expect(readFileSync(join(dir, "config"), "utf8")).toBe(text);
+    expect(readFileSync(join(dir, "info/attributes"), "utf8")).toBe(attributes);
     await git.checkout(commit, join(tempFolder(), "out"));
     expect(() => PrivateGit.open(join(repo.dir, ".git"))).toThrow("not a git folder of the harness");
   });

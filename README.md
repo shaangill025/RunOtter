@@ -20,3 +20,5 @@ Show the acceptance conditions of M1 in a sample repository: `pnpm acceptance`, 
 Make a repo harness: `node <RunOtter>/packages/cli/dist/src/bin.js repo init --target <branch>` in your repository. `repo audit` shows what is missing in the newest commit.
 
 Examine a commit: `pnpm typecheck`, then `node packages/cli/dist/src/bin.js repo verify <full SHA>`. Without more options, this executes no code of the commit. With `--execute-on-host`, the code gets all permissions of the user: M1 gives no isolation.
+
+The checks use exactly the bytes of the commit. The harness does not apply `eol`, `ident`, `working-tree-encoding`, or a filter such as Git LFS from `.gitattributes`. Thus the files can be different from the files of a normal `git checkout`, and **a repository that needs such a conversion can fail its checks**.

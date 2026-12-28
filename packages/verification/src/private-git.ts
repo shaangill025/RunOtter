@@ -62,6 +62,12 @@ const configOf = (format: ObjectFormat) => `[core]
 \tfollowRedirects = false
 \tsslVerify = true
 ${format === "sha1" ? "" : `[extensions]\n\tobjectFormat = ${format}\n`}`;
+/**
+ * It has priority over each `.gitattributes` of a commit. Without it, a commit can change line ends, `$Id$`, and the
+ * encoding at the checkout, so the files are not the bytes of the commit. git refuses the form `-working-tree-encoding`.
+ */
+const ATTRIBUTES = "* -text -ident -filter !eol !working-tree-encoding\n";
+const ATTRIBUTES_FILE = "info/attributes";
 type ObjectFormat = "sha1" | "sha256";
 const TIME_LIMIT_MS = 600_000;
 /** The folders in which no program `git` is used. They are not a part of the configuration of git. */
@@ -132,6 +138,8 @@ export class PrivateGit {
     if (format !== "sha1" && format !== "sha256") throw new IncorrectInputError(`the object format ${format} is not supported`);
     await git.#run(["init", "--quiet", "--bare", "--template=", `--object-format=${format}`, dir]);
     writeFileSync(join(dir, "config"), configOf(format));
+    mkdirSync(join(dir, "info"), { recursive: true });
+    writeFileSync(join(dir, ATTRIBUTES_FILE), ATTRIBUTES);
     writeFileSync(join(dir, REPOSITORY_FILE), JSON.stringify(at));
     return git;
   }
@@ -143,24 +151,15 @@ export class PrivateGit {
     // The search path can contain a folder of the repository, so its location must be known here too.
     const git = new PrivateGit(dir, findGit(JSON.parse(text) as RepositoryLocation, process.env["PATH"] ?? ""));
     const correct = configOf(/^\tobjectFormat = sha256$/m.test(config) ? "sha256" : "sha1");
-    if (config !== correct) {
+    mkdirSync(join(dir, "info"), { recursive: true });
+    for (const [file, content] of [["config", correct], [ATTRIBUTES_FILE, ATTRIBUTES]] as const) {
+      if (textOf(join(dir, file)) === content) continue;
       // An older version of the harness can have written it. A new name for the full file: a different process can read it now.
-      const part = git.#temporary("config");
-      writeFileSync(part, correct);
-      renameSync(part, join(dir, "config"));
+      const part = git.#temporary("part");
+      writeFileSync(part, content);
+      renameSync(part, join(dir, file));
     }
     return git;
-  }
-
-  /**
-   * From now on, each checkout from this folder writes the exact bytes of the commit. Without this, the file
-   * `.gitattributes` of the commit can change line ends, `$Id$`, and the character encoding. `info/attributes` has
-   * priority over the files of the commit.
-   */
-  keepBytes(): void {
-    mkdirSync(join(this.dir, "info"), { recursive: true });
-    // git refuses the form `-working-tree-encoding`.
-    writeFileSync(join(this.dir, "info/attributes"), "* -text -ident -filter !eol !working-tree-encoding\n");
   }
 
   /** A new folder with the same configuration that can read the objects of a repository. Only `copyFrom` uses it. */
@@ -305,8 +304,8 @@ export class PrivateGit {
 
   /**
    * Writes the files of a commit, or of one folder of it, to a new folder. The folder contains no git data.
-   * No filter operates, so a file of Git LFS stays a pointer. The attributes of the commit for line ends, `ident`, and the
-   * encoding have an effect, if `keepBytes` was not called.
+   * Each file has exactly the bytes of the commit: no filter and no attribute has an effect, so a file of Git LFS stays a
+   * pointer.
    */
   async checkout(commit: string, target: string, folder?: string): Promise<void> {
     const tree = folder === undefined ? commit : `${commit}:${folder}`;
