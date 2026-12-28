@@ -1,6 +1,6 @@
 # 0017 How the harness controls Claude Code and Codex
 
-**Status:** proposed. A person decides. **Requirements:** ENG-3, ENG-4, ENG-8, ENG-9, ASR-5, ASR-8, ASR-9, GW-8, GW-11
+**Status:** items 2 and 5 are accepted with [0018](0018-decisions-before-m2.md). Items 1 and 3 are proposed, because P3 and P8 are open. Item 4 is ENG-9. **Requirements:** ENG-3, ENG-4, ENG-8, ENG-9, ASR-5, ASR-8, ASR-9, GW-8, GW-11
 
 **Source:** [part A of the engine experiment](../engine-experiment.md), for Claude Code 2.1.358 and Codex 0.180.0.
 
@@ -13,7 +13,7 @@
 
 **Reason for 2.** In each tested failure of a Codex hook, the action operated. In each tested failure of an approval request, the action did not operate.
 
-**What this does not show.** No level above A1. Protection of the configuration files from the agent was not tested. The proposals P1 to P3 of the report need a person, because they change ASR-5, ASR-8, and ENG-4. P3 makes ASR-8 a little weaker.
+**What this does not show.** No level above A1. Protection of the configuration files from the agent was not tested. P1 and P2 are accepted and are in SPEC.md. P3 is open, because it makes ASR-8 a little weaker.
 
 **Alternatives.**
 - Codex with hooks at level A1. No change of SPEC.md, but the default minimum is A2, so most repositories could not use Codex.

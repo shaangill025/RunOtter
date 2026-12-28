@@ -2,7 +2,7 @@
 
 **Status: proposal.** The implementation of M2 is not approved. [Part A of the engine experiment](../engine-experiment.md) is complete, and its results are in this plan. A decision of the person is still necessary. SPEC.md is authoritative. Section “Gaps in SPEC.md” contains proposed text only.
 
-The second half is in [plan-isolation.md](plan-isolation.md): sandbox, verification environment, gateway, own loop, and publication. **[plan-shared.md](plan-shared.md) contains all that both halves use:** the changes of contracts, events, policy, and organization configuration, the interfaces between the parts, the root files, the owners, the Docker test, and the open question about the assurance level. This plan does not repeat it.
+The second half is in [plan-isolation.md](plan-isolation.md): sandbox, verification environment, gateway, own loop, and publication. **[plan-shared.md](plan-shared.md) contains all that both halves use:** the changes of contracts, events, policy, and organization configuration, the interfaces between the parts, the root files, the owners, the Docker test, and the assurance level in M2. This plan does not repeat it.
 
 ## Goal
 
@@ -225,7 +225,7 @@ A command does not talk to the process of the run. It appends an event, and the 
 | `harness decide` | Approver. For `allow`, the rule of ORG-5 applies too | `decision.resolved` and the transition. For `deny` of a verification, also the failed `check.result` with the reason, in the same append | RUN-6, RUN-29, RUN-30 |
 | `harness answer` | Requester of the run, or approver | The same. With `--task`, also `plan.invalidated` | RUN-23, RUN-24, RUN-30 |
 | `harness inbox` | Each person of the team | First `refreshPullRequests`. Plans, pending decisions with the expiry time, and runs that failed at the limit of repair cycles | RUN-15, RUN-17, GIT-3 |
-| `harness status [run]` | Each person of the team | First `refreshPullRequests`. State, level (open question in plan-shared.md), cost, last events, frequent denials and comments | RUN-16 |
+| `harness status [run]` | Each person of the team | First `refreshPullRequests`. State, level (“not calculated” in M2), cost, last events, frequent denials and comments | RUN-16 |
 | `harness policy revoke` | Policy owner | `revocation.added` for the organization or a team | POL-17 |
 | `harness stop <run>`, `--all` | Requester for own runs, operator for all | See below | RUN-13, RUN-19 |
 | `harness agents` | Each person of the team | Identity, owner, engine, repositories, last run | ORG-11 |
@@ -425,7 +425,7 @@ Source: the [report of part A](../engine-experiment.md). It applies only to Clau
 | Each engine has actions that its control does not see, or cases in which it permits | No effect on M2. No level above A1 is shown for these engines, and M2 records no level |
 | Read-only planning is not sufficient in the engine | The gate and the read-only mount stay as the controls of RUN-3 |
 
-Commits 4 to 9 do not use `EngineAdapter`, `EngineSession`, or `Delivery`. Commits 10 to 15 use the final interfaces of S4. Part A gives no reason to change their methods. The proposals P1, P2, and P7 can change the names and the text of capabilities and of `stop`, so **S4 waits for the answer of the person to these three**.
+Commits 4 to 9 do not use `EngineAdapter`, `EngineSession`, or `Delivery`. Commits 10 to 15 use the final interfaces of S4. Part A gives no reason to change their methods. The accepted proposals P1, P2, and P7 change the names of capabilities and the meaning of `stop`. S4 makes these changes.
 
 ## Limits that stay
 

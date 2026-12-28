@@ -1,6 +1,6 @@
 # SWE harness specification
 
-Version of December 27, 2026. This version includes the contract corrections from the fourth review.
+Version of December 28, 2026. This version includes the contract corrections from the fourth review, and the decisions after part A of the engine experiment and the Docker test (`docs/adr/0018-decisions-before-m2.md`).
 
 ## 1. Purpose and scope
 
@@ -311,7 +311,7 @@ A run can go to `awaiting_decision` from `planning`, `running`, `checking`, and 
 | ID | Requirement |
 | --- | --- |
 | RUN-1 | A task must contain a goal, a category, and acceptance criteria. The categories are bug repair, feature, refactor, dependency update, and documentation. Each criterion must name its proof. The harness must reject a task that has a criterion with no proof. |
-| RUN-2 | Each run must use a new worktree: a folder with the files of its branch, and with no git data (SBX-9). A run with no parent makes a new branch `agent/<run_id>`. A child run uses the branch of its parent. Before a child run starts, the runtime must remove the worktree of the parent, because only one run at a time can write to a branch. |
+| RUN-2 | Each run must use a new worktree: a folder with the files of its branch, and with no git data (SBX-9). A run with no parent makes a new branch `agent/<run_id>`. A child run uses the branch of its parent. Before a child run starts, the runtime must remove the worktree of the parent, because only one run at a time can write to a branch. If the agent works on a copy of the worktree (SBX-2), the rules for the worktree apply to the copy. |
 | RUN-3 | In the `planning` state, the agent must have read-only permissions. The harness must record the plan as an event. |
 | RUN-4 | A person with the approver role must approve the plan before the agent can write. The person can approve the plan, ask for a revision with a comment, or refuse the plan. A refused plan makes the run go to `failed`. The number of revisions has a limit (POL-7). |
 | RUN-5 | The agent must operate in the sandbox, through the adapter. |
@@ -322,7 +322,7 @@ A run can go to `awaiting_decision` from `planning`, `running`, `checking`, and 
 | RUN-10 | Only the orchestrator can push the branch and open the PR. The PR must contain the evidence, the SHA of the verified commit, the cost, the run ID, the policy hash, and an explanation from the agent: what changed, why, and how to do a test of the change. |
 | RUN-11 | Only a person can merge. The harness must not merge. |
 | RUN-12 | After a crash, the runtime must continue a run from the event log. Each write operation must have an idempotency key. Before the runtime repeats an operation that has an effect outside the sandbox, it must read the actual state, for example the remote branch or the PR, and must compare it with the log. |
-| RUN-13 | The command `harness stop --all` must stop each run that operates or waits, and must remove the containers. |
+| RUN-13 | The command `harness stop --all` must stop each run that operates or waits, and must remove the containers and their volumes. When the runtime stops a session of an engine, it must stop the full container, because a child process can continue after the engine stops. |
 | RUN-14 | A proof can have the type `red-green`. The runtime must apply the test file of the candidate commit to a clean checkout of the base commit. The test must fail there because of an assertion, not because of a build error or an import error. The same test must be satisfactory on the candidate commit. This type is the default for a bug repair. |
 | RUN-15 | The command `harness inbox` must list each plan that waits for approval and each pending decision, for all runs. It must show the ID of each plan, and the ID, the kind, and the expiry time of each pending decision. |
 | RUN-16 | The runtime must record each review comment of a PR as an event of the run. The status command must list the comments and the denials that occur more than one time in a repository. A person changes a frequent comment into a check or a rule. The harness must not do this automatically. |
@@ -431,8 +431,8 @@ export interface EngineAdapter {
 }
 
 export interface EngineSession {
-  readonly events: AsyncIterable<EngineEvent>;   // gives the session ID first, and the result last
-  stop(reason: StopReason): Promise<void>;
+  readonly events: AsyncIterable<EngineEvent>;   // gives the session ID first, and the result last. The adapter makes the result if the engine gives none
+  stop(reason: StopReason): Promise<void>;       // ends the session. Then the runtime stops the full container (RUN-13)
 }
 
 export type Phase = "planning" | "running" | "repairing";
@@ -450,7 +450,7 @@ export interface Delivery {
 
 // Availability is one fact. Mediation is a different fact, and only an enabled operation has it (ASR-5)
 export type OperationControl =
-  | { availability: "enabled"; mediation: "hook" | "none" }
+  | { availability: "enabled"; mediation: "hook" | "request" | "none" }
   | { availability: "unavailable"; by: "engine-config" | "sandbox" | "not-present" };
 
 export type OperationKind = "file" | "shell" | "network" | "mcp" | "hostedTools";
@@ -458,8 +458,8 @@ export type OperationKind = "file" | "shell" | "network" | "mcp" | "hostedTools"
 export interface EngineCapabilities {
   candidate: boolean;       // the harness can get the changes of the engine as a candidate commit
   operations: Record<OperationKind, OperationControl>;
-  actionHook: boolean;      // the engine calls the policy gate before a tool operates
-  hookFailure: "block" | "allow" | "unknown";  // what the engine does with a tool call if its hook fails (ASR-8)
+  actionControl: boolean;   // a hook or a request of the engine asks the policy gate before a tool operates (ASR-5)
+  controlFailure: "block" | "allow" | "unknown";  // what the engine does with a tool call if its action control fails (ASR-8)
   gateway: boolean;         // model calls can go through the harness gateway
   modelSnapshot: boolean;   // the engine reports the exact model
   localSandbox: boolean;    // the engine operates in the harness sandbox
@@ -491,11 +491,16 @@ export type AssuranceResult =
   | { status: "confirmed"; level: "A0" | "A1" | "A2" | "A3"; blockers: string[] }  // why not the next level
   | { status: "unconfirmed"; blockers: string[] };                                // no level
 
+// The level of a run. M2 has only the first value (ASR-2)
+export type RunAssurance =
+  | { status: "not-calculated" }
+  | { status: "confirmed"; level: "A0" | "A1" | "A2" | "A3"; capabilities: EngineCapabilities };
+
 export interface RunContext {
   run: RunIdentity;                         // org, team, actor, run, repo, parent run, target commit, start commit
   phase: Phase;                             // "planning" gives read-only permissions (RUN-3)
   policy: CompiledPolicy;                   // the snapshot of POL-15
-  assurance: "A0" | "A1" | "A2" | "A3";     // section 7.1
+  assurance: RunAssurance;                  // section 7.1
   workspace: string;                        // path of the worktree in the sandbox
   gate(request: ActionRequest): Promise<Decision>;    // the policy gate
   gateway: { baseUrl: string; runKey: string };
@@ -507,7 +512,7 @@ export interface RunContext {
 | ENG-1 | Each adapter must be satisfactory in the same contract test suite. |
 | ENG-2 | Each adapter must state its capabilities. The runtime must calculate the assurance level of a run from the verified capabilities (ASR-9) and the controls of the profile (ASR-10). |
 | ENG-3 | The adapter must write the engine config in a temporary directory. The engine must not read the personal config of the developer. |
-| ENG-4 | For each enabled operation kind with the mediation `hook`, the adapter must send each tool call to `gate` before the tool operates. If the engine has a setting that blocks a tool call when a hook fails, the adapter must turn it on. Section 7.1 gives the effect of a missing hook on the assurance level. |
+| ENG-4 | For each enabled operation kind with the mediation `hook` or `request`, the adapter must send each tool call to `gate` before the tool operates. If the engine has a setting that blocks a tool call when a hook fails, the adapter must turn it on. If a tool of the engine sends no hook call and no request, the adapter must turn it off, or a different control must prevent its effect. If this is not possible, the mediation of its operation kind is `none`. Section 7.1 gives the effect of a missing action control on the assurance level. |
 | ENG-5 | The adapter must change each engine event into the event format of section 8.3. |
 | ENG-6 | Each run must record the name and the version of the engine. The version must be locked in the harness config. |
 | ENG-7 | Adapters must use only documented interfaces of the engine. |
@@ -523,28 +528,28 @@ The assurance level states which controls a run has. Each level includes the con
 | Level | Controls | Typical use |
 | --- | --- | --- |
 | A0 | The verification of the candidate commit and the PR checks | Cloud agents of a vendor |
-| A1 | A0, and the harness sandbox | Engines with no action hook or no gateway |
-| A2 | A1, the action hook to the policy gate for each enabled operation (ASR-5), and the model gateway | Standard engineering work |
+| A1 | A0, and the harness sandbox | Engines with no action control or no gateway |
+| A2 | A1, an action control that asks the policy gate for each enabled operation (ASR-5), and the model gateway | Standard engineering work |
 | A3 | A2, the exact model snapshot, and the full event record | Protected repositories |
 
 | ID | Requirement |
 | --- | --- |
 | ASR-1 | Each repository must state its minimum assurance level in the policy (POL-8). The default is A2. |
-| ASR-2 | If a run cannot have the minimum level, or if its engine has no confirmed level, the runtime must reject the run. The runtime must not use a lower level. |
-| ASR-3 | Each run must record its assurance level and the capabilities that gave this level. |
+| ASR-2 | If a run cannot have the minimum level, or if its engine has no confirmed level, the runtime must reject the run. The runtime must not use a lower level. This requirement applies from M3. In M2, each run must record that its level was not calculated, and must not state a level. The runtime must then show, at each start of a run, the minimum level of the repository and that it is not applied. |
+| ASR-3 | Each run must record its assurance level and the capabilities that gave this level (M3). |
 | ASR-4 | A subscription login that sends model calls directly to the vendor removes the gateway capability. Such a run cannot have a level above A1. |
-| ASR-5 | For each operation kind (file, shell, network, MCP, and hosted tools), an adapter must state the availability apart from the mediation. Level A2 or A3 needs an action hook that operates (`actionHook`) and that blocks on a failure (`hookFailure` is `block`). It also needs one of these conditions for each operation kind: the operation is enabled and the hook sends it to the policy gate, or the operation is unavailable because the engine config, the sandbox, or the engine itself prevents it. If one condition is not satisfied, the run cannot have a level above A1. An unavailable operation, for example a shell that is off, does not decrease the level. |
-| ASR-6 | A hook of an engine does not see the effects of a child process. The sandbox must apply the limits for these effects (SBX-6, POL-16). An assurance level must not depend on a hook for them. |
+| ASR-5 | For each operation kind (file, shell, network, MCP, and hosted tools), an adapter must state the availability apart from the mediation. An action control is a hook that the engine calls, or a request that the engine sends and for which it waits, before a tool operates. Level A2 or A3 needs an action control that operates (`actionControl`) and that blocks on a failure (`controlFailure` is `block`). It also needs one of these conditions for each operation kind: the operation is enabled and the action control sends each tool call of this kind to the policy gate, or the operation is unavailable because the engine config, the sandbox, or the engine itself prevents it. If one condition is not satisfied, the run cannot have a level above A1. An unavailable operation, for example a shell that is off, does not decrease the level. |
+| ASR-6 | An action control of an engine does not see the effects of a child process. The sandbox must apply the limits for these effects (SBX-6, POL-16). An assurance level must not depend on an action control for them. |
 | ASR-7 | A contract test must show the availability and the mediation of each operation kind for each adapter (ENG-8). The levels in the engine table are targets, not results. An engine gets a level only from its test results. |
-| ASR-8 | A hook fails if it crashes, goes above its time limit, gives output that is not valid, or cannot get a decision from the policy gate. The value of `hookFailure` is `block` only if the engine blocks the tool call in each of these cases. The contract test must cause each case for each operation kind that uses the hook, and must show that the tool did not operate. If one case is not tested, the value is `unknown`. The values `allow` and `unknown` have the same effect on the assurance level. |
-| ASR-9 | Each capability has a verification status: `verified`, `failed`, or `unverified`. The status comes from the contract tests and is valid only for the tested versions of the adapter, the engine, and the sandbox image. If the status is not `verified`, the runtime must use the value that gives no assurance: enabled with no mediation for an operation, `unknown` for `hookFailure`, and `false` for the other capabilities. An unavailable or unknown capability must not contribute to a level. The status is not an assurance level. |
+| ASR-8 | An action control fails if it crashes, goes above its time limit, gives output that is not valid, or cannot get a decision from the policy gate. A request also fails if its receiver stops, closes the connection, answers with an error, or gives no answer. If the engine waits for an answer with no end, the tool does not operate, and the time limit of the run must end the wait. The value of `controlFailure` is `block` only if the engine blocks the tool call in each of these cases. The contract test must cause each case for each operation kind that uses the action control, and must show that the tool did not operate. If one case is not tested, the value is `unknown`. The values `allow` and `unknown` have the same effect on the assurance level. |
+| ASR-9 | Each capability has a verification status: `verified`, `failed`, or `unverified`. The status comes from the contract tests and is valid only for the tested versions of the adapter, the engine, and the sandbox image. If the status is not `verified`, the runtime must use the value that gives no assurance: enabled with no mediation for an operation, `unknown` for `controlFailure`, and `false` for the other capabilities. An unavailable or unknown capability must not contribute to a level. The status is not an assurance level. |
 | ASR-10 | The profile must give a status for each control that it provides: the verification environment, the PR checks, the sandbox, the gateway, and the event log. A control counts only if the contract suite of its implementation is satisfactory. A0 needs the verification environment, the PR checks, and `candidate`. If the conditions of A0 are not satisfied, the engine has no confirmed level. A1 also needs the sandbox of the profile and `localSandbox`. A2 also needs the gateway of the profile, `gateway`, and ASR-5. A3 also needs the event log of the profile, `events`, and `modelSnapshot`. The calculation must also give each condition that prevented the next level. |
 
 | Engine | Start interface | Action control | Target level | Milestone |
 | --- | --- | --- | --- | --- |
 | Own loop | In process | In the loop | A3 | M2 |
 | [Claude Code](https://code.claude.com/docs/en/agent-sdk/overview) | Agent SDK, or the CLI with `-p` | Hooks and permission callback | A3 with an API key | M3 |
-| [Codex](https://developers.openai.com/codex/noninteractive) | `codex exec`, or its SDK | [Hooks](https://developers.openai.com/codex/hooks), sandbox mode, approval policy | A3 with an API key | M3 |
+| [Codex](https://developers.openai.com/codex/noninteractive) | `codex app-server`, `codex exec`, or its SDK | Approval requests of `codex app-server`, [hooks](https://developers.openai.com/codex/hooks), sandbox mode | A3 with an API key | M3 |
 | [OpenCode](https://opencode.ai/docs/server/) | `opencode serve` and its SDK | Permission list and plugins | A3 | Later |
 | [Devin CLI and Devin Local](https://docs.devin.ai/sdk/how-it-works.md) | Devin SDK, local session | Hooks and permission handler | A1 | Later |
 | [Cursor](https://cursor.com/docs/sdk/typescript) | Cursor SDK, local runtime | Hooks | A1 | Later |
@@ -660,7 +665,7 @@ Each service is a port with a contract test suite. The local profile and the com
 | ID | Requirement |
 | --- | --- |
 | SBX-1 | Each run must have its own container. The runtime must remove the container when the run stops. |
-| SBX-2 | The container must mount only the worktree. The paths that POL-5 protects must be read-only in the container. The container must not contain credentials, provider keys, or the home directory of the developer. |
+| SBX-2 | The container must mount only the worktree, or a volume that contains only a copy of its files and the empty places of the harness. An empty place is an empty file or folder that the harness puts at a protected path that does not exist, or at a path that POL-22 excludes. The paths that POL-5 protects must be read-only in the container. The container must not contain credentials, provider keys, or the home directory of the developer. |
 | SBX-3 | All network traffic from the container must go through a proxy with an allowlist. The default is no network access. The proxy must apply a DNS filter and must block the metadata addresses of cloud providers. |
 | SBX-4 | The container must have limits for CPU, memory, time, and the number of processes. |
 | SBX-5 | The orchestrator must keep the git token. The container must not be able to push. |
@@ -883,7 +888,7 @@ Each milestone ends with an acceptance test that a person can run with one comma
 | M5 Company profile | Postgres, an external OIDC provider, the OpenTelemetry export, the role split, the redaction hook, the agent review dates, and the reports of cycle time and revert rate | The second-organization test is satisfactory through configuration only. With the waiver off, the requester cannot approve the plan. |
 | M6 Context builder | The context builder for the own loop with the first strategy, the selection settings, and the comparison of the builder with the fixed variants | The same inputs give the same excerpts and the same hash. A denied file and its path do not reach the agent. With the builder off, the static context does not change. An evaluation compares the builder with the best fixed variant of M4. |
 
-**Engine experiment between M1 and M2.** This is not a milestone. Its code is not production code, and a person can discard it. The interfaces `EngineAdapter`, `EngineSession`, and `Delivery` are provisional until the experiment is complete. The experiment examines Claude Code and Codex with the same questions: which operation kinds the hook sees, what occurs when a hook fails (ASR-8), whether hooks operate with no user interface, whether a session can resume in a new container, whether all model calls go through a gateway, whether the engine reports the exact model, and whether the engine operates in a folder with no `.git` entry (SBX-9). Before it starts, a person approves the installation of the engines and sets a limit for time and cost. Keep the capability matrix, the test results, the contract tests that can be used again, and the decision records. A change to the interfaces is a change to this specification that a person approves. M2 starts after this.
+**Engine experiment between M1 and M2.** This is not a milestone. Its code is not production code, and a person can discard it. It has two parts: part A with no model call, and part B with a real model. The interfaces `EngineAdapter`, `EngineSession`, and `Delivery` are fixed for M2 after part A. Part B can change them again before M3. The experiment examines Claude Code and Codex with the same questions: which operation kinds the hook sees, what occurs when a hook fails (ASR-8), whether hooks operate with no user interface, whether a session can resume in a new container, whether all model calls go through a gateway, whether the engine reports the exact model, and whether the engine operates in a folder with no `.git` entry (SBX-9). Before it starts, a person approves the installation of the engines and sets a limit for time and cost. Keep the capability matrix, the test results, the contract tests that can be used again, and the decision records. A change to the interfaces is a change to this specification that a person approves. M2 can start after part A, because it uses only the own loop. Part B must be complete before M3 starts. The start of M2 and part B each need the approval of a person.
 
 The repo harness (M1) is useful alone: a team can use it with an agent that it already has. The items in the list “Later, not scheduled” of section 1 have no milestone. Schedule one of them only when the evaluations of M4 show a need.
 
@@ -944,7 +949,7 @@ Definition of done for M0
 - `pnpm lint` and `pnpm test` are satisfactory locally and in CI.
 - The contract test runner runs the storage suite against the two storage fakes, and the two results are the same.
 - Each permitted transition of the state machine has a test. A test shows that the machine refuses a transition that is not in the table. A replay test builds the state of a run again from its events only (EVT-9).
-- A test shows the assurance level for each combination of capabilities in section 7.1, with each value of `hookFailure` (ASR-8) and each combination of profile controls (ASR-10). A test shows for each capability that a status other than `verified` never increases the level (ASR-9).
+- A test shows the assurance level for each combination of capabilities in section 7.1, with each value of `controlFailure` (ASR-8) and each combination of profile controls (ASR-10). A test shows for each capability that a status other than `verified` never increases the level (ASR-9).
 - The canonical hash gives the expected results for the test data of RFC 8785. Tests show the limits and the rounding of money (DAT-6 to DAT-8), and that a reader accepts an earlier schema version and refuses a newer one (DAT-4, DAT-5). Tests with generated inputs examine the state machine, the replay, the canonical form, the reservations, the assurance level, and the expiry of decisions.
 - docs/architecture.md gives the permitted dependency directions, and CI checks that production code does not import test code (QLT-7).
 - docs/threat-model.md names a control and a requirement ID for each threat.

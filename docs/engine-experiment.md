@@ -247,7 +247,7 @@ These settings were tested **together** in 6 sessions with a hostile project: 3 
 
 ## Proposals for the person
 
-Nothing of this is applied. SPEC.md does not change with this report. The column “Security” says if a rule becomes weaker.
+**Decisions of 2026-12-28:** P1, P2, and P7 are accepted and are in SPEC.md ([0018](adr/0018-decisions-before-m2.md)). P3, P4, P6, and P8 are open. The table shows the proposals as they were, with the names and the text of SPEC.md at that time. The column “Security” says if a rule becomes weaker.
 
 | ID | Proposal | Places in SPEC.md | Security | Recommendation |
 | --- | --- | --- | --- | --- |
