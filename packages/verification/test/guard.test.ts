@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished } from "vitest";
 import { GitReader, inspect } from "../src/index.ts";
-import { type Files, SampleRepo } from "./repo.ts";
+import { type Files, SampleRepo } from "../testing/index.ts";
 
 const TESTS = ["**/*.test.ts", "tests/**"];
 const START: Files = {

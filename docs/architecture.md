@@ -3,7 +3,7 @@
 SPEC.md section 3 gives the planes. This file gives the packages, their responsibilities, and the permitted dependencies.
 `scripts/boundaries.ts` checks these rules in CI (QLT-7). If you change the table, change the script in the same commit.
 
-A package is created at the milestone where it first gets code. Only `packages/contracts` exists now.
+A package is created at the milestone where it first gets code. `contracts`, `verification`, `repo-harness`, and `cli` exist now.
 
 | Package | Created | Responsibility | Can depend on |
 | --- | --- | --- | --- |
@@ -35,9 +35,12 @@ A package is created at the milestone where it first gets code. Only `packages/c
 Production code must not import `testing/` or `test/`. The contract suites are plain data and functions, so they need no test framework.
 Test tools are development dependencies of the workspace.
 
-## Production dependencies of `contracts`
+## Production dependencies
 
-| Package | Reason |
-| --- | --- |
-| `zod` | One definition gives the type and the validator |
-| `canonicalize` | RFC 8785 canonical JSON (ADR 0003). No dependencies of its own |
+| Package | Used by | Reason |
+| --- | --- | --- |
+| `zod` | `contracts` | One definition gives the type and the validator |
+| `canonicalize` | `contracts` | RFC 8785 canonical JSON (ADR 0003). No dependencies of its own |
+| `yaml` | `repo-harness` | The configuration files are YAML. No dependencies of its own |
+
+`verification` starts `git` from the search path of the user, with a private configuration (VER-22).

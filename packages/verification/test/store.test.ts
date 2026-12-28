@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { EvidenceMeta, EvidencePort } from "@harness/contracts";
 import { at, evidenceSuite, makeEvidence, runSuite } from "@harness/contracts/testing";
 import { DamagedEvidenceError, FileEvidenceStore } from "../src/index.ts";
-import { tempFolder } from "./repo.ts";
+import { tempFolder } from "../testing/index.ts";
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 function meta(over: Partial<EvidenceMeta> = {}): EvidenceMeta {

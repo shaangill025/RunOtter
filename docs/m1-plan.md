@@ -112,7 +112,7 @@ A command is a list of words, with no shell.
 | 8 | audit | REPO-6, REPO-11, REPO-13 |
 | 9 | A repo harness for RunOtter itself, a CI job that uses it, sample repository, the two CI workflows, threat model, and M1 report | QLT-4, VER-21 |
 
-If M1 is too large for one review, commits 1 to 6 are one PR, and 7 to 9 are a second PR.
+M1 has two PRs: commits 2 to 6, and commits 7 to 9. **State:** the first PR contains the commits 2 to 6. `init`, `audit`, the CI workflows, and the repo harness of RunOtter do not exist yet, so M1 is not complete.
 
 ## Tests
 
@@ -137,11 +137,13 @@ If M1 is too large for one review, commits 1 to 6 are one PR, and 7 to 9 are a s
 1. `--execute-on-host` gives the code all permissions of the user. The code can then change the evidence store too. VER-12 is possible only with the container of M2.
 2. A package manifest script can change what `pnpm test` does. VER-6 finds this and asks a person. It does not prevent it.
 3. "Makes a test empty" is found only for simple conditions: an empty file, or a file with no test call. A weaker assertion is not found.
-4. Files in Git LFS are pointers in the checkout, because no filter of the user operates.
+4. The checkout contains no git data, so a check that uses `git` does not operate. Files in Git LFS are pointers in the checkout, because no filter of the user operates.
 5. **Windows is not verified.** M1 is for macOS and Linux. This does not delay M1.
 6. `--accept` and `--execute-on-host` record a decision. They do not show that a person made it: an agent with a shell on the host can give them. In M2, an agent operates in the container and a run has no such argument.
 7. A change to `checks.yaml` is examined with the old file. The new checks apply after the merge.
 8. On a Git host that uses the workflow file of the commit for a PR, such as GitHub for `pull_request`, a PR can change its own check. The result is information for the reviewer (VER-21). The settings of VER-9 come in M3.
+9. A process that leaves its process group continues after the time limit. Only a container can stop it.
+10. The reftable format of git is not supported. The command stops with code 64.
 
 ## Definition of done
 

@@ -6,7 +6,7 @@ export default defineConfig({
   // The tests use the source of each package, so an old build cannot give a wrong result.
   resolve: {
     alias: [
-      { find: /^@harness\/contracts\/testing$/, replacement: source("contracts/testing/index.ts") },
+      { find: /^@harness\/([a-z-]+)\/testing$/, replacement: source("$1/testing/index.ts") },
       { find: /^@harness\/([a-z-]+)$/, replacement: source("$1/src/index.ts") },
     ],
   },

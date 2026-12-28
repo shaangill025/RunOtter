@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { type CommandSpec, hideSecrets, runCommand } from "../src/index.ts";
-import { tempFolder } from "./repo.ts";
+import { tempFolder } from "../testing/index.ts";
 
 const run = (words: string[], over: Partial<CommandSpec> = {}) =>
   runCommand({ run: words, cwd: "/", env: { PATH: "/usr/bin:/bin" }, seconds: 20, ...over });

@@ -1,6 +1,6 @@
 // @req VER-5, VER-22
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { IncorrectInputError } from "./errors.ts";
@@ -95,6 +95,15 @@ export interface TreeEntry {
 /** A normal file. A link, a folder, and a submodule are not. */
 export const isFile = (e: TreeEntry | undefined): e is TreeEntry => e?.mode.startsWith("100") === true;
 
+const PRIVATE_CONFIG = `[core]
+\thooksPath = /dev/null
+\tattributesFile = /dev/null
+\tfsmonitor = false
+\tsymlinks = true
+\tprotectHFS = true
+\tprotectNTFS = true
+`;
+
 /**
  * Reads commits through a new private git folder, which uses only the objects of the repository.
  * The configuration, hooks, filters, and file monitor of the repository, the user, and the computer have no effect.
@@ -134,8 +143,7 @@ export class GitReader {
     const format = (await this.configValue("extensions.objectFormat")) ?? "sha1";
     if (format !== "sha1" && format !== "sha256") throw new IncorrectInputError(`the object format ${format} is not supported`);
     await this.#run(["init", "--quiet", "--bare", "--template=", `--object-format=${format}`, this.#git]);
-    for (const [k, v] of [["core.hooksPath", "/dev/null"], ["core.fsmonitor", "false"], ["core.protectHFS", "true"], ["core.protectNTFS", "true"], ["core.symlinks", "true"], ["core.attributesFile", "/dev/null"]] as const)
-      await this.#run(["config", k, v]);
+    appendFileSync(join(this.#git, "config"), PRIVATE_CONFIG);
     const objects = join(this.at.commonDir, "objects");
     if (/[\n"]/.test(objects)) throw new IncorrectInputError("the path of the repository contains a character that git cannot use");
     mkdirSync(join(this.#git, "objects/info"), { recursive: true });

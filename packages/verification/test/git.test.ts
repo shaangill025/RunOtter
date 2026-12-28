@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type BaseOption, GitReader, IncorrectInputError, findBase, locateRepository } from "../src/index.ts";
-import { SampleRepo, markerProgram, tempFolder } from "./repo.ts";
+import { SampleRepo, markerProgram, tempFolder } from "../testing/index.ts";
 
 async function open(dir: string): Promise<GitReader> {
   const reader = await GitReader.open(dir);

@@ -30,6 +30,18 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
+  packages/cli:
+    dependencies:
+      '@harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@harness/repo-harness':
+        specifier: workspace:*
+        version: link:../repo-harness
+      '@harness/verification':
+        specifier: workspace:*
+        version: link:../verification
+
   packages/contracts:
     dependencies:
       canonicalize:
@@ -38,6 +50,18 @@ importers:
       zod:
         specifier: 4.6.7
         version: 4.6.7
+
+  packages/repo-harness:
+    dependencies:
+      '@harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@harness/verification':
+        specifier: workspace:*
+        version: link:../verification
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
   packages/verification:
     dependencies:

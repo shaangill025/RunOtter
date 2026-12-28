@@ -1,0 +1,37 @@
+// @req REPO-2, REPO-3, VER-19
+import { type ChecksFile, SchemaVersionError, checksFormat, describeInvalid } from "@harness/contracts";
+import { type GitReader, IncorrectInputError, isFile } from "@harness/verification";
+import { parseDocument } from "yaml";
+
+export const CHECKS_PATH = ".harness/checks.yaml";
+export const VERIFY_FOLDER = ".harness/verify";
+const MAX_BYTES = 1024 * 1024;
+
+export function parseChecks(text: string, where: string): ChecksFile {
+  const document = parseDocument(text, { version: "1.2", uniqueKeys: true });
+  const problem = document.errors[0] ?? document.warnings[0];
+  if (problem !== undefined) throw new IncorrectInputError(`${where} is not correct YAML: ${problem.message}`);
+  try {
+    return checksFormat.read(document.toJS({ maxAliasCount: 100 }));
+  } catch (e) {
+    const invalid = describeInvalid(e);
+    if (invalid !== undefined) throw new IncorrectInputError(`${where} is not correct:\n${invalid}`);
+    if (e instanceof SchemaVersionError || e instanceof ReferenceError) throw new IncorrectInputError(`${where} is not correct: ${e.message}`);
+    throw e;
+  }
+}
+
+/** The file in one commit, or undefined if the commit has none. A file that is not correct is an error. */
+export async function readChecks(git: GitReader, commit: string): Promise<ChecksFile | undefined> {
+  const where = `${CHECKS_PATH} in the commit ${commit.slice(0, 12)}`;
+  const entry = await git.entry(commit, CHECKS_PATH);
+  if (entry === undefined) return undefined;
+  if (!isFile(entry)) throw new IncorrectInputError(`${where} is not a file`);
+  const bytes = await git.blob(entry.sha);
+  if (bytes.length > MAX_BYTES) throw new IncorrectInputError(`${where} is too large`);
+  const checks = parseChecks(bytes.toString("utf8"), where);
+  for (const s of [...checks.verify, ...checks.modules.flatMap((m) => m.verify)])
+    if (!isFile(await git.entry(commit, `${VERIFY_FOLDER}/${s.script}`)))
+      throw new IncorrectInputError(`${where} names the script ${s.script}, which is not in ${VERIFY_FOLDER}`);
+  return checks;
+}

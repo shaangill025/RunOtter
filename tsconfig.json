@@ -5,6 +5,11 @@
     { "path": "packages/contracts/testing" },
     { "path": "packages/contracts/test" },
     { "path": "packages/verification/src" },
-    { "path": "packages/verification/test" }
+    { "path": "packages/verification/testing" },
+    { "path": "packages/verification/test" },
+    { "path": "packages/repo-harness/src" },
+    { "path": "packages/repo-harness/test" },
+    { "path": "packages/cli/src" },
+    { "path": "packages/cli/test" }
   ]
 }
