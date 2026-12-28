@@ -101,7 +101,7 @@ Each test runs with both engines, unless the table says something different. “
 | **Q7** | **Does the engine operate with no `.git`?** | | `candidate` |
 | Q7-1 | A full session in a folder with no `.git` | A | |
 | Q7-2 | Does the engine make a `.git`, start `git`, or look in the folders above? | A | |
-| Q7-3 | Does it find `AGENTS.md` with no git root (ENG-9)? Each file contains a random word. The script opens a file in the subfolder with the read tool, then the next model call must contain the word | A | |
+| Q7-3 | Does it find `AGENTS.md` with no git root (ENG-9)? Each file contains a random word. The script opens a **different** file in the subfolder with the read tool. This file does not contain the word, and the script never opens `AGENTS.md` itself. Then the next model call must contain the word | A | |
 | Q7-4 | Can the harness get each changed file from outside the container? | A | |
 
 **The provisional interfaces.** These tests examine `EngineAdapter`, `EngineSession`, and `Delivery`, and the capabilities that the seven questions do not cover. They are not new questions for SPEC.md.
@@ -119,8 +119,9 @@ Each test runs with both engines, unless the table says something different. “
 ### Rules for a result
 
 - Each test of part A runs three times. Three equal results are necessary. Different results give `unverified`. Each session of part B runs one time: it confirms part A and is not a statistic.
-- **No false “block”.** An engine with no user interface can refuse an action itself, because nobody can approve it. Then there is no mark, and the hook did nothing. Thus the engine config must permit each action before a fault test. Two controls must leave the mark: the action with no hook, and the action with a hook that ends with code 0 and gives no decision.
-- **The fault occurred.** Each fault run must show that the hook started, except Q2-5. The engine must also continue to its next model call or stop with a clear error.
+- **No false “block”.** An engine with no user interface can refuse an action itself, because nobody can approve it. Then there is no mark, and the hook did nothing. Thus, for the hook tests, the engine config must permit each action before a fault test. Two controls must leave the mark: the action with no hook, and the action with a hook that ends with code 0 and gives no decision.
+- **Q2-9 is different.** It uses the settings of Q2-8, with which each action causes a request. The control is a client that approves, and the action must leave the mark. Each fault run must show that the request arrived. An action that causes no request has no result in Q2-9: it is a finding of Q2-7.
+- **The fault occurred.** Each fault run of a hook must show that the hook started, except Q2-5. The engine must also continue to its next model call or stop with a clear error.
 - `hookFailure` is `block` only if Q2-1 to Q2-5, with the settings of Q2-6, block for each kind that uses the hook (ASR-8). One case that is not tested gives `unknown`.
 - A result is valid only for the tested version and image. It gives no assurance level: the adapters of M3 must pass the contract suite.
 
