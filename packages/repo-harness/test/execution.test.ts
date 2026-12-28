@@ -155,6 +155,17 @@ describe("the report and the evidence folder", () => {
     expect(report.exit_code).toBe(VERIFY_EXIT.passed);
   });
 
+  it("VER-11 the names of the evidence files and the details contain no secret", async () => {
+    const known = `ghp_${"a1B2".repeat(9)}`, given = "value-of-the-variable";
+    const s = sample({ env: ["MY_TOKEN"], verify: [{ id: "v", run: ["/bin/sh"], script: "v.sh", seconds: 20 }] }, { b: "1" }, {
+      ".harness/verify/v.sh": `cd "$HARNESS_EVIDENCE_DIR"; for n in ${known} "$MY_TOKEN"; do echo x > "$n.txt"; ln -s x "$n.link"; done`,
+    });
+    const r = await verify(onHost(s), { MY_TOKEN: given });
+    expect(r.commands.find((c) => c.id === "v")?.detail).toContain("not kept");
+    expect(r.evidence.filter((e) => e.name?.startsWith("v: "))).toHaveLength(2);
+    expect(JSON.stringify(r)).not.toMatch(new RegExp(`${known}|${given}`));
+  });
+
   it("VER-3 the report of an execution states that the network was on", async () => {
     expect((await verify(onHost(sample({})))).limits).toContain("The network was on (VER-3).");
   });

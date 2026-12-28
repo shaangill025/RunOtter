@@ -74,7 +74,7 @@ describe("harness repo init", () => {
 
   it("RUN-8 the default patterns find the test files of the usual languages", async () => {
     const { test_files } = checksOf((await init({ a: "1" })).repo);
-    for (const p of ["a.test.ts", "x/a_spec.rb", "x/FooTest.java", "x/FooTests.cs", "a_test.go", "x/test_a.py"]) expect(test_files.some((t) => matchesPath(t, p)), p).toBe(true);
+    for (const p of ["a.test.ts", "x/a_spec.rb", "x/FooTest.java", "x/FooTests.cs", "x/FooTests.kt", "a_test.go", "x/test_a.py"]) expect(test_files.some((t) => matchesPath(t, p)), p).toBe(true);
   });
 
   it("REPO-11 a rules file that is a link, or that has different capital letters, gives a note", async () => {

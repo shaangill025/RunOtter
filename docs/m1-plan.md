@@ -145,6 +145,10 @@ M1 has three PRs: commits 2 to 6, commits 7 and 8, and commit 9. Commit 9 change
 9. A process that leaves its process group continues after the time limit. Only a container can stop it.
 10. An agent that can write to `.git` can move the local copy of the target branch, for example to a commit with weaker checks. The report shows the SHA. In CI, a new clone prevents this.
 11. The reftable format of git is not supported. The command stops with code 64.
+12. In CI, the code of the commit operates on the same computer as the harness. It can change the harness, the report, or the result of the job, so also `harness-accepted` can be false. The person must read the commit first. Only the container of M2 separates them.
+13. A pull request from a branch of the same repository can add a workflow that writes the status `harness-accepted`. The person must open the run that the status names.
+14. A check uses the files of the commit. A commit can thus make a check weaker with a file that is not in the list of VER-6, for example `eslint.config.js`, `tsconfig.json`, or a script in `scripts/`. The reviewer must examine such a change.
+15. `harness-accept.yml` accepts only pull requests for the default branch.
 
 ## Definition of done
 

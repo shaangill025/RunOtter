@@ -1,6 +1,6 @@
 # Rules for agents
 
-This file contains only rules that a check cannot apply. [SPEC.md](SPEC.md) is the authoritative specification.
+The rules in this file are only rules that a check cannot apply. The commands and the procedures are here so that an agent can find them. [SPEC.md](SPEC.md) is the authoritative specification.
 
 ## Domain rules
 

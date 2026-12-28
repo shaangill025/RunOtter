@@ -207,7 +207,7 @@ async function runPlanned(p: Planned, cwd: string, environment: CommandEnvironme
   const kept = p.evidenceFolder === undefined ? { files: [], omitted: [] } : collect(p.evidenceFolder);
   if (kept === undefined) details.push("the command removed its evidence folder");
   else {
-    for (const f of kept.files) evidence.push(await x.keep({ type: "application/octet-stream", ...from, name: `${p.id}: ${f.name}` }, hideSecrets(f.content, environment.secrets)));
+    for (const f of kept.files) evidence.push(await x.keep({ type: "application/octet-stream", ...from, name: `${p.id}: ${hideSecrets(Buffer.from(f.name), environment.secrets).toString("utf8")}` }, hideSecrets(f.content, environment.secrets)));
     if (kept.omitted.length > 0) details.push(`not kept, because it is not a file or is above the limit: ${kept.omitted.slice(0, 20).join(", ")}`);
   }
   const status = r.ended === "exit" ? (r.exit === p.exit && kept !== undefined ? "passed" : "failed") : r.ended === "signal" ? "failed" : r.ended;
