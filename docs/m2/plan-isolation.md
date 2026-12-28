@@ -1,13 +1,13 @@
 # M2 plan, part 2: isolation, verification, gateway, own loop, publication
 
-**Status: proposed. No implementation is approved.** This plan contains no code. It covers the second half of M2. The file `docs/m2/plan-foundation.md` covers the first half: private git data, event log, control plane, policy gate, and run control. A person must approve both parts, and the engine experiment must be complete, before the work starts (SPEC.md section 11).
+**Status: proposed. No implementation is approved.** This plan contains no code. It covers the second half of M2. It has the corrections of the cross-model review. The file `docs/m2/plan-foundation.md` covers the first half: private git data, event log, control plane, policy gate, and run control. A person must approve both parts, and the engine experiment must be complete, before the work starts (SPEC.md section 11).
 
-Labels: decisions are I1 to I18, gaps are X1 to X16, and needs from the other plan are N1 to N13. "Foundation F6" or "foundation G10" means an ID of the other plan. This plan was compared with version `277984b` of that plan.
+Labels: decisions are I1 to I18, gaps are X1 to X17, and needs from the other plan are N1 to N13. "Foundation F6" or "foundation G10" means an ID of the other plan. The file [`plan-shared.md`](plan-shared.md) has the one list of changes for contracts, events, policy, and configuration, and the owner of each work item. If this plan and that file disagree, that file applies.
 
 Marks in this plan:
 
 - **Checked**: read in SPEC.md, in the code, or in official documentation on 2026-12-27.
-- **To test**: an assumption. No container was started for this plan. A commit in the list below must test it before other code depends on it.
+- **To test**: an assumption. No container was started for this plan. Step 0 of the commit list must test it before the contracts are fixed.
 
 ## Goal
 
@@ -18,7 +18,7 @@ A run repairs a known bug in a sample repository and opens a PR with evidence:
 - Each model call has a reservation before it is sent. Parallel calls cannot go above a limit.
 - Only the orchestrator, outside the container, pushes the branch and opens the PR.
 
-**Not in this part:** the subjects of the foundation plan (SBX-9, SBX-10, the event log, the gate, the run controller, `harness stop`, `harness inbox`), Claude Code and Codex (M3), child runs (M3), Git host settings (VER-9, M3), repo map (M4), Postgres and a redaction implementation (M5), context builder (M6), Windows, other model providers, other Git hosts, a Docker replacement, and a container mode for `harness repo verify`.
+**Not in this part:** the subjects of the foundation plan (SBX-9, SBX-10, the event log, the gate, the run controller, `harness stop`, `harness inbox`), Claude Code and Codex (M3), child runs (M3), Git host settings (VER-9, M3), the assurance level of a run (M3), containers for drivers with the origin `harness` (VER-13, later), the three kinds of material of CTX-7 (with the adapters, M3), repo map (M4), Postgres and a redaction implementation (M5), context builder (M6), Windows, other model providers, other Git hosts, a Docker replacement, and a container mode for `harness repo verify`.
 
 ## Decisions
 
@@ -28,9 +28,9 @@ The approved decisions stay: strict TypeScript, pnpm workspaces, Zod, TypeScript
 | --- | --- | --- | --- | --- |
 | I1 | Which container runtime on macOS? | Local Docker, behind `SandboxPort`. All Docker code is in one folder. On a Mac, containers operate in a Linux VM ([Docker][d-mac]). Docker Desktop is free for personal use and for small businesses; a larger company needs a subscription ([license][d-lic]) | **Apple `container`**: one VM for each container, which is a stronger limit, but it needs macOS 26 and Apple silicon, its [command reference][a-ref] shows no process limit (SBX-4), and name lookup between containers is limited. Examine it again after M2. **Docker Sandboxes**: [one microVM for each sandbox][d-sbx], but it brings its own network and credential rules, which would be a second policy system | User confirms |
 | I2 | How does the harness control Docker? | The Docker Engine API on the local socket, with `node:http`. The daemon reports the exit code of each command | The `docker` command: some of its own errors use the same exit codes as the command in the container. A client library: a new production dependency | Review |
-| I3 | How does the worktree get into the implementation container? | A bind mount of the worktree only, with protected paths mounted read-only on top. The diff guard is the second control (see S1 and S2 below) | A Docker volume that is case-sensitive: it removes the problem of `.HARNESS`, but the file list of SBX-10 must then read an archive. Use it if the test of commit 3 shows that the mount is not sufficient | Review, after the test |
+| I3 | How does the worktree get into the implementation container? | A bind mount of the worktree only, with protected paths mounted read-only on top. Before each `create`, the driver refuses a link in a mount source (M-1). The diff guard is the second control (M-2) | A Docker volume that is case-sensitive: it removes the problem of `.HARNESS`, but the file list of SBX-10 must then read an archive. Use it if step 0 shows that the mount is not sufficient. This changes both plans, so step 0 comes before the contracts | Review, after step 0 |
 | I4 | How does the container get network access? | No access by default. A second container, the **sidecar**, has the proxy and the question channel. The agent container is only on an internal network | A proxy on the host: an internal network can still reach host services on its gateway address, unless the network uses the mode `isolated` ([Docker][d-iso]) | Review |
-| I5 | Can the implementation container reach a Git host or a package registry? | No Git host, also if the policy names it. A registry only if the policy names it. A person must know the remaining risk (limit 1) | Permit `github.com`, as in the example of SPEC.md section 5: a list of hosts cannot separate two accounts, so code can push data to an account of an attacker | **User** |
+| I5 | Can a container reach a Git host or a package registry? | No container can reach a Git host, also if the policy names it. This includes `setup` of the verification, because it executes code of the candidate. A registry only if the policy names it. A person must know the remaining risk (limit 1) | Permit `github.com`, as in the example of SPEC.md section 5: a list of hosts cannot separate two accounts, so code can push data to an account of an attacker | **User** |
 | I6 | Where do the four tools operate? | The loop operates outside the container. All four tools, also read, write, and edit, operate in the container through `SandboxPort.exec` | Read and write on the host: a link that changes between the decision and the operation can lead outside the worktree (T8, T9 of the threat model). The loop in the container: it would need the run key | Review |
 | I7 | Open-source gateway or own gateway? | A small own gateway, only for the two formats of GW-4 | **LiteLLM**: its default reservation is [not a hard limit][l-res]. It settles a cancelled request with the input cost and a failed one with zero, but GW-9 needs the full reservation if the cost is not certain. Its [strict mode][l-strict] is better but does not change this rule. It also needs its own database | **User** |
 | I8 | What does the gateway receive? | The two native formats on two local HTTP paths. The own loop has the two provider adapters (GW-4). The gateway has the strict request check, the prices, and the usage reader for each format. An M3 engine can then use the same paths | A neutral format in the gateway: M3 engines cannot send it. `docs/architecture.md` places the adapters in the gateway, so that line must change | Review |
@@ -40,9 +40,9 @@ The approved decisions stay: strict TypeScript, pnpm workspaces, Zod, TypeScript
 | I12 | Which aliases can a protected repository use under Canadian data rules? | None, until a qualified person decides. See the next section | Use a US alias with a contract only: this is a legal decision, not a technical one | **User and a qualified person** |
 | I13 | Which secret scanner (SEC-6)? | gitleaks, with a locked version and hash, as in CI. If it is absent or different, the run does not start | The 13 patterns of `hideSecrets`: they hide values in output and are not made to find all secrets in files | Review |
 | I14 | What can a person do with a false alarm of the scan? | An exception for one fingerprint, in a protected file that comes from the target commit | No exception: RunOtter itself has false secrets in its tests, so it could never use a run. `--force`: it hides a real secret | **User** (new rule) |
-| I15 | Which identity opens the PR? | A GitHub fine-grained token for one owner and only the selected repositories, with write access to contents and pull requests ([GitHub][gh-pat]). The person makes it | A GitHub App: a better separation of person and agent (GIT-4), but more setup. Examine it for M3, when review comments start child runs | **User** |
+| I15 | Which identity opens the PR? | A GitHub fine-grained token for one owner and only the selected repositories, with write access to contents and pull requests ([GitHub][gh-pat]). The person makes it. This token can also push to `main` and merge. Thus the target branch must have protection that also applies to administrators, because by default it [does not][gh-prot]. The person sets this in the sample repository before the supervised test. The harness examines these settings only in M3 (VER-9) | A GitHub App: a better separation of person and agent (GIT-4), but more setup. Examine it for M3, when review comments start child runs | **User** (token and protection) |
 | I16 | Where are the provider keys and the git token? | The folder `~/.harness/credentials/` with mode 0700, and files with mode 0600. The rules are the same as for the signing key of foundation F3. The configuration contains only the names | The macOS keychain: a better protection at rest, but a different implementation for Linux. An environment variable: each child process can inherit it | **User** |
-| I17 | How is the real acceptance shown? | Two tests. The automatic test uses real containers, a scripted provider, and a local Git host. A supervised test uses one real model and one private sample repository, with a limit of 5 USD | Only the automatic test: it does not show that a real model can do the task. Only the real test: CI cannot repeat it | **User** (cost, repository) |
+| I17 | How is the real acceptance shown? | Two tests. The automatic test uses real containers, a scripted provider, and a local Git host. A supervised test uses one real model and one private sample repository with branch protection (I15), with a limit of 5 USD. The person must examine if their GitHub plan has this protection for a private repository | Only the automatic test: it does not show that a real model can do the task. Only the real test: CI cannot repeat it | **User** (cost, repository) |
 | I18 | Where is the reader of `checks.yaml`? `runtime` cannot import `repo-harness` | In `verification`, with its dependency `yaml`. `repo-harness` imports it from there. The change is a part of commit 2 | A second reader in `runtime`: two readers can disagree. A reader in `contracts`: this package must stay without a YAML parser | Review |
 
 ### Model aliases and Canadian data rules (I12)
@@ -74,19 +74,19 @@ The exact names of model snapshots, prices, and the storage rules must be read a
 
 ## Packages
 
-The dependency rules of `docs/architecture.md` do not change. `scripts/boundaries.ts` permits these packages now.
+The dependency rules of `docs/architecture.md` do not change. The table of `scripts/boundaries.ts` contains these package groups, **but its file search does not support `packages/engines/own-loop`**: it reads `packages/<folder>/package.json` and stops with an error for `packages/engines`. The workspace file, the patterns of vitest and its names for imports, the patterns of eslint, and the root `tsconfig.json` also do not find the nested package. Its tests would not operate, with no message. Commit 2 must correct all of them, and must contain a small test in this package that shows that they are found.
 
 | Package | Can import | Contents of this part | New production dependency |
 | --- | --- | --- | --- |
 | `contracts` (extended) | None of the other packages | The port changes below, new schemas, contract suites, fakes | None |
-| `runtime/src/sandbox/` | `contracts` | Docker driver, sidecar control, question channel | None |
+| `runtime/src/sandbox/` | `contracts` | Docker control, sidecar control, question channel | None |
 | `runtime/src/secret-scan/` | `contracts` | Start of gitleaks, reading of its report, exceptions | None. gitleaks is an external program |
-| `runtime/src/publication/` | `contracts`, `verification` | GitHub implementation of `GitHostPort`, PR text, PR reader | None (`fetch`) |
+| `runtime/src/publication/` | `contracts`, `verification` | GitHub implementation of `GitHostPort`, PR text, facts of the PR | None (`fetch`) |
 | `runtime/images/` | None | Files of the sandbox image and the sidecar image | None in the packages. The base image has a locked digest |
 | `runtime/src/context/` | `contracts`, `verification` | Context manifest and organization repository, for each engine | None |
 | `verification/src/checks-file.ts` | `contracts` | Reader of `checks.yaml`, from `repo-harness` (I18) | `yaml`, which `repo-harness` uses now |
 | `verification/src/container/` | `contracts` | Verification in a container, red-green proof, repair input. It gets a `SandboxPort` as an argument and does not import `runtime` | None |
-| `gateway` | `contracts` | HTTP paths, request check, ledger, prices, usage readers | None. `node:sqlite`, if the person accepts foundation F1. Only the gateway opens its file `budget.db` |
+| `gateway` | `contracts` | HTTP paths, request check, ledger, prices, usage readers | `node:sqlite` (no package), if the person accepts foundation F1. Only the gateway opens its file `budget.db`. `yaml`, to read `models.yaml` |
 | `engines/own-loop` | `contracts` | Loop, two provider adapters, four tools, compaction | None. No SDK of a provider, because its automatic retries can send a call with no reservation |
 | `cli` | All | Connects the implementations to the ports | None |
 
@@ -94,51 +94,56 @@ An `engines/own-loop` that needs the gateway gets only `baseUrl` and `runKey`. I
 
 ## Interfaces that exist, and what must be added
 
+[`plan-shared.md`](plan-shared.md) defines the fields. This section gives only the behavior that this part needs and the reason. All of them are in commit 2, with a contract suite and a fake.
+
 ### `SandboxPort`
 
-It has `create`, `exec`, `remove`, and `list`. `create` refuses a second container for the same run. The specification has an image digest, a workspace, read-only paths, a list of hosts, and limits.
+It has `create`, `exec`, `remove`, and `list`. `create` refuses a second container for the same run.
 
-| Missing | Why | Proposed addition |
-| --- | --- | --- |
-| A purpose | A run needs an implementation container and a verification container. A driver needs a third one (VER-13) | `purpose: implementation, verification, or driver`. One active container for each run and purpose. `candidate_sha` is mandatory for the last two |
-| Input of a command | `write` must not put file contents in the arguments | `exec` gets `stdin` as bytes |
-| Output as bytes, with a limit | A text can change bytes, and a very large output can fill the memory | `stdout` and `stderr` as bytes, `truncated`, and the hash of what was kept |
-| Time | VER-12 needs times from outside | `started_at` and `duration_ms` from the harness |
-| The reason of an end | A time limit has no exit code | `end: exited, timed-out, memory-limit, or container-lost` |
-| `stop` and `copyOut` | VER-12 permits a copy only after the stop | `copyOut` refuses a container that operates. It gives an archive as data, with a size limit and a limit for the number of files |
-| `copyIn` | The verification must not mount a folder of the host | `copyIn` operates only before the first start |
-| Network phase | VER-3 needs setup with a registry and checks with no network | `setNetwork(open or closed)`. After `closed`, `open` is refused for this container |
-| Remaining processes | A process of an earlier command can change the next one | `endProcesses` stops all processes of the agent user. If one stays, the container starts again |
-| Masked paths | POL-22 also applies to the sandbox | `masked_paths`: the container sees an empty file or folder |
-| A safe end | The file list of SBX-10 starts after `remove` | `remove` returns only after no process of the container can write to the worktree |
-| Installation | `stop --all` and recovery must not touch other containers | `list` gives only containers of this installation, also after a crash of the process that made them |
-| Stop from outside | RUN-13 and RUN-19 | `exec` gets an `AbortSignal` |
+| Behavior | Why |
+| --- | --- |
+| A purpose: implementation or verification. One active container for each run and purpose. A verification container names its candidate commit | VER-1. There is no `driver` purpose in M2: no acceptance condition needs it |
+| `create` refuses a mount source with a link in one of its parts below the run folder | SBX-2, see M-1 |
+| `exec` gets standard input as bytes, and gives output as bytes with a size limit and a hash | A file content must not be in an argument. A text can change bytes |
+| `exec` gives the start, the duration, and the kind of end from outside. Only a normal end has an exit code | VER-12, X4 |
+| `copyIn` operates only before the first start. It stores a link as a link and never follows it | VER-1, SBX-2 |
+| `copyOut` operates only after `stop`, and gives an archive as data with limits | VER-12 |
+| `setNetwork(open or closed)`. After `closed`, `open` is refused | VER-3 |
+| `endProcesses` stops all processes of the agent user. If one stays, the container starts again | A process of an earlier command can change the next result |
+| Masked paths: the container sees an empty file or folder | POL-22 |
+| `remove` stops the full container, not only the first process. It returns after no process can write to the worktree, and after it deleted its own placeholders (M-1). It can be repeated | SBX-10, RUN-13. In the engine experiment, a child process continued after its engine got `SIGKILL` |
+| `list` gives only containers of this installation, also after a crash | Recovery |
+| An abort signal | RUN-13, RUN-19 |
 
 ### `GatewayPort`
 
 It has `openRun`, `reserve`, `close`, `reconcile`, and `openReservations`. The type of `body` in a request is not known, and no operation sends a call.
 
-| Missing | Why | Proposed addition |
-| --- | --- | --- |
-| The call itself | GW-1 | Two HTTP paths. The port gets `start` and `stop` of the local server. Only the server calls `reserve` and `close` |
-| Provider, address, region, and highest prices for each alias | GW-3, GW-6, GW-8 | An alias entry with `format`, `base_url`, `region`, `snapshot`, `context_window`, `input_addition`, `data_label`, and a price row |
-| The kinds of tokens in `model.call` | A cost cannot be calculated again from the log | Counts for input, cache write, cache read, output, and reasoning, and the version of the price list |
-| A journal | The gateway must not import the event log | `BudgetJournal.append(event)` as an argument, supplied by the CLI |
-| The end of a run | `run.finalized` needs no open reservation (EVT-10), and `harness stop` is a different process | `closeRun(run_id)`: settles or releases each open reservation. It can be repeated, and it operates on the ledger with no HTTP server |
-| `day` from the caller | A caller could select a different day | Remove it. The gateway uses its clock (I11) |
+| Behavior | Why |
+| --- | --- |
+| Two HTTP paths, and `start` and `stop` of the local server. Only the server calls `reserve` and `close` | GW-1 |
+| For each alias: format, address, region, snapshot, context window, addition for the input, maximum output, data label, and prices | GW-3, GW-6, GW-8, GW-11 |
+| A journal with `append` **and** a read operation for the budget events of one run | The gateway must not import the event log, but it must compare its ledger with the log after a crash |
+| `closeRun`: ends each open reservation of a run. It can be repeated, and a different process can call it with no HTTP server | EVT-10, `harness stop` |
+| The gateway sets the day of the daily budget, not the caller | I11 |
+| `model.call` contains the counts for each kind of token and the version of the price list | A person must be able to calculate the cost again from the log |
 
 ### Other interfaces
 
 | Interface | State | Addition |
 | --- | --- | --- |
-| `EngineAdapter`, `EngineSession`, `Delivery`, `RunContext` | Provisional until the experiment | `RunContext.tools`: a narrow port for the four tools, connected to the sandbox by the CLI. No other change before the experiment |
+| `EngineAdapter`, `EngineSession`, `Delivery`, `RunContext` | Provisional until the experiment | A narrow tool port for the four tools, connected to the sandbox by the CLI |
+| Ports for verification, publication, PR facts, and secret scan | Absent | Types and fakes, so that the run controller and these parts can be built separately |
 | `Feedback` | Has `failed-check` and `verification-denied` | None for VER-10 |
 | `EvidencePort`, `FileEvidenceStore` | Complete for M2 | None. A test must show that no container has a path to the store |
 | `GitHostPort` | Complete for GIT-1 and GIT-2 | None. The first real implementation must pass the same suite as the fake |
 | `runCommand` (host) | M1 only | Not used for a run |
 | `redGreenProves`, `TestEnd` | Exist | The reader of a test report that gives a `TestEnd` |
 | `checks.yaml` | Version 1 | Version 2 with `proofs` (X5) |
-| `check.result` | Needs an integer exit code | See X4 |
+| `check.result` | Needs an integer exit code | X4, and one result for each proof |
+| Event for the secret scan | Absent in EVT-7 and in `events.ts` | `secrets.scanned` |
+
+**Events with a transition.** The list in `plan-shared.md` shows which events and changes of the state are in one append. This part gives facts and results. The run control writes these pairs.
 
 ## Work package 1: sandbox
 
@@ -152,15 +157,16 @@ Requirements: SBX-1 to SBX-8, POL-16, RUN-5.
 4. In `planning`, the full worktree is mounted read-only (RUN-3). In `running` and `repairing`, a new container gets write access.
 5. Each container, network, and volume has labels with the installation ID, the run ID, and the purpose. After a crash, the runtime finds them by label. It removes only objects with its own installation ID.
 
-**S1, protected paths.** A read-only mount has three weak points. Each one needs a test:
+**M-1, protected paths.** The source of a read-only mount is inside the worktree, and the agent can write there. A mount has four weak points:
 
-- A path that does not exist, for example `Jenkinsfile`. Docker needs a place for the mount, and this can make an empty file in the worktree. The driver must give the list of these places to the file list of SBX-10, which must ignore an empty one.
-- A folder above the protected path. If the agent can rename `.github`, a new `.github/workflows` is not protected. **To test.**
-- Different letters. On the file system of macOS, `.HARNESS` can be the same folder as `.harness`, but the mount protects only one name. **To test.** If the write succeeds, use the alternative of I3.
+- **A link as the source.** If `.github`, `.harness`, or `Jenkinsfile` is a link to `~/.ssh`, Docker can follow it and mount the folder of the host. The link can come from the repository, or from an earlier session before a repair or a recovery. **Rule:** before each `create`, no container of the run operates. The driver then examines each part of each mount source below the run folder, with `lstat`. A link, or an entry that is not a file or a folder, stops the run with its path as the cause. The driver also makes sure that the full real path is inside the run folder. This applies to protected paths and to masked paths.
+- **A path that does not exist,** for example `Jenkinsfile`. Docker needs a place for the mount, and this can make an empty file or folder in the worktree. The driver keeps the list of these placeholders in a label of the container. `remove` stops the container, deletes each placeholder that is still an empty file or an empty folder and not a link, and only then removes the container. After a crash, the label is still there. A placeholder with content stays, and the diff guard finds it. The file list of SBX-10 needs no exception.
+- **A folder above the protected path.** If the agent can rename `.github`, a new `.github/workflows` is not protected. **To test in step 0.**
+- **Different letters.** On the file system of macOS, `.HARNESS` can be the same folder as `.harness`, but the mount protects only one name. **To test in step 0.** If the write succeeds, use the alternative of I3.
 
-**S2, second control.** The diff guard fails each candidate commit that changes a protected path (RUN-8). The checks come from the target commit. Thus a write that goes around the mount cannot change the checks of the run.
+**M-2, second control.** The diff guard fails each candidate commit that changes a protected path (RUN-8). The checks come from the target commit. Thus a write that goes around the mount cannot change the checks of the run.
 
-**S3, excluded files.** `bash cat .env` goes around the gate. The driver masks each existing path that `BASELINE_READ_EXCLUSIONS` excludes. The mask exists only in the container. The file on the host stays, so the file list of SBX-10 reads the real content. A test must show that a mask never becomes a change or a deletion in the candidate commit.
+**M-3, excluded files.** `bash cat .env` goes around the gate. The driver masks each existing path that `BASELINE_READ_EXCLUSIONS` excludes. The mask exists only in the container. The file on the host stays, so the file list of SBX-10 reads the real content. A test must show that a mask never becomes a change or a deletion in the candidate commit.
 
 ### Proxy
 
@@ -169,7 +175,8 @@ Requirements: SBX-1 to SBX-8, POL-16, RUN-5.
 3. The proxy resolves the name itself. It refuses the request if one of the addresses is private, local, link-local, multicast, or a metadata address, for example `169.254.169.254` or `fd00:ec2::254`. It connects to the address that it examined, so a second DNS answer has no effect.
 4. The TLS server name must be the same as the `CONNECT` host. A connection with no server name, or with an encrypted name that hides it, is refused.
 5. The sidecar has limits for connections, time, and bytes. It reports the host, the decision, and the byte counts. It does not read the content.
-6. The allowlist comes from the policy snapshot at the start. A revocation (POL-17) closes connections and can only remove a host.
+6. The allowlist contains exact host names from the policy snapshot. The proxy cannot ask a person, so a name with a wildcard is not valid in this list. The hosts of Git services are refused for each container, also for the verification (I5).
+7. The allowlist does not change during the run. A revocation (POL-17) closes connections and can only remove a host.
 
 ### Question channel
 
@@ -181,19 +188,23 @@ Requirements: SBX-1 to SBX-8, POL-16, RUN-5.
 
 ## Work package 2: independent verification
 
-Requirements: VER-1, VER-3, VER-10, VER-12, VER-13, RUN-7, RUN-9, RUN-14.
+Requirements: VER-1, VER-3, VER-6, VER-10, VER-12, VER-13, RUN-7, RUN-8, RUN-9, RUN-14, RUN-18.
 
 1. The engine stops. The runtime removes the implementation container (`remove`). A repair starts with a new one. Then the foundation part makes the candidate commit (RUN-7, SBX-10).
-2. The host controls operate with no code of the commit: changed paths, affected modules (RUN-18), protected paths and tests (RUN-8), the list of VER-6, and name collisions. A condition can stop the run here.
-3. The runtime makes a **new** container for this commit (VER-1). It copies in the clean checkout, and the verify scripts of the target commit. It mounts no folder of the host. It has a different network and a different sidecar than the agent.
+2. The host controls operate with no code of the commit, in this order. (a) A path outside the affected modules writes `plan.invalidated`, and the run goes to `planning` (RUN-18). (b) A protected path fails the run (RUN-8, X11). (c) A deleted or empty test (RUN-8) or an item of the list of VER-6 makes a `verification` decision for a person. A name collision fails the run, as a protected path. The function `inspect` of `guard.ts` finds (b), (c), and collisions already. `VerificationPort.inspect` gives the result, and the run control writes the event. No container starts before these controls are complete.
+3. The runtime makes a **new** container for this commit (VER-1). It copies in the clean checkout, with each link stored as a link. The verify scripts of the target commit go to a separate folder outside the checkout, so a link in the checkout cannot change their place.
+   **Masks:** each file that `BASELINE_READ_EXCLUSIONS` excludes is an empty file in the copy, and `.harness/tasks/` is empty. If not, a test of the candidate could print `.env` or a verifier, and the repair input would give it to the agent. A check that needs such a file fails. The report names each masked path (X17).
+   It mounts no folder of the host. It has a different network and a different sidecar than the agent.
 4. For `setup`, the network is open only to the hosts of the policy. Then `setNetwork(closed)` applies before the first check (VER-3). A host for a check needs its own entry in the policy (X6).
 5. Each command is a separate `exec`. After it, the harness records the end, the time, and the output hash from its side. Then it ends all remaining processes. If they do not stop, the container starts again.
-6. A driver of a verify script that needs the origin `harness` operates in its own container, with no code of the commit. It can reach only the application port. In all other cases, the origin is `candidate` (VER-13).
+6. Each result of a container in M2 has the origin `candidate` (VER-13). The host controls of step 2 have the origin `harness`.
 7. The container stops. Only then does the harness copy the named output files. It reads the archive as data: no links, no devices, no absolute paths, no `..`, and limits for size and count (VER-12, SEC-3).
 8. The harness calculates each hash, hides secrets, and writes to the evidence store. It then writes one `check.result` for each check (RUN-36).
 9. The harness removes the container. A new commit starts at step 1, and earlier evidence is stale (VER-4). After a crash, a new container does `setup` again, and then only the checks with no result in the log.
 
 **Red-green proof (RUN-14).** The harness uses two new containers: one with the target commit plus the test file of the candidate commit, and one with the candidate commit. The test file must have the same hash in both. The first must end with `assertion-failed` and the second with `passed`. A build error, an import error, a time limit, no report, or an unknown report gives no proof. The origin is always `candidate`, because the test executes code of the commit. The PR must say this.
+
+**Record of a proof.** Each criterion with the proof `red-green` or `test` gets one `check.result` with the ID `proof-<n>`. For `red-green`, it passes only if both sides had the necessary end. The end and the output of each side are evidence items. A failed proof is thus a failed check: it blocks the publication and starts a repair. After a crash, the result is in the log. An `evidence.added` event is not sufficient, because it does not say if the proof passed.
 
 **Completion (RUN-9).** The run is complete only if each check passed and each criterion has its named proof for the current SHA. A message of the agent is never a proof.
 
@@ -207,10 +218,10 @@ Requirements: GW-1 to GW-11, CTX-3 to CTX-5, CTX-8.
 
 1. The server finds the run by the run key. A key is random, has a short life, applies to one run, and is stored only as a hash (GW-2).
 2. When the run opened, the gateway settled or released each reservation from before a crash (GW-10). It did this one time, while the process had the lock of the run. Thus it never closes a call that operates now.
-3. It examines the request with a strict schema. It refuses an unknown field, no maximum output (GW-11), a model that is not a permitted alias (GW-6, GW-8), a tool on the server side that the policy does not name (GW-5), automatic use of a different model, a different service level or region than the alias, and a cache time with no price. For the OpenAI format, `store` must be false.
+3. It examines the request with a strict schema. If the request has no maximum output, the gateway adds the maximum of the alias, before the reservation, and sends it to the provider (GW-11). In the engine experiment, Codex sent none. It refuses an unknown field, a maximum above the one of the alias, a model that is not a permitted alias (GW-6, GW-8), a tool on the server side that the policy does not name (GW-5), automatic use of a different model, a different service level or region than the alias, and a cache time with no price. For the OpenAI format, `store` must be false.
 4. It applies the redaction hook (GW-7), and then calculates the maximum cost of the **changed** request.
-5. One SQLite transaction with an immediate write lock compares the run limit and the daily limit with all open and settled amounts, and writes the reservation (GW-3).
-6. It appends `budget.reserved` to the log. **It sends nothing before this append is complete.**
+5. One SQLite transaction with an immediate write lock compares the run limit and the daily limit with all open and settled amounts, and writes the reservation with the state `open` (GW-3).
+6. It appends `budget.reserved` to the log. Then a second transaction changes the state from `open` to `sending`. If the append is refused, or if a different process ended the reservation, the call is not sent. **Nothing is sent before the state is `sending`.**
 7. It sends the request once. Each retry is a new call with a new reservation.
 8. It sends the stream to the loop and reads the usage itself. It does not trust a cost from the loop.
 9. It settles or releases, and appends `budget.settled` or `budget.released`, and `model.call`.
@@ -228,11 +239,9 @@ Requirements: GW-1 to GW-11, CTX-3 to CTX-5, CTX-8.
 | `harness stop` closed the reservation while the call operated | The first end stays. The later result is only a note in the log of the process, because `run.finalized` can exist |
 | The client stops | Stop the request to the provider. Settle the full reservation, not certain |
 
-**Crash.** The ledger and the event log are two files, so one transaction cannot contain both. The rules are:
+**Crash and stop.** The ledger and the event log are two files, so one transaction cannot contain both. The section "Budget: the ledger and the log" of [`plan-shared.md`](plan-shared.md) has the rules for each combination. The state in the ledger shows if a request was perhaps sent: `open` means no, and `sending` means yes. `closeRun` reads the journal, changes the ledger first, and then appends.
 
-- A reservation in the ledger with no `budget.reserved` in the log: nothing was sent. Release it in the ledger.
-- A `budget.reserved` with no end in the ledger: settle it in full, not certain.
-- An end in the ledger with no event: append the event again, with the same idempotency key.
+`harness stop` can operate at the same time as the live gateway. If `closeRun` comes before `sending`, the gateway sends nothing. If its `budget.reserved` came into the log after `closeRun` read it, the gateway appends the release, or a repeated `closeRun` does it. `closeRun` never appends a missing `budget.reserved`: the replay refuses this event in an end state.
 
 ### Own loop
 
@@ -262,7 +271,7 @@ Requirements: SEC-6, RUN-10, GIT-3.
 1. The harness compares the version and the hash of gitleaks. It uses the configuration of the harness, not a configuration, an ignore file, or a comment of the repository.
 2. It reads the files as data, with no git operation and with no link followed.
 3. A finding, an error, a time limit, or a report that is not valid stops the run. The run goes to `failed`.
-4. The event contains the rule, the path, the line, and a fingerprint. It never contains the value.
+4. The event `secrets.scanned` records the scan. It contains the result, the version of the program, and for each finding the rule, the path, the line, and a fingerprint. It never contains the value. A run that stops because of a finding has this event.
 5. The result contains a list of paths. A path with a permitted finding (I14) gets `secret_found`, so the agent cannot read it (POL-22).
 6. Before publication, the scan operates again on the changed files of the candidate commit. This is a proposal, because SEC-6 needs only the first scan (X9).
 
@@ -274,9 +283,9 @@ Requirements: SEC-6, RUN-10, GIT-3.
 4. It pushes from the private git folder. The token is not in the arguments, the address, the log, or a container.
 5. It looks for an open PR of this branch before it makes one, because a crash can occur after the first request (RUN-12).
 6. The PR contains the items of RUN-10, and a table with each criterion, its proof, the result, the origin, the environment, and the hash. The evidence store is local, so the PR must say that a reader cannot open it. The explanation of the agent is in its own part, with a label, a size limit, hidden secrets, and no active mention.
-7. It appends `publication.completed`, and then the run goes to `pr_open`.
+7. The run control appends `publication.completed` and the change to `pr_open` in one append.
 
-**PR reader (GIT-3).** While the runtime operates, it reads each PR in `pr_open` each five minutes, and also for `harness status` and `harness inbox`. It uses conditional requests and waits longer after a rate limit. It records only changes. It starts no run.
+**PR facts (GIT-3).** This part gives `readPullRequest`: the state of the PR, who ended it, and the comments with the kind of each author. It uses conditional requests, waits longer after a rate limit, and writes no event. The run control of the foundation plan owns the end of `pr_open`: it calls this function for `status`, `inbox`, and each five minutes in a `harness run` process, and it appends the comments, the end state, and `run.finalized`. No reading starts a run.
 
 ## Work package 5: M2 acceptance test
 
@@ -300,24 +309,25 @@ This plan does not change SPEC.md. A person must approve each text.
 
 | ID | Problem | Proposed text |
 | --- | --- | --- |
-| X1 | SBX-1 gives each run "its own container". VER-1 and VER-13 need more | SBX-1: "Each run must have its own containers. At one time, a run has a maximum of one implementation container. The verification containers of VER-1 and the driver containers of VER-13 are separate. The runtime must remove all of them when the run stops." |
+| X1 | SBX-1 gives each run "its own container". VER-1 and VER-13 need more | SBX-1: "Each run must have its own containers. At one time, a run has a maximum of one implementation container. The verification containers of VER-1 are separate. The runtime must remove all of them when the run stops." |
 | X2 | SBX-2 cannot make a path read-only that does not exist, or that has different letters | Add to SBX-2: "If a protected path does not exist, the sandbox must prevent its creation where the container runtime permits this. The diff guard (RUN-8) must find each change that the sandbox did not prevent." |
-| X3 | The policy example permits `github.com` for `net.fetch`. SBX-5 says that the container cannot push. A list of hosts cannot separate accounts | Add to SBX-3: "The proxy must refuse the hosts of Git services for an implementation container, also if the policy names them. A permitted host can receive data from the container. The approver must see the list of permitted hosts." Remove `github.com` from the example |
-| X4 | `check.result` needs an exit code. A time limit, a memory limit, or a lost container has none | Add to VER-12: "If a command has no exit code, the record must contain the cause: time limit, memory limit, or container lost. Such a result is a failure (VER-18)." The schema gets `end` and `duration_ms` |
+| X3 | The policy example permits `github.com` for `net.fetch`. SBX-5 says that the container cannot push. A list of hosts cannot separate accounts | Add to SBX-3: "The proxy must refuse the hosts of Git services for each container of a run, also if the policy names them. A permitted host can receive data from the container. The approver must see the list of permitted hosts." Remove `github.com` from the example |
+| X4 | `check.result` needs an exit code. A time limit, a memory limit, or a lost container has none | Add to VER-12: "If a command has no exit code, the record must contain the cause: time limit, memory limit, or container lost. Such a result is a failure (VER-18)." |
 | X5 | RUN-14 does not say how the harness starts one test file, or how it knows an assertion from an import error | "The file `checks.yaml` can contain `proofs`. Each entry has an ID, a command that gets the path of one test file, a time limit, and a report format. If the report does not show an assertion failure, there is no proof." |
 | X6 | REPO-12 permits an installation in the verification. VER-3 says that the network is off | Add to VER-3: "During `setup`, the container can use the hosts of the policy allowlist. Before the first check, the network must be off. A check can use only a host that the policy names for checks." |
 | X7 | RUN-14 says "base commit". RUN-28 says that the target commit is the base. The acceptance test needs a `git.push` decision, but the own loop has no such tool | RUN-14: replace "base commit" with "target commit (RUN-28)". Section 11: "A request for a push to `main` gets the decision deny in the event log." The acceptance test sends this action to the gate itself (foundation F7) |
-| X8 | No place names the image of the sandbox | Add to the policy: `sandbox: { image: "<name>@sha256:<digest>", cpus, memory_mb, processes }`. A lower layer can only decrease a limit |
+| X8 | No place names the image of the sandbox, the exact hosts, or the permitted tools of a provider | Proposed fields and their rules for more than one layer: `plan-shared.md`, policy version 2. The image is only in the layer of the organization, so a repository cannot select it |
 | X9 | SEC-6 has no rule for a false alarm, and no scan before the publication | Add to SEC-6: "A person can permit one finding by its fingerprint, in a protected file. The runtime must read this file from the target commit. Before publication, the runtime must scan the changed files of the candidate commit. A finding prevents the publication." |
 | X10 | RUN-9 needs the proof of each criterion before the PR, but a proof can be a review by a person | Add to RUN-9: "A criterion with the proof `human-review` stays open. The PR must list it as open. It does not count as shown." |
 | X11 | RUN-8 says that a protected path fails the run. RUN-17 says that a failed check goes to `repairing` | Add to RUN-8: "This failure is not a failed check. The run goes to `failed` with no repair cycle." |
 | X12 | `tool_seconds` is 120, but `harness ask` can wait 60 minutes | Add to RUN-23: "The wait for an answer does not count for the time limit of the tool call. If the container was removed during the wait, the answer comes in the recovery delivery." |
 | X13 | The daily budget has no time zone | Add to GW-3: "The day is the UTC day of the reservation." (I11) |
-| X14 | A2 is the default minimum (ASR-1), and A0 needs the PR checks (ASR-10). VER-9 examines these settings only in M3. Thus no M2 run can have A2 | Section 11, M2: "For M2, `GitHostPort.readProtection` must confirm that the harness check is a required check in the sample repository. The audit report of VER-9 stays in M3." |
-| X15 | With a personal token, the author of an agent PR is the person. GIT-4 cannot separate them by name | Add to GIT-4: "If the agent and the person use the same account, the port must use the IDs of the objects that the harness made. All other objects have an unknown author, which cannot start a run." |
+| X14 | **Removed after the review.** The assurance level of a run is work of M3 (section 11). One question stays: ASR-2 rejects a run with no confirmed level, but M2 calculates none | The question and the proposed text are in `plan-shared.md`. The person decides |
+| X15 | With a personal token, the author of an agent PR is the person. GIT-4 cannot separate them by name | Add to GIT-4: "If the agent and the person use the same account, an object that the harness made has the kind `agent`. The harness must keep the IDs of these objects. Each other object has the kind of the account." |
 | X16 | SBX-4 has no limit for disk space. A bind mount can fill the disk of the host | Add "disk space" to SBX-4: "If the container runtime has no such limit, the runtime must measure the size and stop the container." |
+| X17 | VER-2 wants a clean checkout of the commit. POL-22 excludes files of the same checkout from the agent, but a check can print them, and VER-10 gives this output to the agent | Add to VER-2: "In a verification for a run, each file that POL-22 excludes must be empty. The report must name these files." |
 
-X11, X14, and X15 can change the state machine or the levels. Examine them first, together with the foundation plan. X12 completes foundation G10.
+X11 and X14 can change the state machine or the start of a run. Examine them first, together with the foundation plan. X12 completes foundation G10.
 
 ## Interfaces needed from the foundation plan
 
@@ -326,7 +336,7 @@ X11, X14, and X15 can change the state machine or the levels. Examine them first
 | N1 | `append(event, idempotency key)` that is durable when it returns and hides secrets first (EVT-4) | All |
 | N2 | `gate(action)` with a decision, a rule ID, and an action digest, and a wait for `ask` | Own loop, publication |
 | N3 | A policy snapshot with aliases, hosts, limits, and image, and a signal for a revocation | Sandbox, gateway |
-| N4 | A worktree with no git data, and its file list. It must accept a list of mount places and of masked paths (S1, S3) | Sandbox |
+| N4 | A worktree with no git data, and its file list. The list starts only after `remove`, so it needs no information about mounts or masks | Sandbox |
 | N5 | `makeCandidate(run)` that gives a SHA. It must require that no container of the run operates | Verification |
 | N6 | A clean checkout of a SHA as a folder or an archive | Verification |
 | N7 | A push of one SHA from the private git folder to a given address, with a credential that is not in an argument | Publication |
@@ -337,46 +347,30 @@ X11, X14, and X15 can change the state machine or the levels. Examine them first
 | N12 | The organization configuration, with the prices, the aliases, and the location of the organization repository | Gateway, CTX-8 |
 | N13 | One selected SQLite driver, and one state folder | Gateway |
 
-### What the foundation plan needs from this part
+The [shared plan](plan-shared.md) gives the owner of each work item. This part owns the containers, the verification, the host controls of a candidate, the proofs, the gateway with its budget ledger, the own loop, the context manifest and the organization repository, the secret scan, the publication, and the facts of the PR. The answers to the needs of the foundation plan are in the interface section above.
 
-| Need of the foundation plan | Answer |
-| --- | --- |
-| `remove` and `list` | Yes, in the table of `SandboxPort` |
-| Close all reservations of a run, repeatable | Yes, `closeRun` |
-| Question channel | Yes, WP 1 |
-| A scan that gives paths | Yes, WP 4 |
-| An own loop that can wait for the gate | Yes, WP 3 |
-| Verification that reads the private git folder | Yes. The clean checkout comes from `GitReader.open` (N6) |
-| A new place for the reader of `checks.yaml` | `verification` (I18) |
-| An engine that makes `.git` itself | A read-only empty entry with the name `.git` in the container is possible with the mounts of commit 5. Decide after the experiment, because this entry can also stop an engine |
+For the configuration identity (EVT-11), this part supplies the hash of the prompt, the versions of the tools, the model snapshot, the first manifest, and the digest of the image. The run control writes the event.
 
-**Agreement that is necessary.** The gateway owns the budget ledger, and the event log owns the history. The foundation plan does not say who owns the ledger. `docs/architecture.md` assigns budgets to the control plane, so that line must change. The foundation rule "only `runtime/src/log/` opens the database" applies to `log.db`, not to `budget.db`.
-
-### Work that still has no owner
-
-The foundation plan gives a list of work with no owner. This plan takes the red-green proof, SEC-6, the publication with the Git host port, the context manifest (CTX-1, CTX-2), and the organization repository. These items stay open, and M2 cannot pass without the first two:
-
-- `harness run`, which connects all parts (RUN-1, RUN-35). Proposal: commit 21, after both parts.
-- The assurance level of a run (ASR-1 to ASR-3), and `prChecks` (X14). Proposal: also commit 21.
-- `harness policy revoke` (POL-17), and the removal of old evidence and run folders (VER-11). The person must decide if M2 needs them.
+If an engine makes `.git` itself, a read-only empty entry with this name is possible in the container. Decide this after the experiment, because the entry can also stop an engine.
 
 ## Commits
 
-Each commit has its tests. A commit with the mark **D** needs Docker. Commits 1 and 2 are **one common step** with commits 1 to 3 of the foundation plan: one session makes one list of contract changes for both plans.
+Each commit has its tests. A commit with the mark **D** needs Docker. Rows 0 to 2 are the common steps of [`plan-shared.md`](plan-shared.md). They are here only as a summary.
 
 | # | Stream | Contents | Main requirement IDs |
 | --- | --- | --- | --- |
-| 1 | S | The approved changes of SPEC.md and of the architecture document, and the ADRs for the decisions | – |
-| 2 | S | Contracts: ports, schemas, contract suites, and fakes. Empty packages, all entry points, and the lock file. The reader of `checks.yaml` moves (I18). The scripted provider, in a folder that only tests can import | SBX-1, VER-12, GW-3, RUN-14 |
-| 3 | SB | Docker test of the assumptions in S1, the network mode, and the exit codes. **D**. Its result can change I3 and I4 | SBX-2, SBX-3 |
+| 0 | SB | **Before the contracts:** the Docker test DT-1 to DT-8 of `plan-shared.md`. Its code is temporary and is not merged. **D** | – |
+| 1 | S | Shared commit S1: the approved changes of SPEC.md and of the architecture document, and the ADRs for the decisions | – |
+| 2 | S | Shared commits S2 to S4: root files, support for `packages/engines/*`, schemas, ports, contract suites, fakes, and the scripted provider | SBX-1, VER-12, GW-3, RUN-14 |
+| 3 | SB | The tests of step 0 as permanent tests, and the check of mount sources and placeholders. **D** | SBX-2, SBX-3 |
 | 4 | SB | Docker driver: create, exec, limits, labels, removal, digest. **D** | SBX-1, SBX-4, SBX-6, SBX-7, POL-16 |
 | 5 | SB | Mounts, masks, copy in, stop, copy out, end of processes. **D** | SBX-2, SBX-5, VER-12 |
 | 6 | SB | Proxy as a program with no Docker, and its tests | SBX-3 |
 | 7 | SB | Sidecar, internal network, and network phases. **D** | SBX-3, SBX-6, VER-3 |
 | 8 | SB | Question channel and client. **D** for the last test | SBX-8 |
 | 9 | VC | Verification in a container, with the fake sandbox and then the real one. **D** for the last test | VER-1, VER-3, VER-12, VER-13 |
-| 10 | VC | Test report reader and red-green proof | RUN-14 |
-| 11 | VC | Completion rule and repair input | RUN-7, RUN-9, VER-10 |
+| 10 | VC | Test report reader, red-green proof, and the result `proof-<n>` | RUN-14 |
+| 11 | VC | Host controls of a candidate, completion rule, and repair input | RUN-7, RUN-8, RUN-9, RUN-18, VER-6, VER-10 |
 | 12 | GA | Prices, alias configuration, upper limit, and strict request check | GW-4 to GW-6, GW-8, GW-11 |
 | 13 | GA | Ledger with atomic reservations, and recovery | GW-3, GW-9, GW-10 |
 | 14 | GA | HTTP server, run keys, stream reader, and redaction hook | GW-1, GW-2, GW-7, GW-9 |
@@ -385,8 +379,8 @@ Each commit has its tests. A commit with the mark **D** needs Docker. Commits 1 
 | 17 | OL | Loop, prompt order, organization rules, size, compaction, and recovery. Context manifest in `runtime/src/context/` | CTX-1 to CTX-5, CTX-8 |
 | 18 | PB | Secret scan | SEC-6 |
 | 19 | PB | GitHub implementation of the port, with a local test server | RUN-10 |
-| 20 | PB | PR text, publication, and PR reader | RUN-10, GIT-3 |
-| 21 | S | `harness run` with all connections, and the own loop in the engine contract suite | RUN-5, GW-1 |
+| 20 | PB | PR text, publication, and `readPullRequest` | RUN-10, GIT-3 |
+| 21 | S | The own loop in the engine contract suite, through the real gateway and the scripted provider. `harness run` is commit 15 of the foundation plan and comes before row 22 | RUN-5, GW-1 |
 | 22 | S | Automatic acceptance test. **D** | All of this part |
 | 23 | S | Threat model, M2 report, and the supervised test after a separate approval | – |
 
@@ -394,7 +388,7 @@ Each stream is one PR or two small PRs. No PR contains two streams.
 
 ## Work in parallel
 
-Commits 1 and 2 come first and need one session, together with commits 1 to 3 of the foundation plan. After a person merged them, these five streams can operate at the same time. They also do not share files with the foundation streams A, B, and C:
+Rows 0 to 2 come first, in the order of `plan-shared.md`. After a person merged them, these five streams can operate at the same time. They also do not share files with the foundation streams A, B, and C:
 
 | Stream | Only these files | Waits for |
 | --- | --- | --- |
@@ -412,7 +406,7 @@ Rules for the sessions:
 - On one computer, only one session uses Docker for tests that measure time.
 - `packages/verification/src/git.ts` and `private-git.ts` belong to foundation stream A.
 - Five streams are possible, not necessary. If the person wants fewer PRs at one time, start with SB, GA, and foundation A and B: the other parts wait for them.
-- Commits 21 to 23 need one session, after all streams of both plans.
+- Row 21, then foundation commit 15 (its owner is foundation stream D), then rows 22 and 23. They come one after the other, after all streams of both plans.
 
 ## Tests
 
@@ -420,6 +414,8 @@ The contract suites operate on the fake and on the real implementation. Tests th
 
 ### Sandbox
 
+- **A link as a mount source:** `.github`, `.github/workflows`, `.harness`, `Jenkinsfile`, and `.env` are each a link to a marker folder or file of the host, with an absolute and a relative target. The link comes from the target commit, from the agent before a repair, and from the agent before a recovery. No container starts, and the marker is never visible.
+- **Placeholders:** for a repository with no protected files, the candidate commit contains no added path. The same applies after a crash of the harness, after a second `remove`, and after a rename of the folder above. A placeholder that is now a link or has content is not deleted.
 - **Files:** a write to each protected path, through a link, a hard link, a rename of the folder above, a path that does not exist, and different letters. The sandbox prevents it, or the diff guard fails the commit. The test records which one.
 - **Contents:** no home folder, Docker socket, key, token, git data, or host variable is in the container. A marker value in each place on the host is not found.
 - **Limits:** too many processes, too much memory, too much disk space, endless output, and a process that ignores the stop signal. The host stays available, and the container is removed.
@@ -432,8 +428,13 @@ The contract suites operate on the fake and on the real implementation. Tests th
 ### Verification
 
 - **Code that forges its own proof:** the commit prints false results, writes a false `check.result`, a false report, and a false evidence file, replaces the test program during `setup`, changes the clock, and stops with code 0. The recorded exit code, time, and hashes come from outside. The origin is `candidate`. No event or evidence item comes from a file of the container.
-- **A false exit code:** a process that stops with code 0 after a failed test gives a recorded 0 with the origin `candidate`. The test states this limit. A driver in a different container finds the failure.
+- **A false exit code:** a process that stops with code 0 after a failed test gives a recorded 0 with the origin `candidate`. The test states this limit. Only a reviewer, or a later proof with a separate driver, can find this.
 - **Late change:** a process stays after its command and changes files or the next result. It ends before the next command.
+- **Link in the checkout:** a candidate has a link to `/etc/passwd` of the host and a link to a marker file. The verification container contains only the link, never the content of the host. The verify scripts are the ones of the target commit.
+- **Masks:** a candidate test prints `.env`, a `.pem` file, and `.harness/tasks/`. The output, the evidence, and the repair input do not contain the marker values.
+- **Host controls:** a path outside the affected modules, a protected path, a deleted test, a changed lock file, and a name collision each give the correct result, and no container starts.
+- **Record of a proof:** a failed proof with all other checks passed goes to `repairing`. A crash after the proof does not lose it, and it does not operate a second time.
+- **Git host in `setup`:** code of the candidate tries a push from `setup`, with the Git host in the policy. The proxy refuses it.
 - **Copy:** `copyOut` before the stop is refused. An archive with links, `..`, an absolute path, a device, a very large file, or a million files is refused and writes nothing outside its folder.
 - **New container:** two commits have two container IDs. A file of the first is not in the second.
 - **Network:** `setup` can reach the permitted registry. The first check cannot, also through a process that started in `setup`.
@@ -445,8 +446,9 @@ The contract suites operate on the fake and on the real implementation. Tests th
 - **Parallel calls at the limit:** 100 calls start together, from several processes, and the budget is sufficient for exactly 10. Exactly 10 get a reservation, and the provider receives exactly 10. The same test applies to two runs with one daily budget, and to a change of the day.
 - **Generated sequences:** random orders of reserve, settle, release, reconcile, and crash. The sum of the open and settled amounts never goes above the limit. An actual cost above its reservation is the only exception, and it gives an error.
 - **An interrupted stream:** the scripted provider stops after each byte of a recorded stream, in both formats. Before the complete end event, each result is a full settlement that is not certain. No tool operates. A later reconciliation gives the correct difference.
+- **Stop at the same time:** `closeRun` in a second process, before and after each step of a live call. The log and the ledger agree at the end, `run.finalized` is possible, and the provider gets no request after an end with no cost.
 - **Crash:** a stop between each two steps of a call. After the restart, no reservation is open, no amount counts two times, and no call is sent again automatically.
-- **Request check:** each forbidden field, an unknown field, no output limit, a tool of the provider, a different model, a second alias, and a false run key. The provider receives nothing.
+- **Request check:** each forbidden field, an unknown field, an output limit above the alias, a tool of the provider, a different model, a second alias, and a false run key. The provider receives nothing.
 - **Keys:** a search finds no provider key in the log, an error, a response, or a container.
 - **Upper limit:** texts with emoji, Chinese, one letter many times, base64, and large tool definitions. Without a model, the test can compare only the calculation. The supervised test compares it with real numbers.
 - **Prices:** all token kinds, the higher price of a long input, and a price list with a missing row, which refuses the call.
@@ -467,11 +469,11 @@ The contract suites operate on the fake and on the real implementation. Tests th
 - **Exception:** only from the target commit. The same exception in the candidate commit has no effect.
 - **Publication:** a crash before and after each request gives one branch and one PR. An unexpected remote SHA, a closed PR, a merged PR, and a rate limit.
 - **PR text:** an explanation with a secret, a mention, a false evidence table, HTML, and 1 MB of text. The evidence table of the harness stays correct and separate.
-- **PR reader:** no change gives no event. A comment starts no run.
+- **PR facts:** no change gives no event. A comment starts no run. A merged and a closed PR give the correct state and person. A comment of the person has the kind `person`, also with a shared account.
 
 ## Tests with no real model call
 
-1. **Scripted provider.** A local HTTP server for the two formats. A script gives the response for each request, and an unexpected request fails the test. It records the exact bytes that it received. The gateway and the own loop both need it and cannot import each other, so commit 2 makes it.
+1. **Scripted provider.** A local HTTP server for the two formats. A script gives the response for each request, and an unexpected request fails the test. It records the exact bytes that it received. The gateway and the own loop both need it and cannot import each other, so commit S4 makes it in `packages/contracts/testing/provider/`.
 2. **Recorded streams.** Written by hand from the public description of the [Anthropic stream][an-stream] and the [OpenAI stream][oa-stream]. They contain unknown event types, because a client must accept them. They are test data and have a version. A real recording can replace them after the supervised test.
 3. **Faults.** A stop at each byte, a slow stream, a repeated event, two events in one packet, one event in many packets, 400, 401, 429, and 5xx, an error after HTTP 200, a different model name, and no usage.
 4. **Clock and random values** come from arguments, so tests do not wait.
@@ -482,6 +484,14 @@ The recorded streams show only that the code follows the documentation. They do 
 
 ## Parts that depend on the engine experiment
 
+First results exist for Claude Code 2.1.358 and Codex 0.180.0. They are not final, and they apply only to these versions:
+
+- Both engines continued in a new container from a copy of their session state. The own loop still uses only `recovery`.
+- Both can be set to contact only the gateway. The proxy must still apply the limit.
+- Codex sends no maximum output, so the gateway adds it.
+- The sandbox of Codex does not start in a container with no special permissions. The container of the harness must thus be the only limit for it. The harness must not give more permissions to the container for this (M3).
+- After a `SIGKILL` of an engine, its child process continued. The harness must always stop the full container.
+
 | Part | Dependency |
 | --- | --- |
 | Final `EngineAdapter`, `EngineSession`, `Delivery` | Full. Commits 17 and 21 wait for it |
@@ -491,7 +501,7 @@ The recorded streams show only that the code follows the documentation. They do 
 | A session in a new container | Only for `resume`. The own loop always uses `recovery` |
 | Operation with no `.git` folder | Only for vendor engines |
 
-**Independent of the experiment:** the sandbox core, the proxy, the question channel, the verification container, the red-green proof, the ledger, the request check for the own loop, the provider adapters, the tools, the secret scan, and the publication. SPEC.md still says that M2 starts after the experiment. This plan does not change that rule.
+**Independent of the experiment:** the sandbox core, the proxy, the question channel, the verification container, the red-green proof, the ledger, the request check for the own loop, the provider adapters, the tools, the secret scan, and the publication. SPEC.md still says that M2 starts after the experiment. This plan does not change that rule. Step 0 starts containers, so it needs its own permission from the person.
 
 ## Limits that stay after M2
 
@@ -504,7 +514,9 @@ The recorded streams show only that the code follows the documentation. They do 
 7. The secret scan finds only known forms.
 8. A person with access to the host can change the log, the ledger, and the evidence. The local profile does not prevent this.
 9. A name is not visible if the TLS client hides it. The proxy refuses such a connection, so some programs do not operate.
-10. Docker on macOS and Docker on Linux have different file systems. CI shows only Linux.
+10. M2 does not calculate an assurance level, and it has no proof from a container with the origin `harness`.
+11. A repository whose tests need a masked file, for example a test key with the name `*.pem` or an `.npmrc`, cannot pass the verification before it changes this file or its name.
+12. Docker on macOS and Docker on Linux have different file systems. CI shows only Linux.
 
 ## Definition of done
 
@@ -534,6 +546,7 @@ The recorded streams show only that the code follows the documentation. They do 
 [oa-stream]: https://developers.openai.com/api/docs/guides/streaming-responses
 [aws-ca]: https://aws.amazon.com/about-aws/whats-new/2026/10/claude-haiku-5-5-canada-cris/
 [aws-lim]: https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-limited-model-selection.html
+[gh-prot]: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
 [gh-pat]: https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens
 [opc]: https://www.priv.gc.ca/en/privacy-topics/airports-and-borders/gl_dab_090127/
 [p391]: https://www.legisquebec.gouv.qc.ca/fr/document/lc/p-39.1
