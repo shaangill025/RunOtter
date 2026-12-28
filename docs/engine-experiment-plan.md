@@ -1,6 +1,6 @@
 # Engine experiment plan
 
-**Status: proposal.** No engine is installed and no model is called before a person approves the decisions E1 to E7 below. SPEC.md section 11 is authoritative.
+**Status: part A is approved** (27 December 2026): both engines in a container, and no model call. Part B is not approved. It needs a new decision after the results of part A. SPEC.md section 11 is authoritative.
 
 ## Goal
 
@@ -137,6 +137,8 @@ Each test runs with both engines, unless the table says something different. “
 | Recordings contain secrets | The recorder removes authorization headers before it writes. A person reads the summary before it goes into the public repository. The raw recordings stay out of it |
 
 ## Decisions for the person
+
+**State:** the person approved part A only. This answers E1 (yes, in a container) and E3 (0 dollars). Part A uses the recommendations of E2 and E4. E5 and E6 are for part B and are open. E7 is open until the results of Q2 exist.
 
 | ID | Question | Recommendation | Alternative |
 | --- | --- | --- | --- |
