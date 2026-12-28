@@ -86,6 +86,7 @@ describe("harness repo audit", () => {
     const spaces = " ".repeat(100_000);
     await missing({ "AGENTS.md": `# a${spaces}b\n# c${"#".repeat(100_000)}d\n${spaces}\n`, "CLAUDE.md": "a-".repeat(200_000), "GEMINI.md": `see${spaces}x` });
     await missing({ "AGENTS.md": "a".repeat(400_000), "CLAUDE.md": `[${"[".repeat(300_000)}`, "GEMINI.md": "<!--".repeat(100_000) });
+    await missing({ "README.md": "a ".repeat(240_000), [CHECKS]: checksYaml({ checks: Array.from({ length: 3000 }, (_, i) => check(`c${i}`)) }) });
     expect(performance.now() - start).toBeLessThan(10_000);
   });
 
