@@ -79,12 +79,16 @@ export const MIN_FREE_BYTES = 1024 * MB;
  * The meter gives one line each second: the size of the files by their length, the size by their blocks, the number of
  * names, and the free space of the disk. A hard link counts for each name, because the archive has its content each time.
  * A file that has no name uses space while a process has it open or mapped, so the meter sees the processes of the agent.
+ * It reads each thread: after the end of the first thread, the folder of the process itself is empty, and a thread can
+ * have its own list of open files.
  * It has a different user than the agent, which can see it and cannot stop it. It prints no text of the agent.
  */
 export function meterContainer(image: string, source: string, labels: Labels, agent: string, seconds: number): object {
-  const open = "find -L /proc/[0-9]*/fd /proc/[0-9]*/map_files -mindepth 1 -maxdepth 1 -type f -links 0 -printf '%s %b %D %i\\n'";
+  const threads = "for t in /proc/[0-9]*/task/[0-9]*; do echo /proc/${t##*/}/fd /proc/${t##*/}/map_files; done";
+  const open = "find -L $(threads) -mindepth 1 -maxdepth 1 -type f -links 0 -printf '%s %b %D %i\\n'";
   const add = "NF == 2 { s += $1; b += $2; n++ } NF == 4 && $3 == dev && !seen[$4]++ { s += $1; b += $2; n++ } END { printf \"%.0f %.0f %d %.0f\\n\", s, b * 512, n, free * unit }";
   const measure = `dev=$(stat -c %d ${VOLUME_PLACE}); end=$(($(date +%s)+${seconds}))
+    threads() { ${threads}; }
     while [ "$(date +%s)" -lt "$end" ]; do
       set -- $(stat -f -c '%a %S' ${VOLUME_PLACE})
       { find ${VOLUME_PLACE} -printf '%s %b\\n'; ${open}; } 2>/dev/null | awk -v dev="$dev" -v free="$1" -v unit="$2" '${add}'

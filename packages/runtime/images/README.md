@@ -31,7 +31,7 @@ The root file system is read-only. Only `/workspace` and `/tmp` accept a write, 
 
 - **Keeper:** has the full volume and never starts. Its fixed name prevents a second container for the same run and purpose.
 - **Agent container:** starts at the first command. It mounts only parts of the volume: the worktree, each protected path as read-only, an empty file or folder on each masked path, and each folder above them.
-- **Meter:** measures the disk each second. It has the full volume as read-only, no network, and the process namespace of the agent container, so that it sees files with no name that a process has open or mapped. The agent sees its processes and cannot stop them.
+- **Meter:** measures the disk each second. It has the full volume as read-only, no network, and the process namespace of the agent container, so that it sees files with no name that a thread has open or mapped. The agent sees its processes and cannot stop them.
 - **Sidecar and networks:** only if the policy permits a host, or if somebody answers questions. If not, the agent container has no network.
 - **Reader:** exists only while the harness reads the archive.
 
@@ -44,10 +44,11 @@ Each object has the labels `runotter.installation` and `runotter.run`. The harne
 - **The disk.** Docker has no limit for a volume. The meter counts the length or the blocks of all files (the larger sum), each name of a hard link, and 512 bytes for each name. What stays:
   - **Time:** the measurement comes each second and also needs the time to read all names. The agent can go above the limit by the quantity that it writes in this time.
   - **Files in a socket:** a process can send an open file through a Unix socket, delete it, and close it. No measurement sees this file until a process receives it. The kernel permits about 4,096 such files (the limit for open files), and one file cannot be larger than `disk_mb`. Thus the maximum is 4,096 × `disk_mb`, and in practice the free space of the disk.
+  - **After a stop for the disk limit:** the archive has the same limit. If the files are still above it, the run fails and the work of this session is lost for the run. No part of the files is given, because a part could look complete. The Docker volume has the files until the harness removes it, and the message has its name.
   - **The last control:** the container stops if Docker has less than 1 GiB of free space. After the stop, the space of files with no name is free again. This control is for all of Docker, so other programs can also cause the stop.
 - **A crash of the harness.** Docker can still execute the last requests of the process that crashed. A recovery waits until no new object came for 4 seconds, with a limit of 2 minutes. If Docker needs more than 4 seconds between two objects, the next `list` shows the late object.
 - **The Docker socket.** The harness itself uses it, and a program with this socket controls the computer. No container gets it.
 - **The meaning of an exit code.** The code comes from outside, but a program can stop with code 0 after a failure.
 - **A file that the agent made with an excluded name.** A mask hides the files of the start commit. A new `.env` of the agent is visible to the agent in its next session.
-- **Different capital letters.** A protected or masked path that the start commit has with different letters, for example `.GitHub/Workflows`, has the same protection. A new name, for example `.HARNESS`, is a different folder in the volume. The sandbox permits it, and the diff guard must refuse it. A new mask for a volume that exists applies only to the exact name.
+- **Different capital letters.** A protected or masked path that the start commit has with different letters, for example `.GitHub/Workflows`, has the same protection. A new name, for example `.HARNESS`, is a different folder in the volume. The sandbox permits it, and the diff guard must refuse it. A new mask for a volume that exists applies only to the exact name. The agent can also read the content through a hard link that it made before the mask.
 - **Not tested:** Windows, IPv6 with a network that has it, rootless Docker, and Docker versions before 28. The driver stops with an error if the daemon does not have the limits that it needs. IPv6 is off in each network of the harness.

@@ -11,7 +11,7 @@ import type { Reply } from "../sidecar/questions.ts";
 import { type CommandOutcome, type Interruption, runInContainer } from "./command.ts";
 import { Demultiplexer, DockerEngine, hasStatus } from "./engine.ts";
 import {
-  EMPTY_FILE, EMPTY_FOLDER, type Kind, type Layout, type Place, STATE, STATE_FILE, TREE, VERIFY, type VolumeState, covers, examinedPaths, layoutOf, maskedBy, placeOf, spellingsOf,
+  EMPTY_FILE, EMPTY_FOLDER, type Kind, type Layout, type Place, STATE, STATE_FILE, TREE, VERIFY, type VolumeState, examinedPaths, layoutOf, maskedBy, placeOf, spellingsOf,
 } from "./layout.ts";
 import { SidecarLink } from "./link.ts";
 import {
@@ -559,15 +559,18 @@ export class DockerSandbox implements SandboxPort {
     return r.end === "exited" && r.exit_code === 0;
   }
 
-  /** The processes of the agent, as the daemon sees them from outside. The first process has a different user. */
-  async #agentProcesses(container: string): Promise<number> {
+  /**
+   * The threads of the agent, as the daemon sees them from outside. The first process has a different user. Not only the
+   * processes: if the first thread of a process ended, the process looks dead (Z) and its other threads still operate.
+   */
+  async #agentThreads(container: string): Promise<number> {
     const [inspection, top] = await Promise.all([
-      this.#inspect(container), this.#docker.json<{ Processes: string[][] | null }>("GET", `/containers/${container}/top`, { query: { ps_args: "-eo pid,uid,stat" } }),
+      this.#inspect(container), this.#docker.json<{ Processes: string[][] | null }>("GET", `/containers/${container}/top`, { query: { ps_args: "-eLo pid,uid,stat" } }),
     ]);
     const all = (top.Processes ?? []).map(([pid = "", uid = "", stat = ""]) => ({ pid, uid, stat }));
     const first = all.find((p) => p.pid === String(inspection?.State.Pid));
     if (first === undefined) throw new Error("the first process of the container is not known");
-    // A process that ended and waits for its parent cannot write.
+    // A process of which each thread ended waits only for its parent. It cannot write.
     return all.filter((p) => p.uid !== first.uid && !p.stat.startsWith("Z")).length;
   }
 
@@ -576,12 +579,12 @@ export class DockerSandbox implements SandboxPort {
     if (container === undefined || box.ended !== false) return;
     try {
       for (let n = 0; n < 3; n++) {
-        if ((await this.#agentProcesses(container)) === 0) return;
+        if ((await this.#agentThreads(container)) === 0) return;
         await runInContainer(this.#docker, {
           container, command: ["sh", "-c", "kill -9 -1"], folder: "/", timeout_ms: 2000, max_output_bytes: 0, interrupted: new Promise(() => undefined), isPaused: () => false,
         });
       }
-      if ((await this.#agentProcesses(container)) === 0) return;
+      if ((await this.#agentThreads(container)) === 0) return;
       // One stayed, for example because it makes new processes faster than they end. The meter ends too.
       const meter = box.meter;
       box.meter = undefined;
@@ -723,7 +726,7 @@ export class DockerSandbox implements SandboxPort {
       const body = readerContainer(await this.#image(this.#options.sidecar_image), volume, labels);
       return (await this.#docker.json<{ Id: string }>("POST", "/containers/create", { body })).Id;
     };
-    const limits = { bytes: spec.limits.disk_mb * 1024 * 1024, wait_ms: ARCHIVE_MS };
+    const limits = { bytes: spec.limits.disk_mb * 1024 * 1024, wait_ms: ARCHIVE_MS, volume };
     const docker = this.#docker, socketsOf = (reader: string) => this.#sockets(reader);
     const read = async function* (): AsyncGenerator<ArchiveEntry> {
       const reader = await make();
@@ -735,7 +738,7 @@ export class DockerSandbox implements SandboxPort {
           return r as AsyncIterable<Buffer> & { destroy: () => unknown };
         };
         const sockets = await socketsOf(reader);
-        yield* readWorkspace(open, masked, sockets.filter((e) => !covers(masked, e.path)), limits);
+        yield* readWorkspace(open, masked, sockets, limits);
       } finally {
         await docker.delete(`/containers/${reader}`, { force: true, v: true });
       }

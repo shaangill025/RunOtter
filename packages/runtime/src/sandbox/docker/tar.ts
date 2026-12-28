@@ -115,6 +115,9 @@ function decode(b: Buffer): string | undefined {
 /** Only for a message: each byte that is not a printable ASCII letter becomes `\xNN`. */
 const visible = (b: Buffer) => [...b].map((c) => (c >= 0x20 && c < 0x7f ? String.fromCharCode(c) : `\\x${c.toString(16).padStart(2, "0")}`)).join("");
 
+/** The name as `readTar` gives it: a name that a commit must not contain has its visible form. */
+const nameOf = (b: Buffer) => { const text = decode(b); return text === undefined || text.includes("\\") ? visible(b) : text; };
+
 function number(field: Buffer): number {
   // A first byte with the highest bit: the number is binary (GNU). Its sign bit is not used here.
   if (((field[0] ?? 0) & 0x80) !== 0) return Number(field.subarray(1).reduce((a, c) => a * 256n + BigInt(c), 0n));
@@ -187,7 +190,7 @@ export async function* readTar(source: AsyncIterable<Buffer>, root?: string, max
       else if (isFile && size > maxFileBytes) entry = refused("file-too-large");
       else if (isFile) entry = { type: "file", path: text, executable, content: Uint8Array.from(await r.take(size)) };
       else if (type === "2") entry = linked === undefined ? refused("name-not-utf8") : { type: "link", path: text, target: linked };
-      else if (type === "1") entry = { type: "hard-link", path: text, target: decode(below(target, root)) ?? "", executable };
+      else if (type === "1") entry = { type: "hard-link", path: text, target: nameOf(below(target, root)), executable };
       else if (type === "5") entry = { type: "folder", path: text };
       else entry = refused("special-file");
       await r.skip((entry?.type === "file" ? 0 : size) + pad(size));

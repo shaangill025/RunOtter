@@ -1,6 +1,6 @@
 // @req SBX-2, SBX-10, POL-22, VER-12
 import { type Archive, type ArchiveEntry, MAX_FILE_BYTES, type SandboxRefusal, zRepoPath } from "@harness/contracts";
-import { type Kind, type Place, TREE, isBelow, parentsOf } from "./layout.ts";
+import { type Kind, type Place, TREE, parentsOf } from "./layout.ts";
 import { type RawEntry, type TarFile, readTar } from "./tar.ts";
 
 export class Refusal extends Error {
@@ -70,10 +70,17 @@ export interface ReadLimits {
   readonly bytes: number;
   /** All the time in which the harness waits for Docker. The time of the consumer does not count. */
   readonly wait_ms: number;
+  /** The name of the volume, for the message. */
+  readonly volume: string;
 }
+type HardLink = Extract<RawEntry, { type: "hard-link" }>;
 const ENTRY_BYTES = 512;
 /** The most that one entry adds to an archive: its header, a pax header with its content, and the filling. */
 const MAX_OVERHEAD = 4096;
+
+/** The plan has a limit for the archive too, so the run fails. Nothing gives a part of the files: it could look complete. */
+const tooLarge = ({ bytes, volume }: ReadLimits) => new Error(
+  `the files of the run are larger than the disk limit of ${bytes} bytes, so the harness cannot use them and the work of this session is lost for the run. The Docker volume ${volume} has the files until the harness removes it`);
 
 /** Waits for each step of Docker, with one limit for all of them together. */
 export class Patience {
@@ -97,15 +104,15 @@ export class Patience {
 }
 
 /** The bytes of one stream of Docker. After an error or a stop, the stream is destroyed: its iterator could wait for ever. */
-async function* patient(tar: AsyncIterable<Buffer> & { destroy?: () => unknown }, patience: Patience, maxBytes: number): AsyncGenerator<Buffer> {
+async function* patient(tar: AsyncIterable<Buffer> & { destroy?: () => unknown }, patience: Patience, limits: ReadLimits): AsyncGenerator<Buffer> {
   const source = tar[Symbol.asyncIterator]();
-  let left = maxBytes;
+  let left = limits.bytes + (limits.bytes / ENTRY_BYTES) * MAX_OVERHEAD;
   try {
     for (;;) {
       const r = await patience.wait(source.next());
       if (r.done === true) return;
       left -= r.value.length;
-      if (left < 0) throw new Error("the files of the run are larger than the disk limit");
+      if (left < 0) throw tooLarge(limits);
       yield r.value;
     }
   } finally {
@@ -122,35 +129,42 @@ async function* patient(tar: AsyncIterable<Buffer> & { destroy?: () => unknown }
  * Docker gives only one archive of a container at a time: a second request waits for the end of the first one.
  */
 export async function* readWorkspace(open: (path: string) => Promise<AsyncIterable<Buffer>>, masked: readonly string[], sockets: readonly ArchiveEntry[], limits: ReadLimits): AsyncGenerator<ArchiveEntry> {
-  const patience = new Patience(limits.wait_ms), sizes = new Map<string, number>(), links = new Map<string, Extract<RawEntry, { type: "hard-link" }>[]>();
+  const patience = new Patience(limits.wait_ms), hidden = new Set(masked), links = new Map<string, HardLink[]>();
+  /** What a hard link can have as its target. For a file, only its size. */
+  const targets = new Map<string, number | Extract<ArchiveEntry, { type: "link" | "refused" }>>();
+  const isHidden = (path: string) => parentsOf(path).some((p) => hidden.has(p));
   let left = limits.bytes;
   const count = (bytes: number) => {
     left -= bytes;
-    if (left < 0) throw new Error("the files of the run are larger than the disk limit");
+    if (left < 0) throw tooLarge(limits);
   };
   const read = async (path: string, root?: string) =>
-    readTar(patient(await patience.wait(open(path)), patience, limits.bytes + (limits.bytes / ENTRY_BYTES) * MAX_OVERHEAD), root);
+    readTar(patient(await patience.wait(open(path)), patience, limits), root);
   for await (const e of await read(TREE, TREE)) {
     count(ENTRY_BYTES + (e.type === "file" ? e.content.length : 0));
-    if (e.type === "file") sizes.set(e.path, e.content.length);
-    if (e.type === "refused" && e.reason === "file-too-large") sizes.set(e.path, Number.POSITIVE_INFINITY);
-    if (masked.some((m) => isBelow(e.path, m))) continue;
-    if (masked.includes(e.path)) yield e.type === "folder" ? e : { type: "file", path: e.path, executable: false, content: new Uint8Array() };
-    else if (e.type === "hard-link") links.set(e.target, [...(links.get(e.target) ?? []), e]);
-    else yield e;
+    if (e.type === "file") targets.set(e.path, e.content.length);
+    else if (e.type === "link" || e.type === "refused") targets.set(e.path, e);
+    if (isHidden(e.path)) continue;
+    if (hidden.has(e.path)) yield e.type === "folder" ? e : { type: "file", path: e.path, executable: false, content: new Uint8Array() };
+    else if (e.type === "hard-link") {
+      const same = links.get(e.target);
+      if (same === undefined) links.set(e.target, [e]);
+      else same.push(e);
+    } else yield e;
   }
-  for (const [target, all] of links) {
-    const size = sizes.get(target);
-    if (size === undefined) throw new Error("the archive has a hard link whose target is not in it");
-    if (size === Number.POSITIVE_INFINITY) {
-      for (const { path } of all) yield { type: "refused", path, reason: "file-too-large" };
+  for (const [name, all] of links) {
+    const target = targets.get(name);
+    if (target === undefined) throw new Error("the archive has a hard link whose target is not in it");
+    if (typeof target === "object") {
+      // A symbolic link, a pipe, or a file that a commit must not contain: each name is the same thing.
+      for (const { path } of all) yield { ...target, path };
       continue;
     }
-    count(size * all.length);
+    count(target * all.length);
     let content: Uint8Array | undefined;
-    for await (const e of await read(`${TREE}/${target}`)) if (e.type === "file") content = e.content;
+    for await (const e of await read(`${TREE}/${name}`)) if (e.type === "file") content = e.content;
     if (content === undefined) throw new Error("the target of a hard link is not a file");
     for (const { path, executable } of all) yield { type: "file", path, executable, content };
   }
-  yield* sockets;
+  for (const e of sockets) if (!hidden.has(e.path) && !isHidden(e.path)) yield e;
 }

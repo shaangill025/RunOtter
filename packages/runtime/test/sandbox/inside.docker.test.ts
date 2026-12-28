@@ -4,6 +4,7 @@ import type { ExecResult, OpenSession } from "@harness/contracts";
 import { archiveOf, commit, file, filesOf, link, makeSessionInput } from "@harness/contracts/testing";
 import { type ConnectionRecord, SandboxSessions } from "@harness/runtime/sandbox";
 import type { Reply } from "../../src/sandbox/sidecar/questions.ts";
+import { makeGhost } from "./ghost.ts";
 import { type Installation, installation, never } from "./docker.ts";
 
 const LONG = { timeout: 180_000 };
@@ -64,6 +65,14 @@ describe.concurrent("the tools in the container (RUN-5, POL-22)", () => {
       const [, second] = await Promise.all([bash("(setsid tail -f /dev/null >/dev/null 2>&1 &); sleep 0.2"), bash("cat /proc/[0-9]*/comm 2>/dev/null | grep -x tail")]);
       expect(second).toMatchObject({ ok: true, end: "exited", exit_code: 1, text: "" });
     }
+  }));
+
+  it("RUN-5 VER-12 a process whose first thread ended does not stay after `bash`", LONG, () => use(async (i) => {
+    const { tools } = await session(i, {}, [file("a", "1")]);
+    const bash = (command: string) => tools.bash({ command, timeout_ms: 10_000 }, never());
+    // The control: the first thread is dead (Z), and the second one is not.
+    expect(await bash(`${makeGhost()}; (setsid ./ghost &); sleep 2; for t in /proc/[0-9]*/task/*; do grep -qsx ghost $t/comm && grep -s State $t/status; done`)).toMatchObject({ ok: true, text: expect.stringMatching(/Z \(zombie\)\n[^]*[SDR] \(/) as string });
+    expect(await bash("cat /proc/[0-9]*/comm 2>/dev/null | grep -x ghost")).toMatchObject({ ok: true, exit_code: 1, text: "" });
   }));
 
   it("RUN-5 VER-12 no process stays after `bash`, also after its time limit", LONG, () => use(async (i) => {

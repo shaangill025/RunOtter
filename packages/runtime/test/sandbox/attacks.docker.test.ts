@@ -1,4 +1,5 @@
 // The attacks of the Docker test before M2 (docs/m2/docker-test.md) and of docs/m2/plan-isolation.md, as permanent tests.
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -7,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { type ArchiveEntry, type ExecResult, type SandboxSpec, PROTECTED_PATHS, foldPath, isProtectedPath } from "@harness/contracts";
 import { archiveOf, file, filesOf, link, readArchive } from "@harness/contracts/testing";
 import type { ConnectionRecord } from "@harness/runtime/sandbox";
+import { makeGhost } from "./ghost.ts";
 import { type Installation, docker, imageWith, inspect, installation, never } from "./docker.ts";
 
 const LONG = { timeout: 180_000 };
@@ -178,6 +180,20 @@ describe.concurrent("attacks on the files (DT-1, DT-2, SBX-2)", () => {
     expect(Buffer.compare(content("c"), content("d"))).toBe(0);
   }));
 
+  it("SBX-10 a second name of a link, a pipe, or a file with a refused name is the same thing", LONG, () => use(async (i) => {
+    const { id, sh } = await started(i, [file("a", "1")]);
+    expect((await sh("ln -s a s1; ln s1 s2; mkfifo p1; ln p1 p2; echo x > $'\\xff'; ln $'\\xff' n; echo y > 'b\\s'; ln 'b\\s' m")).exit_code).toBe(0);
+    await i.sandbox.stop(id);
+    const r = await i.sandbox.copyOut(id, never());
+    if (!r.ok) throw new Error(r.reason);
+    const all = await readArchive(r.archive);
+    for (const p of ["s1", "s2"]) expect(all.get(p)).toEqual(link(p, "a"));
+    for (const p of ["p1", "p2"]) expect(all.get(p)).toEqual({ type: "refused", path: p, reason: "special-file" });
+    // Docker names one of the two as the target of the other, so the good name can also have the content.
+    for (const p of ["\\xff", "b\\s"]) expect(all.get(p)?.type, p).toBe("refused");
+    for (const p of ["n", "m"]) expect(all.has(p), p).toBe(true);
+  }));
+
   it("SBX-10 the last write before a stop is in the archive, and nothing writes after it (DT-5)", LONG, () => use(async (i) => {
     const { id, sh } = await started(i, [file("a", "1")]);
     await sh("(n=0; while :; do n=$((n+1)); echo $n > count; done) >/dev/null 2>&1 & sleep 0.3");
@@ -266,6 +282,7 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
   it.each([
     // The fork of `sleep` keeps the file open. A program that operates is mapped, and no process has it open.
     ["files with no name that are open", "for n in 3 4 5 6 7 8; do eval \"exec $n>f$n\"; rm f$n; head -c 20M /dev/zero >&$n; done"],
+    ["a file with no name in a process whose first thread ended", `${makeGhost()}; ./ghost & sleep 1; head -c 30M /dev/zero > seen`],
     ["programs with no name that operate", "for n in 1 2 3 4 5 6; do cp /bin/sleep p$n; head -c 20M /dev/zero >> p$n; ./p$n 50 & sleep 0.3; rm p$n; done"],
     ["sparse files", "for n in 1 2 3; do truncate -s 50M s$n; done"],
     ["many names for one file", "head -c 5M /dev/zero > a; for n in $(seq 1 20); do ln a l$n; done"],
@@ -275,6 +292,23 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
     // The control: the container operates with less than the limit.
     expect((await sh("head -c 30M /dev/zero > ok; sleep 3; rm ok")).end).toBe("exited");
     expect((await sh(`${script}; echo ready; sleep 60`, 70_000)).end).toBe("container-lost");
+  }));
+
+  it("SBX-4 SBX-10 after a stop for the disk limit, the files are available only if they are below the limit", LONG, () => use(async (i) => {
+    const over = { limits: { ...i.spec().limits, disk_mb: 64 } };
+    const hidden = await started(i, [file("a", "1")], over), visible = await started(i, [file("a", "1")], { ...over, run_id: "0043" });
+    const [first, second] = await Promise.all([
+      hidden.sh("echo work > a; for n in 3 4 5 6; do eval \"exec $n>f$n\"; rm f$n; head -c 20M /dev/zero >&$n; done; sleep 60", 70_000),
+      visible.sh("echo work > a; for n in 3 4 5 6; do head -c 20M /dev/zero > f$n; done; sleep 60", 70_000),
+    ]);
+    expect([first.end, second.end]).toEqual(["container-lost", "container-lost"]);
+    // The space of a file with no name is free after the stop, so the work is available.
+    expect((await finished(i, hidden.id)).own).toEqual({ a: "work\n" });
+    // The limit applies to the archive too. The message says that the work is lost for the run, and where the files are.
+    const volume = (await i.rest()).find((x) => x.startsWith("volume") && x.includes(createHash("sha256").update("0043").digest("hex").slice(0, 16)))?.slice("volume ".length) ?? "none";
+    await expect(finished(i, visible.id)).rejects.toThrow(`the work of this session is lost for the run. The Docker volume ${volume} has the files`);
+    await i.sandbox.remove(visible.id);
+    expect(await i.rest()).toContain(`volume ${volume}`);
   }));
 
   it("SBX-4 SBX-7 an image with a VOLUME starts nothing", LONG, () => use(async (i) => {

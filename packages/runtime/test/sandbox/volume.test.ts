@@ -66,7 +66,7 @@ describe("the archive of a volume (SBX-10, VER-12)", () => {
   });
 
   const workspace = (b: Buffer, masked: string[] = [], sockets: ArchiveEntry[] = []) => all(readWorkspace((p) => (p === "tree" ? Promise.resolve(parts(b)) : tarOf([{ type: "file", path: "x", content: Buffer.from(`content of ${p}`) }]).then((c) => parts(c))), masked, sockets, limits));
-  const limits = { bytes: 1_000_000, wait_ms: 5000 };
+  const limits = { bytes: 1_000_000, wait_ms: 5000, volume: "v" };
   it("SBX-10 a hard link gets the content of its target, and a target that is absent is an error", async () => {
     const b = await tarOf([{ type: "file", path: "tree/a", content: Buffer.from("1") }, { type: "link", path: "tree/b", target: "tree/a" }]);
     const hard = change(b, 1024, (h) => { h.write("1", 156); });
@@ -89,9 +89,29 @@ describe("the archive of a volume (SBX-10, VER-12)", () => {
     await expect(all(readWorkspace(silent, [], [], { ...limits, wait_ms: 100 }))).rejects.toThrow("time limit");
     await expect(all(readWorkspace(() => new Promise(() => undefined), [], [], { ...limits, wait_ms: 100 }))).rejects.toThrow("time limit");
     // The content of a link counts each time, and each entry counts.
-    const size = (bytes: number) => all(readWorkspace((p) => Promise.resolve(parts(p === "tree" ? hard : b.subarray(0, 1024))), [], [], { bytes, wait_ms: 1000 }));
+    const size = (bytes: number) => all(readWorkspace((p) => Promise.resolve(parts(p === "tree" ? hard : b.subarray(0, 1024))), [], [], { ...limits, bytes, wait_ms: 1000 }));
     await expect(size(50_002 + 3 * 512 - 1)).rejects.toThrow("disk limit");
     await expect(size(50_000)).rejects.toThrow("disk limit");
+  });
+
+  it("SBX-10 a hard link is the same thing as its target, and 100,000 of them need little time", async () => {
+    const link = (path: string, target: string): TarFile => ({ type: "link", path, target });
+    const some = await tarOf([link("tree/s1", "a"), link("tree/s2", "tree/s1"), { type: "file", path: "tree/p1" }, link("tree/p2", "tree/p1")]);
+    const as = (type: string) => (h: Buffer) => { h.write(type, 156); };
+    expect(await workspace(change(change(change(some, 512, as("1")), 1024, as("6")), 1536, as("1")))).toEqual([
+      { type: "link", path: "s1", target: "a" }, { type: "refused", path: "p1", reason: "special-file" }, { type: "link", path: "s2", target: "a" }, { type: "refused", path: "p2", reason: "special-file" },
+    ]);
+    // A target with a refused name.
+    const bad = await tarOf([{ type: "file", path: "tree/a" }, link("tree/b", "tree/a")]);
+    expect(await workspace(change(change(bad, 0, (h) => { h[5] = 0xff; }), 512, (h) => { h.write("1", 156); h[162] = 0xff; }))).toEqual([
+      { type: "refused", path: "\\xff", reason: "name-not-utf8" }, { type: "refused", path: "b", reason: "name-not-utf8" },
+    ]);
+    const many = change(await tarOf([{ type: "file", path: "tree/a" }, link("tree/b", "tree/a")]), 512, as("1"));
+    const header = many.subarray(512, 1024), large = Buffer.concat([many.subarray(0, 512), ...Array<Buffer>(100_000).fill(header), Buffer.alloc(1024)]);
+    const start = performance.now();
+    const names = await all(readWorkspace((p) => Promise.resolve(parts(p === "tree" ? large : Buffer.concat([many.subarray(0, 512), Buffer.alloc(1024)]), 65_536)), [], [], { ...limits, bytes: 1e9 }));
+    expect(names).toHaveLength(100_001);
+    expect(performance.now() - start).toBeLessThan(5000);
   });
 
   it("POL-22 the content of a masked path is not in the result, and a socket is", async () => {
