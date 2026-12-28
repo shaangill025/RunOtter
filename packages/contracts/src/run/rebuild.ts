@@ -1,4 +1,4 @@
-// @req EVT-8, EVT-9, EVT-10, EVT-11, RUN-18, RUN-19
+// @req EVT-8, EVT-9, EVT-10, EVT-11, EVT-12, GW-9, RUN-18, RUN-19
 import type { Sha256 } from "../formats/canonical.ts";
 import { type MicroUsd, ZERO, addMoney, fromStored, subtractMoney } from "../formats/money.ts";
 import type { PendingDecision } from "../schemas/decision.ts";
@@ -39,6 +39,8 @@ export interface RunSnapshot {
   readonly pr_id?: string;
   readonly open_reservations: ReadonlyMap<string, MicroUsd>;
   readonly settled_cost: MicroUsd;
+  /** The settlements that a reconciliation can still correct: the event ID and the settled amount (GW-9). */
+  readonly uncertain_settlements: ReadonlyMap<string, MicroUsd>;
   readonly finalized: boolean;
   readonly last_seq: number;
 }
@@ -51,6 +53,9 @@ type Draft = { -readonly [K in keyof RunSnapshot]: RunSnapshot[K] } & {
   planIsNew: boolean;
   newestPlanHash?: Sha256;
   invalidated: boolean;
+  /** A reference names an event or a reservation by its ID, so no ID can have two meanings in one run. */
+  readonly eventIds: Set<string>;
+  readonly reservationIds: Set<string>;
 };
 
 const AFTER_END: ReadonlySet<EventType> = new Set<EventType>([
@@ -86,7 +91,7 @@ export function rebuildRun(stored: readonly unknown[]): RunSnapshot {
     run.last_seq = position;
   }
   if (run === undefined) throw new ReplayError(0, "a run needs at least one event");
-  const { planAnswer, resolved, planIsNew, newestPlanHash, invalidated, ...snapshot } = run;
+  const { planAnswer, resolved, planIsNew, newestPlanHash, invalidated, eventIds, reservationIds, ...snapshot } = run;
   return snapshot;
 }
 
@@ -99,14 +104,16 @@ function start({ envelope, payload }: RunEvent): Draft | undefined {
     org_id: envelope.org_id, team_id: envelope.team_id, run_id: envelope.run_id, state: "created", init,
     task: init.task, task_hash: init.task_hash, plans: [], resolved_decision_ids: new Set(),
     counters: { plan_revisions: 0, repair_cycles: 0, questions: 0 },
-    open_reservations: new Map(), settled_cost: ZERO, finalized: false, last_seq: 1,
-    planIsNew: false, invalidated: false,
+    open_reservations: new Map(), settled_cost: ZERO, uncertain_settlements: new Map(), finalized: false, last_seq: 1,
+    planIsNew: false, invalidated: false, eventIds: new Set([envelope.id]), reservationIds: new Set(),
   };
 }
 
 function checkEnvelope(run: Draft, { envelope }: RunEvent, refuse: Refuse): void {
   if (envelope.run_id !== run.run_id || envelope.org_id !== run.org_id || envelope.team_id !== run.team_id)
     refuse("it belongs to a different run");
+  if (run.eventIds.has(envelope.id)) refuse("the event ID was used before");
+  run.eventIds.add(envelope.id);
   if (envelope.type !== "config.recorded" && envelope.config_hash !== run.config?.hash)
     refuse("config_hash does not agree with config.recorded");
   if (run.finalized && !AFTER_FINALIZED.has(envelope.type)) refuse(`${envelope.type} is not permitted after run.finalized`);
@@ -186,7 +193,8 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
     if (event.payload.candidate_sha !== run.candidate_commit) refuse("the published commit is not the candidate commit");
     run.pr_id = event.payload.pr_id;
   } else if (is(event, "budget.reserved")) {
-    if (run.open_reservations.has(event.payload.reservation_id)) refuse("the reservation is already open");
+    if (run.reservationIds.has(event.payload.reservation_id)) refuse("the reservation ID was used before");
+    run.reservationIds.add(event.payload.reservation_id);
     run.open_reservations = new Map(run.open_reservations).set(event.payload.reservation_id, fromStored(event.payload.amount_microusd));
   } else if (is(event, "budget.settled") || is(event, "budget.released")) {
     const { reservation_id } = event.payload;
@@ -196,12 +204,25 @@ function apply(run: Draft, event: RunEvent, digest: () => Sha256, refuse: Refuse
     // A cost above the reservation is possible only if the reservation was wrong. The log must still show it (GW-9).
     if (amount <= reserved ? addMoney(amount, released) !== reserved : released !== ZERO || is(event, "budget.released"))
       refuse("the amounts do not agree with the reservation");
-    if (is(event, "budget.settled")) run.settled_cost = addMoney(run.settled_cost, amount);
+    if (is(event, "budget.settled")) {
+      if (!event.payload.certain) {
+        if (amount !== reserved) refuse("an uncertain settlement is the full reservation");
+        run.uncertain_settlements = new Map(run.uncertain_settlements).set(event.envelope.id, amount);
+      }
+      run.settled_cost = addMoney(run.settled_cost, amount);
+    }
     const open = new Map(run.open_reservations);
     open.delete(reservation_id);
     run.open_reservations = open;
   } else if (is(event, "budget.reconciled")) {
+    const { settled_event_id } = event.payload;
+    const settled =
+      run.uncertain_settlements.get(settled_event_id) ?? refuse("it does not name an uncertain settlement of this run that is still open");
     const difference = BigInt(event.payload.difference_microusd);
+    if (settled + difference < 0n) refuse("the corrected cost is below zero");
+    const uncertain = new Map(run.uncertain_settlements);
+    uncertain.delete(settled_event_id);
+    run.uncertain_settlements = uncertain;
     const size = fromStored((difference < 0n ? -difference : difference).toString());
     run.settled_cost = difference < 0n ? subtractMoney(run.settled_cost, size) : addMoney(run.settled_cost, size);
   } else if (is(event, "outcome")) {
