@@ -44,7 +44,7 @@ The column "From" gives the milestone where the control starts to operate. A con
 | T10 | The agent changes the policy, the checks, or CI | A3, B1 | Protected paths, read-only mount, diff guard, policy from the base commit | POL-4, POL-5, RUN-8, SBX-2 | M1, M2 |
 | T11 | A shell command has effects that the gate does not see | A1, A6, B1 | The sandbox limits files, network, and processes | POL-16, ASR-6, SBX-6 | M2 |
 | T12 | The agent changes git data in its worktree, and git on the host executes a command | A6, B3 | Git data in a private folder that the container does not mount. Git never searches the worktree: it gets only contents and a list. In M1, `repo verify` reads only objects | SBX-9, SBX-10, VER-22, POL-22 | M1, M2 |
-| T13 | Candidate code changes the result or the evidence during verification | A4, B2 | Separate container, checks from the base commit, results recorded from outside, and an origin for each evidence item. **Partial**: see R2 | VER-1, VER-2, VER-4, VER-12, VER-13, VER-14 | M1, M2 |
+| T13 | Candidate code changes the result or the evidence during verification | A4, B2 | Separate container, checks from the base commit or the rules commit, results recorded from outside, and an origin for each evidence item. **Partial**: see R2 | VER-1, VER-2, VER-4, VER-12, VER-13, VER-14 | M1, M2 |
 | T14 | The approved plan is not the plan that the person read | A1 | The approval names the plan ID and the event records its hash | RUN-31, RUN-32 | M2 |
 | T15 | An old decision is used for a different or later action | A1 | A decision applies to one digest, one actor, one run, and it expires | RUN-6, RUN-29, RUN-30 | M2 |
 | T16 | An agent approves work or starts runs in a loop | A1, A5 | An agent has no approver role; agent events start no run; depth limit | IDN-2, RUN-26, RUN-27, ORG-10 | M2, M3 |
@@ -62,8 +62,8 @@ The column "From" gives the milestone where the control starts to operate. A con
 
 | T28 | A push removes a commit that a person added to the branch | A1 | The push names the commit that the caller read. A different commit stops the push | GIT-2 | M0, M1 |
 | T29 | A changed, expired, or incomplete token gets permissions | A3, B6 | Signature first, then each claim, then the expiry time. An agent token has no more permissions than its person | IDN-1, IDN-3, ORG-4 | M0, M2 |
-| T30 | A workflow or an agent accepts a protected change with no decision of a person | A3 | The PR workflow never contains `--accept`. A person starts a separate workflow from the target branch, and the report names the record. **Partial**: the harness cannot examine who gave an argument | VER-15, VER-21 | M1 |
-| T31 | A commit defines its own checks or selects its own base, and the result looks independent | A3, A4 | The checks come from the base commit. Its own checks give code 4, not a success. The commit cannot select the base | VER-2, VER-19, VER-20 | M1 |
+| T30 | A workflow or an agent accepts a protected change with no decision of a person | A3 | The PR workflow never contains `--accept`. A person starts a separate workflow from the target branch, and the report names the record. **Partial**: the harness cannot examine who gave an argument, and on GitHub a PR can change its own workflow until VER-9 | VER-15, VER-21 | M1 |
+| T31 | A commit defines its own checks selects its own base, or starts from an old commit with weaker checks, and the result looks independent | A3, A4 | The checks come from the newest commit of the target branch. Its own checks give code 4, not a success. The commit cannot select the base | VER-2, VER-19, VER-20 | M1 |
 
 ## What M0 contains
 
