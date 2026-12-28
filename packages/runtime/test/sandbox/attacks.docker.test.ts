@@ -211,19 +211,18 @@ describe.concurrent("the limits (SBX-4, DT-7)", () => {
 
   it("VER-12 a process that stays after its command ends before the next one, and does not hold the result", LONG, () => use(async (i) => {
     const { id, sh } = await started(i, [file("a", "1")]);
-    const r = await sh("(setsid nohup sh -c 'sleep 3; echo late > a' &) ; echo done");
+    // It holds the output of its parent and waits for the file `go`, so the speed of the computer has no effect.
+    const r = await sh("(setsid nohup sh -c 'while [ ! -e go ]; do sleep 0.1; done; echo late > a' &) ; echo done");
     expect([r.end, r.exit_code, text(r.stdout)]).toEqual(["exited", 0, "done\n"]);
-    expect(r.duration_ms).toBeLessThan(3000);
     expect(await i.sandbox.endProcesses(id)).toEqual({ ok: true });
-    await sh("sleep 3.5");
+    await sh("touch go; sleep 1");
     expect(text((await sh("cat a")).stdout)).toBe("1");
   }));
 
   it("SBX-4 X16 too much disk space stops the container, also in a hidden folder and with no output of a size", LONG, () => use(async (i) => {
     const { id, sh } = await started(i, [], { limits: { ...i.spec().limits, disk_mb: 32 } });
     // One file has a limit of the kernel. Many files are found by the measurement.
-    expect((await sh("head -c 100M /dev/zero > one")).exit_code).not.toBe(0);
-    await sh("rm -f one");
+    expect(text((await sh("ulimit -f; ulimit -Hf")).stdout)).toBe("32768\n32768\n");
     const r = await sh("mkdir h; cd h; for n in $(seq 1 40); do head -c 2M /dev/zero > $n; [ $n = 1 ] && chmod 300 .; done; sleep 60", 60_000);
     expect(r.end).toBe("container-lost");
     expect(await i.sandbox.exec(id, { command: ["true"], timeout_ms: 1000, max_output_bytes: 1 }, never())).toEqual({ ok: false, reason: "stopped" });

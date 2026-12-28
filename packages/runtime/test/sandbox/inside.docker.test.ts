@@ -59,10 +59,10 @@ describe.concurrent("the tools in the container (RUN-5, POL-22)", () => {
 
   it("RUN-5 VER-12 no process stays after `bash`, also after its time limit", LONG, () => use(async (i) => {
     const s = await session(i, {}, [file("a", "1")]);
-    const late = (more: string) => `(setsid sh -c 'sleep 2; echo late > a' >/dev/null 2>&1 &); ${more}`;
+    const late = (more: string) => `(setsid sh -c 'while [ ! -e go ]; do sleep 0.1; done; echo late > a' >/dev/null 2>&1 &); ${more}`;
     expect(await s.tools.bash({ command: late("echo done"), timeout_ms: 5000 }, never())).toMatchObject({ ok: true, end: "exited", text: "done\n" });
     expect(await s.tools.bash({ command: late("sleep 60"), timeout_ms: 500 }, never())).toMatchObject({ ok: true, end: "timed-out" });
-    await new Promise((r) => setTimeout(r, 3000));
+    await s.tools.bash({ command: "touch go; sleep 1", timeout_ms: 10_000 }, never());
     expect(await s.tools.read({ path: "a" }, never())).toMatchObject({ ok: true, text: "1" });
   }));
 });
