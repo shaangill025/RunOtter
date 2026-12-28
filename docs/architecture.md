@@ -1,0 +1,43 @@
+# Architecture: package boundaries
+
+SPEC.md section 3 gives the planes. This file gives the packages, their responsibilities, and the permitted dependencies.
+`scripts/boundaries.ts` checks these rules in CI (QLT-7). If you change the table, change the script in the same commit.
+
+A package is created at the milestone where it first gets code. Only `packages/contracts` exists now.
+
+| Package | Created | Responsibility | Can depend on |
+| --- | --- | --- | --- |
+| `contracts` | M0 | Schemas, state machine, assurance calculation, ports, data formats. Pure code: no file, network, process, or clock access | No harness package |
+| `verification` | M1 | Verification environment, diff guard, evidence store | `contracts` |
+| `repo-harness` | M1 | The commands repo init, audit, verify, and map. Must operate without the control plane and the runtime (REPO-10) | `contracts`, `verification` |
+| `control-plane` | M2 | Identity, policy gate, budgets, audit API | `contracts` |
+| `gateway` | M2 | Model gateway and provider adapters | `contracts` |
+| `runtime` | M2 | Triggers, run execution, sandbox, event log, Git host | `contracts`, `verification` |
+| `engines/*` | M2, M3 | One adapter for each engine | `contracts` |
+| `cli` | M1 | The `harness` command. The only place that connects implementations to ports | All packages |
+| `evaluations` | M4 | Task runner, comparison, reports | `contracts`, `verification`, `runtime` |
+
+## Rules
+
+1. Dependencies point to `contracts`. `contracts` depends on nothing in this repository.
+2. `runtime` does not import `control-plane`, `gateway`, or an engine. It gets ports, and it uses the control plane only through its API (ORG-8).
+3. An engine adapter does not import a different adapter or the runtime.
+4. The policy, the agent, and the verification stay independent: `control-plane`, `engines/*`, and `verification` do not import each other.
+
+## Production code and test code
+
+| Folder | Entry point | Contents |
+| --- | --- | --- |
+| `src/` | `@harness/contracts` | Production code |
+| `testing/` | `@harness/contracts/testing` | Contract suites, fakes, fixtures. Later packages use the suites to test their implementations |
+| `test/` | None | Tests of this package |
+
+Production code must not import `testing/` or `test/`. The contract suites are plain data and functions, so they need no test framework.
+Test tools are development dependencies of the workspace.
+
+## Production dependencies of `contracts`
+
+| Package | Reason |
+| --- | --- |
+| `zod` | One definition gives the type and the validator |
+| `canonicalize` | RFC 8785 canonical JSON (ADR 0003). No dependencies of its own |

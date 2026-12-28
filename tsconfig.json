@@ -1,0 +1,8 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/contracts/src" },
+    { "path": "packages/contracts/testing" },
+    { "path": "packages/contracts/test" }
+  ]
+}
