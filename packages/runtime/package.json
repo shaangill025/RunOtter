@@ -1,0 +1,45 @@
+{
+  "name": "@harness/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./log": {
+      "types": "./dist/src/log/index.d.ts",
+      "default": "./dist/src/log/index.js"
+    },
+    "./worktree": {
+      "types": "./dist/src/worktree/index.d.ts",
+      "default": "./dist/src/worktree/index.js"
+    },
+    "./sandbox": {
+      "types": "./dist/src/sandbox/index.d.ts",
+      "default": "./dist/src/sandbox/index.js"
+    },
+    "./secret-scan": {
+      "types": "./dist/src/secret-scan/index.d.ts",
+      "default": "./dist/src/secret-scan/index.js"
+    },
+    "./publication": {
+      "types": "./dist/src/publication/index.d.ts",
+      "default": "./dist/src/publication/index.js"
+    },
+    "./context": {
+      "types": "./dist/src/context/index.d.ts",
+      "default": "./dist/src/context/index.js"
+    },
+    "./gate": {
+      "types": "./dist/src/gate/index.d.ts",
+      "default": "./dist/src/gate/index.js"
+    },
+    "./control": {
+      "types": "./dist/src/control/index.d.ts",
+      "default": "./dist/src/control/index.js"
+    }
+  },
+  "dependencies": {
+    "@harness/contracts": "workspace:*",
+    "@harness/verification": "workspace:*"
+  }
+}

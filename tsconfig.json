@@ -9,6 +9,14 @@
     { "path": "packages/verification/test" },
     { "path": "packages/repo-harness/src" },
     { "path": "packages/repo-harness/test" },
+    { "path": "packages/control-plane/src" },
+    { "path": "packages/control-plane/test" },
+    { "path": "packages/runtime/src" },
+    { "path": "packages/runtime/test" },
+    { "path": "packages/gateway/src" },
+    { "path": "packages/gateway/test" },
+    { "path": "packages/engines/own-loop/src" },
+    { "path": "packages/engines/own-loop/test" },
     { "path": "packages/cli/src" },
     { "path": "packages/cli/test" }
   ]

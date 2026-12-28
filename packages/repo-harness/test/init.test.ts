@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { matchesPath, policyFormat } from "@harness/contracts";
 import { type Files, SampleRepo, markerProgram, tempFolder } from "@harness/verification/testing";
-import { initRepository, parseChecks } from "../src/index.ts";
+import { parseChecks } from "@harness/verification";
+import { initRepository } from "../src/index.ts";
 
 const ALL = [".harness/policy.yaml", ".harness/checks.yaml", "AGENTS.md", "CLAUDE.md", ".harness/verify", ".harness/skills", ".harness/tasks"];
 const read = (repo: SampleRepo, path: string) => readFileSync(join(repo.dir, path), "utf8");

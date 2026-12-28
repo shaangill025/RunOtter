@@ -27,6 +27,18 @@
     },
     {
       "path": "../../verification/testing"
+    },
+    {
+      "path": "../../control-plane/src"
+    },
+    {
+      "path": "../../gateway/src"
+    },
+    {
+      "path": "../../engines/own-loop/src"
+    },
+    {
+      "path": "../../runtime/src"
     }
   ]
 }

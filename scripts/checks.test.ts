@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
-import { checkFile, checkManifest } from "./boundaries.ts";
+import { checkFile, checkManifest, findPackages } from "./boundaries.ts";
 import { buildTrace, render } from "./trace.ts";
 
 const spec = "| RUN-1 | A task. |\n| RUN-2 | A tree. |\n";
@@ -36,6 +36,24 @@ describe("QLT-7 boundary check", () => {
   it("accepts src files, node modules, and declared dependencies", () => {
     const text = 'import { z } from "zod";\nimport { h } from "node:crypto";\nimport { a } from "../formats/hash.ts";';
     expect(checkFile("contracts", "src/run/a.ts", text, ["zod"])).toEqual([]);
+  });
+  it("finds the packages in packages/engines and examines them with the rules of engines", () => {
+    expect(findPackages(join(import.meta.dirname, "../packages"))).toEqual(expect.arrayContaining(["contracts", "engines/own-loop"]));
+    expect(checkManifest("engines/own-loop", { dependencies: { "@harness/contracts": "*" } })).toEqual([]);
+    expect(checkManifest("engines/own-loop", { dependencies: { "@harness/gateway": "*" } })).toHaveLength(1);
+  });
+  it.each([
+    ["src/gate/a.ts", 'import { a } from "../log/index.ts";', 0],
+    ["src/control/a.ts", 'import { a } from "../sandbox/index.ts";', 0],
+    ["src/sandbox/a.ts", 'import { a } from "./b.ts";', 0],
+    ["src/sandbox/a.ts", 'import { a } from "../log/index.ts";', 1],
+    ["src/log/a.ts", 'import { a } from "../control/index.ts";', 1],
+    ["src/new/a.ts", "", 1],
+    ["src/log/a.ts", 'import { DatabaseSync } from "node:sqlite";', 0],
+    ["src/control/a.ts", 'import { DatabaseSync } from "node:sqlite";', 1],
+    ["src/worktree/a.ts", 'execFile("git", ["status"]);', 1],
+  ])("examines the folders of the runtime: %s with %s", (path, text, errors) => {
+    expect(checkFile("runtime", path, text, [])).toHaveLength(errors);
   });
   it("refuses test tools and wrong directions in a manifest", () => {
     expect(checkManifest("contracts", { dependencies: { vitest: "1" } })).toHaveLength(1);

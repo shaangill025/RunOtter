@@ -1,7 +1,6 @@
 // @req REPO-6, REPO-10, REPO-11, REPO-13
 import { type ChecksFile, foldPath, matchesPath } from "@harness/contracts";
-import { GitReader, IncorrectInputError, isFile } from "@harness/verification";
-import { CHECKS_PATH, isInModule, readChecks } from "./checks-file.ts";
+import { CHECKS_PATH, GitReader, IncorrectInputError, isFile, isInModule, readChecks } from "@harness/verification";
 import { RULES_FILE } from "./init.ts";
 
 /** A longer file is cut, so a very large file cannot stop the audit for a long time. */

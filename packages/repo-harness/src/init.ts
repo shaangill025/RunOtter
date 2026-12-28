@@ -2,9 +2,8 @@
 import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type ChecksFile, checksFormat, policyFormat } from "@harness/contracts";
-import { GitReader, IncorrectInputError, targetBranch, textOf } from "@harness/verification";
+import { CHECKS_PATH, GitReader, IncorrectInputError, targetBranch, textOf } from "@harness/verification";
 import { stringify } from "yaml";
-import { CHECKS_PATH } from "./checks-file.ts";
 
 export const RULES_FILE = "AGENTS.md";
 /** The engines that read a rules file with a different name, and a line that such an engine reads as an import. */

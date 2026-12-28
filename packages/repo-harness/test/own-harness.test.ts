@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { policyFormat } from "@harness/contracts";
 import { tempFolder } from "@harness/verification/testing";
-import { parseChecks } from "../src/index.ts";
+import { parseChecks } from "@harness/verification";
 
 const root = join(import.meta.dirname, "../../..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -55,7 +55,7 @@ describe("the CI workflows", () => {
   it("VER-21 only the job that writes the status can write, and it executes no code of the commit", () => {
     const permissions = workflows.flatMap(({ name, w }) => jobsOf(w).map(([job, j]) => [`${name} ${job}`, j.permissions ?? w.permissions]));
     expect(Object.fromEntries(permissions)).toEqual({
-      "ci.yml verify": { contents: "read" }, "ci.yml supply-chain": { contents: "read" }, "harness-verify.yml harness-verify": { contents: "read" },
+      "ci.yml verify": { contents: "read" }, "ci.yml docker": { contents: "read" }, "ci.yml supply-chain": { contents: "read" }, "harness-verify.yml harness-verify": { contents: "read" },
       "harness-accept.yml examine-input": { "pull-requests": "read" }, "harness-accept.yml verify": { contents: "read" }, "harness-accept.yml status": { statuses: "write" },
     });
     const { status, verify } = named("harness-accept.yml").jobs;

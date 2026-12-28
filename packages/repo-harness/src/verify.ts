@@ -7,9 +7,9 @@ import {
   type VerifyReport, verifyReportFormat, verifyResult,
 } from "@harness/contracts";
 import {
-  type BaseOption, FileEvidenceStore, GitReader, IncorrectInputError, findBase, hideSecrets, inspect, runCommand,
+  type BaseOption, CHECKS_PATH, VERIFY_FOLDER, FileEvidenceStore, GitReader, IncorrectInputError, findBase,
+  hideSecrets, inspect, runCommand, isInModule, readChecks,
 } from "@harness/verification";
-import { CHECKS_PATH, VERIFY_FOLDER, isInModule, readChecks } from "./checks-file.ts";
 import { type CommandEnvironment, commandEnvironment, evidenceFolder, searchPath } from "./environment.ts";
 
 /** The arguments of the command. The caller must take them only from the command line (VER-14, VER-15). */

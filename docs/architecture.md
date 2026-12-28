@@ -3,7 +3,7 @@
 SPEC.md section 3 gives the planes. This file gives the packages, their responsibilities, and the permitted dependencies.
 `scripts/boundaries.ts` checks these rules in CI (QLT-7). If you change the table, change the script in the same commit.
 
-A package is created at the milestone where it first gets code. `contracts`, `verification`, `repo-harness`, and `cli` exist now.
+A package is created at the milestone where it first gets code. `contracts`, `verification`, `repo-harness`, and `cli` have code now. `control-plane`, `gateway`, `runtime`, and `engines/own-loop` are empty packages for the streams of M2.
 
 | Package | Created | Responsibility | Can depend on |
 | --- | --- | --- | --- |
@@ -24,6 +24,9 @@ A package is created at the milestone where it first gets code. `contracts`, `ve
 3. An engine adapter does not import a different adapter or the runtime.
 4. The policy, the agent, and the verification stay independent: `control-plane`, `engines/*`, and `verification` do not import each other.
 
+5. The folders of `runtime` are `log`, `worktree`, `sandbox`, `secret-scan`, `publication`, `context`, `gate`, and `control`. Each has its own entry point. Only `control` imports the others, and `gate` can import `log`.
+6. Only `runtime/src/log/` and `gateway` open a database (`node:sqlite`). Only `git.ts` and `private-git.ts` in `verification` start git.
+
 ## Production code and test code
 
 | Folder | Entry point | Contents |
@@ -41,6 +44,6 @@ Test tools are development dependencies of the workspace.
 | --- | --- | --- |
 | `zod` | `contracts` | One definition gives the type and the validator |
 | `canonicalize` | `contracts` | RFC 8785 canonical JSON (ADR 0003). No dependencies of its own |
-| `yaml` | `repo-harness` | The configuration files are YAML. No dependencies of its own |
+| `yaml` | `repo-harness`, `verification`, `control-plane`, `gateway` | The configuration files are YAML. No dependencies of its own |
 
 `verification` starts `git` from the search path of the user, with a private configuration (VER-22).
