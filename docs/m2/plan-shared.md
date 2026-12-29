@@ -291,6 +291,7 @@ The review by a second model found facts that the interfaces could not express. 
 | Interface | Addition | Reason |
 | --- | --- | --- |
 | `DecisionInput` and `PublicationDecisionInput` | `engine`, from the log | Without it, a revocation of an engine cannot give deny (POL-17) |
+| `DecisionInput` | `run_id`, from the log. The person approved it on 2026-12-29, after stream C found the need | Without it, the control plane cannot refuse an agent token of a different run, as `plan-foundation.md` demands (SEC-2) |
 | `GatewayConfig` | `notify`: a limit refused a call, or an alias is blocked | A refused call has only an HTTP answer, so stream D could not record the cause |
 | `GatewayPort` | The refusal `model-blocked`, and `reported_model` at the end of a call | The table of `plan-isolation.md` blocks the alias for a different model and for a cost above the reservation |
 | Gateway, HTTP | `MODEL_PATHS`, `RUN_KEY_HEADERS`, and `CONTEXT_TOKENS_HEADER` | GA and OL meet only through HTTP, so the names must be the same before they start |

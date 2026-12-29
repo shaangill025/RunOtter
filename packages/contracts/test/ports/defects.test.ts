@@ -38,6 +38,7 @@ const DEFECTS = [
   defect("accepts a reservation after the end", budgetJournalSuite, () => ({ ...makeFakeJournal(), endRun: () => Promise.resolve() }), "RUN-13"),
   defect("ignores the phase", sessionSuite, () => { const s = makeFakeSession(); return { ...s, environment: with_(s.environment, { open: (i, signal) => s.environment.open({ ...i, phase: "running" }, signal) }) }; }, "RUN-3"),
   defect("ignores the permitted findings", sessionSuite, () => { const s = makeFakeSession(); return { ...s, environment: with_(s.environment, { open: (i, signal) => s.environment.open({ ...i, permitted_findings: [] }, signal) }) }; }, "POL-22"),
+  defect("ignores the run of an agent token", controlPlaneSuite, () => { const s = makeFakeControlPlane(SUITE_ORGANIZATION); return { ...s, client: with_(s.client, { decide: (t, i) => s.client.decide(t, { ...i, run_id: "0042" }) }) }; }, "SEC-2"),
   defect("ignores the phase", controlPlaneSuite, () => { const s = makeFakeControlPlane(SUITE_ORGANIZATION); return { ...s, client: with_(s.client, { decide: (t, i) => s.client.decide(t, { ...i, phase: "running" }) }) }; }, "RUN-3"),
   defect("ignores a revocation", controlPlaneSuite, () => { const s = makeFakeControlPlane(SUITE_ORGANIZATION); return { ...s, client: with_(s.client, { decide: (t, i) => s.client.decide(t, { ...i, revocations: [] }) }) }; }, "POL-17"),
   defect("ignores the waiver", controlPlaneSuite, () => makeFakeControlPlane({ ...SUITE_ORGANIZATION, exceptions: [] }), "ORG-6"),

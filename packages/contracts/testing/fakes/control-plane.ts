@@ -70,7 +70,7 @@ export class FakeControlPlane implements ControlPlaneClient {
   async decide(agentToken: string, i: DecisionInput): Promise<ApiResult<GateDecision>> {
     const c = await this.#claims(agentToken, "gate.decide");
     if (!c.ok) return c;
-    if (c.claims.kind !== "agent") return no("scope");
+    if (c.claims.kind !== "agent" || c.claims.run_id !== i.run_id) return no("scope");
     return yes(sampleDecision(i.action, i.policy, i.revocations, i, i.secret_found));
   }
 
