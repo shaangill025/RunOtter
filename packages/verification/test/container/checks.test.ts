@@ -108,6 +108,24 @@ describe.concurrent("the record comes from outside the container", () => {
     expect(s.sandbox.commands).toEqual(["exec 0 check types", "exec 0 check tests", "exec 1 check tests"]);
     expect(s.summary).toEqual({ types: "passed", tests: "passed" });
   });
+  it("VER-12 processes that do not end, or a container that does not stop, are an error, not a result", async () => {
+    const s = await Sample.make(withScript(() => undefined));
+    const { endProcesses, stop } = { endProcesses: s.sandbox.endProcesses.bind(s.sandbox), stop: s.sandbox.stop.bind(s.sandbox) };
+    s.sandbox.endProcesses = () => Promise.resolve({ ok: false, reason: "unknown-container" });
+    await expect(s.verify(s.candidate(), NO_PROOF)).rejects.toThrow("did not end");
+    expect(s.results).toEqual([]);
+    s.sandbox.endProcesses = endProcesses;
+    s.sandbox.stop = async (id) => { await stop(id); return { ok: false, reason: "unknown-container" }; };
+    await expect(s.verify(s.candidate(), NO_PROOF)).rejects.toThrow("did not stop");
+    expect(s.summary).toEqual({ types: "passed", tests: "passed" });
+  });
+  it("VER-18 a container that stops at the end of the setup starts no check", async () => {
+    const s = await Sample.make({ checks: { setup: SETUP }, programs: { install: () => ({}) } }), original = s.sandbox.endProcesses.bind(s.sandbox);
+    s.sandbox.endProcesses = async (id) => { await original(id); await s.sandbox.stop(id); return { ok: false, reason: "stopped" }; };
+    await s.verify(s.candidate(), NO_PROOF);
+    expect(s.sandbox.commands).toEqual(["exec 0 install"]);
+    expect(s.summary).toEqual({ "setup-install": "passed", types: "failed", tests: "failed" });
+  });
   it("VER-12 the expected exit code can be different from 0", async () => {
     const s = await Sample.make({ checks: { checks: [{ id: "types", run: ["check", "types"], exit: 3, seconds: 1 }, { id: "tests", run: ["check", "tests"], exit: 3, seconds: 1 }] }, programs: { check: (_, [id]) => ({ code: id === "types" ? 3 : 0 }) } });
     await s.verify(s.candidate(), NO_PROOF);
@@ -184,8 +202,9 @@ describe.concurrent("the order of the work", () => {
   it.each([
     ["no command", { proofs: [] }, "exactly one command"],
     ["a reserved ID", { checks: [{ id: "proof-0", run: ["x"], exit: 0, seconds: 1 }] }, "prefix of the harness"],
-  ])("RUN-14 VER-4 refuses a run whose checks.yaml has %s, before a container starts", async (_name, checks, message) => {
-    const s = await Sample.make({ checks });
+    ["a script whose content a container never gets", { verify: [{ id: "e2e", run: ["sh"], script: "smoke.env", seconds: 1 }] }, "never gets"],
+  ])("RUN-14 VER-4 VER-2 refuses a run whose checks.yaml has %s, before a container starts", async (_name, checks, message) => {
+    const s = await Sample.make({ checks, target: { ".harness/verify/smoke.env": "exit 1" } });
     await expect(s.verify()).rejects.toThrow(message);
     expect(s.sandbox.boxes).toEqual([]);
   });
@@ -235,11 +254,33 @@ describe.concurrent("the files of a verify script", () => {
     expect(s.items.filter((i) => i.media_type === "application/octet-stream")).toEqual([]);
     expect(await s.allEvidence()).toMatch(message);
   });
-  it("VER-12 an archive with an error at its end gives no file, also not the files before the error", async () => {
-    const s = await run(() => undefined, function* (folder) { yield file(`${folder}/good`, "x"); throw new Error("a device in the archive"); });
-    expect(s.summary).toMatchObject({ "verify-e2e": "failed", tests: "passed" });
-    expect(await s.allEvidence()).toContain("a device in the archive");
+  it("VER-12 an entry that the archive refuses fails the script", async () => {
+    const s = await run(() => undefined, (folder) => [file(`${folder}/good`), { type: "refused", path: `${folder}/x`, reason: "special-file" }]);
+    expect(s.summary).toMatchObject({ "verify-e2e": "failed" });
     expect(s.items.filter((i) => i.media_type === "application/octet-stream")).toEqual([]);
+  });
+  it("VER-12 files that are too large together fail the script, also if each one is permitted", async () => {
+    const part = { length: 20 * 1024 * 1024 } as Uint8Array;
+    const s = await run(() => undefined, (folder) => Array.from({ length: 6 }, (_, i) => ({ type: "file", path: `${folder}/${i}`, executable: false, content: part })));
+    expect(s.summary).toMatchObject({ "verify-e2e": "failed" });
+    expect(await s.allEvidence()).toContain("the files are larger than 104857600 bytes");
+  });
+  it("VER-12 RUN-36 an error of the daemon during the copy is no result of the script, and the script can operate again", async () => {
+    let s: Sample | undefined;
+    const make = async () => {
+      s = await Sample.make(withScript(() => undefined));
+      s.sandbox.output = function* () { yield file("good", "x"); throw new Error("connect ECONNREFUSED docker.sock"); };
+      await s.verify(s.candidate(), NO_PROOF);
+    };
+    await expect(make()).rejects.toMatchObject({ message: expect.stringContaining("cannot read the files") as string, cause: { message: "connect ECONNREFUSED docker.sock" } });
+    expect(s?.summary).toEqual({ types: "passed", tests: "passed" });
+    expect(await s?.sandbox.list()).toEqual([]);
+  });
+  it("RUN-13 a stop during the copy of the files is a stop, not an error and not a result", async () => {
+    const s = await Sample.make(withScript(() => undefined)), stop = new AbortController();
+    s.sandbox.output = function* () { yield file("good", "x"); stop.abort(); throw new Error("the connection closed"); };
+    expect(await s.verify(s.candidate(), NO_PROOF, stop.signal)).toMatchObject({ complete: false });
+    expect(s.summary).toEqual({ types: "passed", tests: "passed" });
   });
 });
 

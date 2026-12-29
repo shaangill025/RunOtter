@@ -61,7 +61,7 @@ describe.concurrent("the red-green proof", () => {
     const s = await Sample.make({ programs: { vitest: (box) => (isTarget(box) ? ENDS["assertion-failed"] : { stdout: reportOf(FILE, [{ name: "a different test", status: "passed" }, { name: "total", status: "skipped" }], "", "passed") }) } });
     await s.verify(s.candidate(), DONE);
     expect(s.result("proof-0")).toMatchObject({ result: "failed", source: { target_end: "assertion-failed", candidate_end: "other-error" } });
-    expect(await s.allEvidence()).toContain("did not pass here: total");
+    expect(await s.allEvidence()).toContain(String.raw`did not pass here: \"total\"`);
   });
   it.each([["an absent file", null], ["a link", { link: "/etc/passwd" }]])("RUN-14 %s in the place of the test gives a failed proof and starts no container", async (_name, content) => {
     const s = await Sample.make({ target: { [TEST]: "105" } });
@@ -97,6 +97,38 @@ describe.concurrent("the red-green proof", () => {
     expect(s.result("proof-1").source).not.toHaveProperty("target_end");
     expect(s.items.every((i) => i.criterion === 1)).toBe(true);
     expect(s.sandbox.boxes).toHaveLength(1);
+  });
+  it("RUN-14 RUN-9 a proof of the type test is refused if a test of the file has no result", async () => {
+    for (const status of ["skipped", "todo"]) {
+      const s = await Sample.make({ programs: { vitest: () => ({ stdout: reportOf(FILE, [{ name: "trivial", status: "passed" }, { name: "total\nx", status }], "", "passed") }) } });
+      await s.verify(s.candidate(), { ...DONE, task: DIRECT });
+      expect(s.result("proof-0")).toMatchObject({ result: "failed", source: { candidate_end: "other-error" } });
+      expect(await s.allEvidence()).toContain(String.raw`these tests of the file have no result: \"total\\nx\"`);
+    }
+  });
+  it("RUN-14 a red-green proof knows its test, so a different test with no result is only named in the record", async () => {
+    const s = await Sample.make({ programs: { vitest: (box) => {
+      const r = isTarget(box) ? { name: "total", status: "failed", messages: RED } : { name: "total", status: "passed" };
+      return { code: isTarget(box) ? 1 : 0, stdout: reportOf(FILE, [r, { name: "only on Windows", status: "skipped" }], "", isTarget(box) ? "failed" : "passed") };
+    } } });
+    await s.verify(s.candidate(), DONE);
+    expect(s.result("proof-0").result).toBe("passed");
+    expect(await s.allEvidence()).toContain(String.raw`these tests of the file have no result: \"only on Windows\"`);
+  });
+  it("RUN-14 a setup that removes an empty test file gives no proof", async () => {
+    const s = await Sample.make({ checks: { setup: [{ id: "install", run: ["install"], seconds: 1 }] }, programs: { install: (box) => { box.files.delete(TEST); return {}; }, vitest: () => ENDS.passed } });
+    await s.verify(s.candidate({ [TEST]: "" }), { done: new Set([...DONE.done, "setup-install"]), task: DIRECT });
+    expect(s.result("proof-0").result).toBe("failed");
+    expect(s.sandbox.commands.filter((c) => c.includes("vitest"))).toEqual([]);
+  });
+  it("SEC-3 hides a secret in the name of a test before the name becomes one line", async () => {
+    const secret = ["first line", "second \"line\" 5531"].join("\n");
+    const s = await Sample.make({ secrets: () => [secret], programs: { vitest: () => ({ code: 1, stdout: reportOf(FILE, [{ name: `a ${secret}`, status: "failed", messages: ["TypeError"] }]) }) } });
+    await s.verify(s.candidate(), { ...DONE, task: DIRECT });
+    const record = s.items.find((i) => i.media_type.includes("runotter"));
+    const text = Buffer.from((record && (await s.evidence.read(record.org_id, "0042", record.id))) ?? []).toString("utf8");
+    expect(text).toContain("no test failed because of an assertion");
+    expect(text).not.toContain("5531");
   });
   it("RUN-13 a stop between the two sides gives the proof no result", async () => {
     const s = await Sample.make(), stop = new AbortController();
