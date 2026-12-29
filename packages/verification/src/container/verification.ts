@@ -165,7 +165,6 @@ export class ContainerVerification implements VerificationPort {
 
   async #outputFiles(w: Work, box: Box, folders: readonly string[]): Promise<Map<string, OutputFiles>> {
     const { sandbox } = this.#options;
-    stopIfAborted(w.signal);
     const stopped = await sandbox.stop(box.id);
     if (!stopped.ok) throw new Error(`the container of the verification did not stop: ${stopped.reason}`);
     const copy = await sandbox.copyOut(box.id, w.signal);

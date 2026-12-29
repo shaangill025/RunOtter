@@ -100,6 +100,14 @@ describe.concurrent("the record comes from outside the container", () => {
     expect(await s.verify(s.candidate(), NO_PROOF)).toMatchObject({ complete: true });
     expect(s.results.map((r) => [r.check_id, r.result])).toEqual([["setup-install", "passed"], ["types", "failed"], ["tests", "failed"]]);
   });
+  it("VER-12 VER-18 a check that finds the container stopped operates in a new one", async () => {
+    const s = await Sample.make(), original = s.sandbox.endProcesses.bind(s.sandbox);
+    // For example the disk limit, after the first command ended correctly.
+    s.sandbox.endProcesses = async (id) => { const r = await original(id); if (s.sandbox.boxes.length === 1) await s.sandbox.stop(id); return r; };
+    await s.verify(s.candidate(), NO_PROOF);
+    expect(s.sandbox.commands).toEqual(["exec 0 check types", "exec 0 check tests", "exec 1 check tests"]);
+    expect(s.summary).toEqual({ types: "passed", tests: "passed" });
+  });
   it("VER-12 the expected exit code can be different from 0", async () => {
     const s = await Sample.make({ checks: { checks: [{ id: "types", run: ["check", "types"], exit: 3, seconds: 1 }, { id: "tests", run: ["check", "tests"], exit: 3, seconds: 1 }] }, programs: { check: (_, [id]) => ({ code: id === "types" ? 3 : 0 }) } });
     await s.verify(s.candidate(), NO_PROOF);

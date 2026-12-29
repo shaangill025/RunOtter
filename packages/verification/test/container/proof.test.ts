@@ -79,6 +79,11 @@ describe.concurrent("the red-green proof", () => {
     await s.verify(s.candidate(), { ...DONE, task: DIRECT });
     expect(s.result("proof-0")).toMatchObject({ result: "failed", source: { proof_type: "test", candidate_end: "other-error" } });
   });
+  it("RUN-14 VER-12 a target test that does not end by itself is not red, also with a report of an assertion", async () => {
+    const s = await Sample.make({ programs: { vitest: (box) => (isTarget(box) ? { ...ENDS["assertion-failed"], end: "timed-out" } : ENDS.passed) } });
+    await s.verify(s.candidate(), DONE);
+    expect(s.result("proof-0")).toMatchObject({ result: "failed", source: { target_end: "other-error", candidate_end: "passed" } });
+  });
   it("RUN-14 limit: a commit that writes a false report and stops with the correct codes gives a passed proof with the origin candidate", async () => {
     const s = await Sample.make({ programs: { vitest: (box) => (isTarget(box) ? ENDS["assertion-failed"] : ENDS.passed) } });
     await s.verify(s.candidate({ [SOURCE]: "wrong" }), DONE);
