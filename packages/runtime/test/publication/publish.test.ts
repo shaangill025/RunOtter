@@ -9,13 +9,13 @@ const refused = (reason: string) => ({ ok: false, reason });
 
 describe("a stop and a lost answer", () => {
   // Each group starts at a different request, so no test needs a long time. The last group shows that there are no more requests.
-  const GROUPS = (["drop", "lose"] as const).flatMap((last) => [1, 5, 9, 13].map((from) => [last, from] as const));
+  const GROUPS = (["drop", "lose"] as const).flatMap((last) => [1, 3, 5, 7, 9, 11, 13, 15].map((from) => [last, from] as const));
   it.each(GROUPS)("RUN-12 RUN-36 a stop (%s) at the requests from %i, and then a second publication, give one branch and one PR", async (last, from) => {
     const whole = await GitHubServer.start();
     expect(await publication(whole).port.publish(realInput(), never())).toEqual({ ok: true, pr_id: "1", branch: BRANCH });
     const steps = whole.requests.length;
     expect(steps).toBeLessThanOrEqual(16);
-    for (let step = from; step < from + 4 && step <= steps; step++) {
+    for (let step = from; step < from + 2 && step <= steps; step++) {
       const s = await GitHubServer.start();
       s.fault = (_r, n): Fault => (n < step ? undefined : n === step ? last : "drop");
       expect(await publication(s).port.publish(realInput(), never()), String(step)).toEqual(refused("unavailable"));

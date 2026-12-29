@@ -52,9 +52,9 @@ export class SecretScanner implements SecretScanPort {
       phase: input.target.phase, commit_sha: input.commit_sha,
       scanner: { name: "gitleaks", version: lock.version, hash: hash ?? hashData({ no_archive_for: platform }) },
     };
+    const stop = AbortSignal.any([signal, AbortSignal.timeout(time_limit_ms)]);
     try {
       if (hash === undefined) throw new Error(`the lock has no archive of gitleaks for ${platform}`);
-      const stop = AbortSignal.any([signal, AbortSignal.timeout(time_limit_ms)]);
       stop.throwIfAborted();
       const findings = await withFolder((folder) => examine(input, { archive, hash, version: lock.version }, folder, stop));
       stop.throwIfAborted();
@@ -62,7 +62,9 @@ export class SecretScanner implements SecretScanPort {
       if (open.length === 0 && permitted.length > MAX_FINDINGS) throw new Error("there are too many permitted findings");
       return zSecretScan.parse({ ...facts, result: open.length === 0 ? "clean" : "found", findings: [...open, ...permitted].slice(0, MAX_FINDINGS) });
     } catch (e) {
-      on_problem?.(hideSecrets(Buffer.from(e instanceof Error ? e.message : "unknown")).toString("utf8").slice(0, 500));
+      // After a stop, the first error depends on the step that was active.
+      const message = stop.aborted ? "the scan was stopped, or its time limit ended" : e instanceof Error ? e.message : "unknown";
+      on_problem?.(hideSecrets(Buffer.from(message)).toString("utf8").slice(0, 500));
       return { ...facts, result: "error", findings: [] };
     }
   }

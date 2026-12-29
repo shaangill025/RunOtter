@@ -26,15 +26,13 @@ describe("the facts of a PR", () => {
     expect((await port.readPullRequest(read()))?.comments.map((c) => c.text)).toEqual(["One", "Two"]);
   });
 
-  it("GIT-3 GIT-4 gives the state and the account that ended the PR", async () => {
-    for (const [merged, by, expected] of [
-      [true, user("me"), { state: "merged", ended_by: "me", ended_by_kind: "person" }], [false, user("me"), { state: "closed", ended_by: "me", ended_by_kind: "person" }],
-      [true, user("queue[bot]", "agent"), { state: "merged", ended_by: "queue[bot]", ended_by_kind: "agent" }], [false, null, { state: "closed", ended_by: "unknown", ended_by_kind: "person" }],
-    ] as const) {
-      const { s, port } = await opened();
-      s.end(1, merged, by);
-      expect((await port.readPullRequest(read()))?.pr).toMatchObject({ ...expected, head_commit: data().second });
-    }
+  it.each([
+    [true, user("me"), { state: "merged", ended_by: "me", ended_by_kind: "person" }], [false, user("me"), { state: "closed", ended_by: "me", ended_by_kind: "person" }],
+    [true, user("queue[bot]", "agent"), { state: "merged", ended_by: "queue[bot]", ended_by_kind: "agent" }], [false, null, { state: "closed", ended_by: "unknown", ended_by_kind: "person" }],
+  ] as const)("GIT-3 GIT-4 gives the state and the account that ended the PR (merged: %s, %o)", async (merged, by, expected) => {
+    const { s, port } = await opened();
+    s.end(1, merged, by);
+    expect((await port.readPullRequest(read()))?.pr).toMatchObject({ ...expected, head_commit: data().second });
   });
 
   it("GIT-4 with a shared account, only the objects of the harness have the kind agent", async () => {
