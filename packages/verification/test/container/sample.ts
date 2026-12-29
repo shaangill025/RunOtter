@@ -1,15 +1,47 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChecksFile, EvidenceItem, Payload, Task, VerificationInput } from "@harness/contracts";
 import { FakeEvidenceStore, POLICY, TASK, makePolicy, makeRunIdentity } from "@harness/contracts/testing";
-import { GitReader } from "@harness/verification";
+import { PrivateGit, locateRepository } from "@harness/verification";
 import { ContainerVerification, type ContainerVerificationOptions } from "@harness/verification/container";
-import { type Files, SampleRepo, tempFolder } from "../../testing/index.ts";
+import type { Files } from "../../testing/index.ts";
 import { type Box, type Outcome, type Program, ScriptedSandbox, contentOf } from "./sandbox.ts";
 
 export const TEST = "tests/invoice-total.spec.ts";
 export const SOURCE = "src/billing/total.ts";
 export const never = (): AbortSignal => new AbortController().signal;
 export const criterion = (proof: Task["criteria"][number]["proof"]): Task["criteria"][number] => ({ text: "The total is correct.", proof });
+
+/**
+ * One private git folder for all tests of a file. Each commit is one start of git, so a test takes little time. The tests
+ * only add commits, thus they can operate at the same time. A file calls `removeCommits` at its end.
+ */
+let shared: Promise<{ root: string; dir: string }> | undefined;
+let next = 1;
+const privateFolder = () => (shared ??= (async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-commits-"))), repo = join(root, "repo"), dir = join(root, "git");
+  mkdirSync(repo);
+  execFileSync("git", ["init", "-q", "--template=", "-b", "main", repo], { env: { PATH: process.env["PATH"], HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+  await PrivateGit.create(dir, locateRepository(repo));
+  return { root, dir };
+})());
+export async function removeCommits(): Promise<void> {
+  const root = (await shared)?.root;
+  shared = undefined;
+  if (root !== undefined) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+}
+/** Writes one commit to the private folder. `null` deletes a file. */
+function writeCommit(dir: string, files: Files, parent?: string): string {
+  const data = (s: string) => `data ${Buffer.byteLength(s)}\n${s}\n`;
+  const changes = Object.entries(files).map(([path, c]) => {
+    const name = JSON.stringify(path);
+    return c === null ? `D ${name}\n` : `M ${typeof c === "string" ? "100644" : "120000"} inline ${name}\n${data(typeof c === "string" ? c : c.link)}`;
+  });
+  const input = [`commit refs/samples/${next++}\nmark :1\ncommitter t <t@example.com> 1799053200 +0000\n${data("change")}`, parent === undefined ? "" : `from ${parent}\n`, ...changes, "\nget-mark :1\n"].join("");
+  return execFileSync("git", [`--git-dir=${dir}`, "fast-import", "--quiet", "--done"], { input: `${input}done\n`, encoding: "utf8", env: { PATH: process.env["PATH"], GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim();
+}
 
 /** The checks of the target commit. `check <id>` is a program of the test. JSON is also YAML. */
 export const checksOf = (over: Partial<ChecksFile> = {}): string => JSON.stringify({
@@ -48,7 +80,7 @@ export interface SampleOptions {
   readonly secrets?: ContainerVerificationOptions["secrets"];
 }
 export class Sample {
-  readonly repo = new SampleRepo();
+  readonly dir: string;
   readonly target: string;
   readonly sandbox: ScriptedSandbox;
   readonly evidence = new FakeEvidenceStore();
@@ -61,26 +93,26 @@ export class Sample {
     return Promise.resolve();
   };
 
-  constructor({ checks, target, programs, secrets }: SampleOptions = {}) {
-    this.target = this.repo.commit({ ".harness/checks.yaml": checksOf(checks), [SOURCE]: "100", "src/other/b.ts": "b", ...target });
+  static async make(options: SampleOptions = {}): Promise<Sample> {
+    return new Sample((await privateFolder()).dir, options);
+  }
+  private constructor(dir: string, { checks, target, programs, secrets }: SampleOptions) {
+    this.dir = dir;
+    this.target = writeCommit(dir, { ".harness/checks.yaml": checksOf(checks), [SOURCE]: "100", "src/other/b.ts": "b", ...target });
     this.sandbox = new ScriptedSandbox({ ...PROGRAMS, ...programs });
     this.port = new ContainerVerification({ sandbox: this.sandbox, evidence: this.evidence, ...(secrets && { secrets }) });
   }
-  /** A commit after the target commit that repairs the bug, with these other changes. */
-  candidate(files: Files = {}): string {
-    this.repo.git("checkout", "-q", "--detach", this.target);
-    return this.repo.commit({ [SOURCE]: "105", [TEST]: "105", ...files });
+  /** A commit that repairs the bug, with these other changes. */
+  candidate(files: Files = {}, parent = this.target): string {
+    return writeCommit(this.dir, { [SOURCE]: "105", [TEST]: "105", ...files }, parent);
   }
-  async input(candidate_sha: string, over: Partial<VerificationInput> = {}, start = this.target): Promise<VerificationInput> {
-    const git_folder = join(tempFolder(), "git"), reader = await GitReader.open(this.repo.dir, git_folder);
-    for (const c of new Set([this.target, start, candidate_sha])) await reader.requireFiles(c);
-    reader.close();
+  input(candidate_sha: string, over: Partial<VerificationInput> = {}, start = this.target): VerificationInput {
     return {
-      git_folder, candidate_sha, run: makeRunIdentity({ target_commit: this.target, start_commit: start }), task: TASK, policy: POLICY, revocations: [], permitted_findings: [], done: new Set(), ...over,
+      git_folder: this.dir, candidate_sha, run: makeRunIdentity({ target_commit: this.target, start_commit: start }), task: TASK, policy: POLICY, revocations: [], permitted_findings: [], done: new Set(), ...over,
     };
   }
-  async verify(candidate = this.candidate(), over: Partial<VerificationInput> = {}, signal: AbortSignal = never()) {
-    return this.port.verify(await this.input(candidate, over), this.record, signal);
+  verify(candidate = this.candidate(), over: Partial<VerificationInput> = {}, signal: AbortSignal = never()) {
+    return this.port.verify(this.input(candidate, over), this.record, signal);
   }
   get summary(): Record<string, string> {
     return Object.fromEntries(this.results.map((r) => [r.check_id, r.result]));
