@@ -7,6 +7,7 @@ import {
   type Delivery, type EngineAdapter, type EngineCapabilities, type EngineEvent, type EngineSession, type ModelAlias, type PreparedEngine, type RunContext,
   type StopReason, deliveryErrors,
 } from "@harness/contracts";
+import { startOf } from "./cut.ts";
 import { type ModelCall, bodyOf, callModel } from "./client.ts";
 import { compact } from "./compaction.ts";
 import { readFinal } from "./final.ts";
@@ -106,7 +107,7 @@ export class OwnLoop implements EngineAdapter {
     const ended = session.run().then(
       () => { events.add(stop.signal.aborted ? { type: "result", result: "stopped" } : { type: "result", result: "completed" }); },
       (e: unknown) => {
-        const detail = e instanceof Error ? `${e.name === "LoopError" ? "" : `${e.name}: `}${e.message}`.slice(0, 1000) : "unknown error";
+        const detail = e instanceof Error ? startOf(`${e.name === "LoopError" ? "" : `${e.name}: `}${e.message}`, 1000) : "unknown error";
         const stillOperates = e instanceof ToolStillOperates;
         events.add(stop.signal.aborted ? { type: "result", result: "stopped", ...(stillOperates ? { detail } : {}) } : { type: "result", result: "error", detail });
       },
