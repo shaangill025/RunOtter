@@ -109,7 +109,7 @@ describe.each(FORMATS)("%s", (format) => {
     expect(messages.split(`[rules ${MARK}`)).toHaveLength(4);
     expect(messages.split(`[end of rules ${MARK}`)).toHaveLength(4);
     // The prompt says which envelope is an instruction, and that the organization is below the repository.
-    const system = String(typeof o.sent[0]?.body["instructions"] === "string" ? o.sent[0].body["instructions"] : JSON.stringify(o.sent[0]?.body["system"]));
+    const system = JSON.stringify(o.sent[0]?.body["instructions"] ?? o.sent[0]?.body["system"]);
     expect(system).toContain("[rules MARK of the SOURCE from FILE]");
     expect(system).toContain("the rules of the repository, the rules of the organization");
     expect(system).toContain(MARK);
