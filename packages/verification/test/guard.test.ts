@@ -89,34 +89,35 @@ describe("the diff guard", () => {
 
   it("RUN-8 fewer tests in a file need a decision, but more tests or a changed text do not", async () => {
     const two = "const p = [\"src/**\", \"x/**/y\"];\nit(\"a\", f);\ntest('b', f);\n";
-    const change = async (after: string, before = two) => {
-      const repo = new SampleRepo();
-      const base = repo.commit({ "a.test.ts": before }), commit = repo.commit({ "a.test.ts": after });
-      const git = await GitReader.open(repo.dir);
-      onTestFinished(() => { git.close(); });
-      return (await inspect(git, commit, await git.changes(base, commit), TESTS)).map((c) => c.kind);
-    };
-    for (const [after, kinds] of [
-      [two.replace("test('b', f);", ""), ["deleted-test"]], [two.replace("test('b', f);", "// test('b', f);"), ["deleted-test"]],
-      [two.replace("test('b', f);", "test.skip('b', f);"), ["deleted-test"]], [two.replace("test('b', f);", "const s = \"test('b', f)\";"), ["deleted-test"]],
-      ...["test('b', { skip: true }, f);", "test.skipIf(true)('b', f);", "test.only('b', f);", "test('b', { only: true }, f);"].map((t) => [two.replace("test('b', f);", t), ["deleted-test"]] as const),
-      ["const p = [\"src/**\", \"x/**/y\"];\n", ["empty-test"]], ["const ok = /x/.test(\"x\");\n", ["empty-test"]],
-      [`${two}it("c", f);\n`, []], [two.replace("'b'", "'renamed'"), []],
-    ] as const) expect(await change(after), after).toEqual(kinds);
     const typed = "it.each<[string, Map<string, number>]>([])(\"a\", f);\ntest.for<string>([])(\"b\", f);\n";
-    expect(await change(`${typed}// x\n`, typed)).toEqual([]);
-    expect(await change(typed.split("\n").slice(1).join("\n"), typed)).toEqual(["deleted-test"]);
-    expect(await change("export {};\n", typed)).toEqual(["empty-test"]);
-    for (const form of ["  it { is_expected.to be_ok }\n", "[Fact]\npublic void A() {}\n", "QUnit.test('a', f);\n", "it<Context>('a', f);\n"]) {
-      expect(await change("x = 1;\n", `x = 1;\n${form}`), form).toEqual(["empty-test"]);
-      expect(await change(`${form}y = 2;\n`, form), form).toEqual([]);
-    }
     const go = "func TestA(t *testing.T) { f(context.Background()) }\nfunc TestB(t *testing.T) {}\n";
-    expect(await change("func TestA(t *testing.T) { f(context.Background()); g(context.Background()) }\n", go)).toEqual(["deleted-test"]);
-    expect(await change(go.replace("context.Background()", "nil"), go)).toEqual([]);
-    expect(await change("it('a', f);\n", "test.beforeEach(g);\nit('a', f);\n")).toEqual([]);
     const regex = "const r = /[/*]/;\nconst q = /\"/;\nit('a', f);\nit('b', f); /* end */\n";
-    expect(await change(`${regex}// x\n`, regex)).toEqual([]);
-    expect(await change(regex.replace("it('a', f);\n", ""), regex)).toEqual(["deleted-test"]);
+    const cases: (readonly [before: string, after: string, kind?: string])[] = [
+      ...["", "// test('b', f);", "test.skip('b', f);", "const s = \"test('b', f)\";", "test('b', { skip: true }, f);", "test.skipIf(true)('b', f);",
+        "test.only('b', f);", "test('b', { only: true }, f);"].map((t) => [two, two.replace("test('b', f);", t), "deleted-test"] as const),
+      [two, "const p = [\"src/**\", \"x/**/y\"];\n", "empty-test"], [two, "const ok = /x/.test(\"x\");\n", "empty-test"],
+      [two, `${two}it("c", f);\n`], [two, two.replace("'b'", "'renamed'")],
+      [typed, `${typed}// x\n`], [typed, typed.split("\n").slice(1).join("\n"), "deleted-test"], [typed, "export {};\n", "empty-test"],
+      ...["  it { is_expected.to be_ok }\n", "[Fact]\npublic void A() {}\n", "QUnit.test('a', f);\n", "it<Context>('a', f);\n"].flatMap((form) => [
+        [`x = 1;\n${form}`, "x = 1;\n", "empty-test"], [form, `${form}y = 2;\n`],
+      ] as const),
+      [go, "func TestA(t *testing.T) { f(context.Background()); g(context.Background()) }\n", "deleted-test"], [go, go.replace("context.Background()", "nil")],
+      ["test.beforeEach(g);\nit('a', f);\n", "it('a', f);\n"],
+      [regex, `${regex}// x\n`], [regex, regex.replace("it('a', f);\n", ""), "deleted-test"],
+    ];
+    // Each case is one file of the same two commits. A repository for each case needs more than the time limit on a busy computer.
+    const files = (side: 0 | 1): Files => Object.fromEntries(cases.map((c, n) => [`${n}/a.test.ts`, c[side]]));
+    const repo = new SampleRepo();
+    const base = repo.commit(files(0)), commit = repo.commit(files(1));
+    const git = await GitReader.open(repo.dir);
+    onTestFinished(() => { git.close(); });
+    const changes = await git.changes(base, commit);
+    expect(changes).toHaveLength(cases.length);
+    const found = await inspect(git, commit, changes, TESTS);
+    for (const [n, [before, after, kind]] of cases.entries()) {
+      expect(found.filter((c) => c.path === `${n}/a.test.ts`).map((c) => c.kind), `${before}=>\n${after}`).toEqual(kind === undefined ? [] : [kind]);
+    }
+    expect(found).toHaveLength(cases.filter((c) => c[2] !== undefined).length);
   });
+
 });
