@@ -78,7 +78,7 @@ const secondsOf = (commands: readonly { readonly seconds: number }[]) => command
  * its time, and its output from outside.
  *
  * What it does not show: the code of the commit operates in the same container as the checks, so it can change a file that a
- * later check of this container reads, and it can end with code 0 after a failure. Each result thus has the origin
+ * later check of this container reads, or the evidence files of an earlier script, and it can end with code 0 after a failure. Each result thus has the origin
  * `candidate`. A proof has its own containers, so no check can change its files.
  */
 export class ContainerVerification implements VerificationPort {

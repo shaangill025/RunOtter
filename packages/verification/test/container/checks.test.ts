@@ -207,6 +207,14 @@ describe.concurrent("the files of a verify script", () => {
     for (const f of folders) expect(f).toMatch(/^\/workspace\/\.harness-evidence-[0-9a-f]{24}$/);
   });
   const big = { length: 21 * 1024 * 1024 } as Uint8Array;
+  it("VER-12 limit: a later script of the same container can change the files of an earlier script", async () => {
+    const folders: string[] = [];
+    const two = ["a", "b"].map((id) => ({ id, run: ["node"], script: "e2e.mjs", seconds: 1 }));
+    const s = await Sample.make({ ...withScript((box, f) => { folders.push(f); put(box, `${folders[0]}/report`, `by script ${folders.length}`); }), checks: { verify: two } });
+    await s.verify(s.candidate(), NO_PROOF);
+    expect(await s.allEvidence()).toContain("by script 2");
+    expect(await s.allEvidence()).not.toContain("by script 1");
+  });
   it.each<[string, (folder: string) => ArchiveEntry[], RegExp]>([
     ["a link", (folder) => [file(`${folder}/good`), link(`${folder}/x`, "/etc/passwd")], /not a normal file/],
     ["a link in the place of the folder", (folder) => [link(folder, "/etc")], /not a folder now/],
