@@ -50,6 +50,12 @@ describe("what the repository controls", () => {
     expect(direct.status).toBe(0);
   });
 
+  it("SEC-6 a repository that knows the line of the harness cannot put a binary sign in its place", async () => {
+    // The sign is at each fifth byte, and the five files start it at different places. One of them thus fits each length of the line.
+    const files = Object.fromEntries(([["ustar", 100], ["ustar", 8000], ["CD001", 8000]] as const).flatMap(([sign, times]) => [0, 1, 2, 3, 4].map((n) => [`${sign}-${times}-${n}.txt`, `${"x".repeat(n)}${sign.repeat(times)}\n${KEY}`])));
+    expect(await places(scanner().scanner, folder(files))).toEqual(["found", Object.keys(files).sort().map((f) => `github-pat ${f}:2`)]);
+  });
+
   it("SEC-6 no variable of the user changes the configuration", async () => {
     const config = join(tempFolder(), "c.toml");
     writeFileSync(config, "title = 'no rule'\n");

@@ -85,11 +85,13 @@ export class GitHubServer {
   readonly dir: string;
   origin = "";
   isVisible = true;
+  /** GitHub ignores a filter that it does not know. */
+  ignoresFilter = false;
   protection: Json | undefined;
   rules: Json[] = [];
   /** A commit that no repository has. The contract suites use such names. */
   readonly fakeBranches = new Map<string, string>();
-  fault: (request: Seen, n: number) => Fault = () => undefined;
+  fault: (request: Seen, n: number) => Fault | Promise<Fault> = () => undefined;
   #clock = Date.parse("2027-01-04T09:00:00Z");
 
   private constructor(dir: string) {
@@ -163,7 +165,7 @@ export class GitHubServer {
     this.requests.push(seen as Seen);
     const chunks: Buffer[] = [];
     for await (const c of q) chunks.push(c as Buffer);
-    const fault = this.fault(seen as Seen, this.requests.length);
+    const fault = await this.fault(seen as Seen, this.requests.length);
     if (fault === "drop") {
       q.socket.destroy();
       return;
@@ -212,7 +214,7 @@ export class GitHubServer {
       const name = path.slice("/git/ref/heads/".length), sha = this.branch(name);
       return sha === undefined ? none : [200, { ref: `refs/heads/${name}`, object: { type: "commit", sha } }];
     }
-    if (path === "/pulls") return [200, this.prs.filter((p) => `${OWNER}:${p.head}` === query.get("head") && (query.get("state") === "all" || p.ended === undefined)).map((p) => this.#view(p)).reverse()];
+    if (path === "/pulls") return [200, this.prs.filter((p) => this.ignoresFilter || `${OWNER}:${p.head}` === query.get("head") && (query.get("state") === "all" || p.ended === undefined)).map((p) => this.#view(p)).reverse()];
     const [, kind, number, part] = /^\/(pulls|issues)\/(\d+)(?:\/(comments|reviews))?$/.exec(path) ?? [];
     if (kind !== undefined) {
       const pr = this.prs.find((p) => p.number === Number(number));

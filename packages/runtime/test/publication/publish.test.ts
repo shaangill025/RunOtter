@@ -53,7 +53,22 @@ describe("a stop and a lost answer", () => {
 describe("two publications at the same time", () => {
   it("GIT-2 give one branch and one PR", async () => {
     const s = await GitHubServer.start();
-    // Each waits before the push and before the PR until the other one is there too.
+    // Nobody continues before all three are at the push, and then at the request for the PR.
+    const gate = (test: (r: { method: string; path: string }) => boolean) => {
+      let open: () => void = () => undefined, count = 0;
+      const all = new Promise<void>((done) => { open = done; });
+      return async (r: { method: string; path: string }) => {
+        if (!test(r)) return;
+        if (++count === 3) open();
+        await all;
+      };
+    };
+    const push = gate((r) => r.path.includes("service=git-receive-pack")), pr = gate((r) => r.method === "POST" && r.path.endsWith("/pulls"));
+    s.fault = async (r) => {
+      await push(r);
+      await pr(r);
+      return undefined;
+    };
     const results = await Promise.all([publication(s), publication(s), publication(s)].map(({ port }) => port.publish(realInput(), never())));
     expect(results).toEqual(Array.from({ length: 3 }, () => ({ ok: true, pr_id: "1", branch: BRANCH })));
     expect([s.prs.length, s.branch(BRANCH)]).toEqual([1, data().second]);
@@ -131,7 +146,7 @@ describe("a change by a person", () => {
     const s = await GitHubServer.start(), other = await GitHubServer.start();
     await publication(other).port.publish(realInput(), never());
     const body = other.prs[0]?.body ?? "";
-    // The server ignores the filter, as GitHub does for a value that it does not know.
+    s.ignoresFilter = true;
     s.addPr({ body, head: BRANCH, repo: "someone/billing" });
     s.addPr({ body, head: "agent/9999" });
     s.addPr({ body, repo: null });
