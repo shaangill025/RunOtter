@@ -35,7 +35,7 @@ const LAYER: PolicyLayer = {
   },
 };
 const POLICY = makePolicy({ layers: [{ scope: "repository", policy: LAYER }] });
-const input = (action: Action, over: Partial<DecisionInput> = {}): DecisionInput => ({ action, policy: POLICY, phase: "running", engine: "own-loop", secret_found: false, revocations: [], ...over });
+const input = (action: Action, over: Partial<DecisionInput> = {}): DecisionInput => ({ run_id: "0042", action, policy: POLICY, phase: "running", engine: "own-loop", secret_found: false, revocations: [], ...over });
 const publication = (action: Action, over: Partial<PublicationDecisionInput> = {}): PublicationDecisionInput =>
   ({ run_id: "0042", action, candidate_sha: commit("c"), engine: "own-loop", policy: POLICY, revocations: [], ...over });
 
@@ -57,7 +57,9 @@ export const controlPlaneSuite: ContractSuite<ControlPlaneSubject> = {
       const old = s.personToken({ seconds: 1 });
       const good = s.personToken();
       s.setTime(s.now() + 2000);
-      for (const token of ["", "x.y.z", `${good.slice(0, -2)}AA`, old]) {
+      // A change inside the signature: the last characters can hold bits that have no effect, or can be equal by chance.
+      const changed = `${good.slice(0, -20)}${good.at(-20) === "A" ? "B" : "A"}${good.slice(-19)}`;
+      for (const token of ["", "x.y.z", changed, old]) {
         const results = [
           await s.client.compilePolicy(token, { team_id: "core", repository: "billing", commit: commit("t"), policy_text: "x" }),
           await s.client.decide(token, input(makeAction("fs.read", "a"))), await s.client.decidePublication(token, publication(makeAction("git.push", "main"))),
@@ -74,6 +76,12 @@ export const controlPlaneSuite: ContractSuite<ControlPlaneSubject> = {
       assert.equal(reason(await s.client.decidePublication(agent, publication(makeAction("pr.open", "main")))), "scope");
       assert.equal(reason(await s.client.authorize(agent, { command: "read", team_id: "core" })), "scope");
       assert.equal(reason(await s.client.decide(s.personToken(), input(makeAction("fs.read", "a.ts")))), "scope");
+    }),
+    contractCase("SEC-2 an agent token gives a decision only for its own run", async (s) => {
+      const agent = await agentToken(s);
+      assert.equal(reason(await s.client.decide(agent, input(makeAction("fs.read", "a.ts")))), "ok");
+      for (const run_id of ["0043", "42", "00420", ""])
+        assert.deepEqual(await s.client.decide(agent, input(makeAction("fs.read", "a.ts"), { run_id })), { ok: false, reason: "scope" }, run_id);
     }),
     contractCase("ORG-4 SEC-2 refuses an agent token with more permissions or a longer life than the person", async (s) => {
       const seconds = Math.floor(s.now() / 1000);
