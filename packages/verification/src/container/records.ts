@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import type { EvidenceItem, EvidencePort, ExecResult, RunIdentity } from "@harness/contracts";
 import { hideSecrets } from "../secrets.ts";
+import { quote } from "./text.ts";
 
 /** For each stream of a command. */
 export const MAX_STREAM_BYTES = 4 * 1024 * 1024;
@@ -51,6 +52,11 @@ export class Recorder {
   }
   hideText(text: string): string {
     return this.hide(Buffer.from(text)).toString("utf8");
+  }
+
+  /** A text of the commit for a note. A secret is hidden first, because a part of it or its form in JSON would not be found. */
+  quote(text: string, max?: number): string {
+    return quote(this.hideText(text), max);
   }
 
   /** The standard output and then the error output, with no secret that is known. */

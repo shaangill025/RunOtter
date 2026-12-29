@@ -49,11 +49,6 @@ interface Work {
   readonly recorded: Set<string>;
 }
 
-/** One container. `usable` is false if no command can operate in it any more. */
-interface Box {
-  readonly id: string;
-  usable: boolean;
-}
 type Side = "candidate" | "target";
 interface SideResult {
   readonly test: TestResult;
@@ -139,7 +134,7 @@ export class ContainerVerification implements VerificationPort {
           for (const p of queue.splice(0)) await this.#recordCheck(w, p, undefined, { note: `The command did not start: ${problem}` });
           return;
         }
-        for (let isFirst = true; box.usable; isFirst = false) {
+        for (let isFirst = true; ; isFirst = false) {
           const [p] = queue;
           if (p === undefined) break;
           const folder = p.type === "verify" ? `${EVIDENCE_FOLDER}${randomBytes(12).toString("hex")}` : undefined;
@@ -157,26 +152,26 @@ export class ContainerVerification implements VerificationPort {
   }
 
   /** A script has its result only now: the harness copies files only from a stopped container (VER-12). */
-  async #finishScripts(w: Work, box: Box, scripts: readonly Script[]): Promise<void> {
+  async #finishScripts(w: Work, box: string, scripts: readonly Script[]): Promise<void> {
     if (scripts.length === 0) return;
     const files = await this.#outputFiles(w, box, scripts.map((s) => s.folder));
     for (const { planned, result, folder } of scripts) await this.#recordCheck(w, planned, result, { files: files.get(folder) ?? { files: [], problem: "the files are not known" } });
   }
 
-  async #outputFiles(w: Work, box: Box, folders: readonly string[]): Promise<Map<string, OutputFiles>> {
+  async #outputFiles(w: Work, box: string, folders: readonly string[]): Promise<Map<string, OutputFiles>> {
     const { sandbox } = this.#options;
-    const stopped = await sandbox.stop(box.id);
+    const stopped = await sandbox.stop(box);
     if (!stopped.ok) throw new Error(`the container of the verification did not stop: ${stopped.reason}`);
-    const copy = await sandbox.copyOut(box.id, w.signal);
+    const copy = await sandbox.copyOut(box, w.signal);
     if (!copy.ok && copy.reason === "aborted") throw new Aborted();
     if (!copy.ok) throw new Error(`the files of the verification are not available: ${copy.reason}`);
     try {
       return await readOutputFiles(copy.archive, folders);
     } catch (e) {
       stopIfAborted(w.signal);
-      // Code of the commit can cause this, for example with files above the disk limit. So it is a failure of the scripts.
-      const problem = `the harness cannot read the files of the container: ${e instanceof Error ? e.message : String(e)}`;
-      return new Map(folders.map((f) => [f, { files: [], problem }]));
+      // The archive names a bad entry with `refused`. An error can come from the daemon or the disk, so nothing is known
+      // about the scripts, and they get no result. Some errors of the content come here too: the port gives them no type.
+      throw new Error("the harness cannot read the files of the verification", { cause: e });
     }
   }
 
@@ -218,7 +213,7 @@ export class ContainerVerification implements VerificationPort {
 
   /** One new container for each side. No check operated in it, so no check can change its files. */
   async #prove(w: Work, n: number, proof: Extract<Proof, { type: "red-green" | "test" }>): Promise<void> {
-    const { recorder, candidate } = w, entry = candidate.get(proof.test);
+    const { recorder, candidate } = w, names = (all: readonly string[]) => all.slice(0, 20).map((x) => recorder.quote(x)).join(", "), entry = candidate.get(proof.test);
     let target: SideResult | undefined, own: SideResult;
     if (!isFile(entry)) {
       own = notTested("candidate", `The candidate commit has no file ${proof.test}.`);
@@ -228,7 +223,12 @@ export class ContainerVerification implements VerificationPort {
       own = await this.#test(w, "candidate", candidate, proof.test, entry.sha);
       const lost = target?.test.red.filter((name) => !own.test.green.has(name)) ?? [];
       // The test that shows the bug must be the test that passes. If it is left out, a different test must not replace it.
-      if (own.test.end === "passed" && lost.length > 0) own = refused(own, `these tests failed on the target commit, and they did not pass here: ${lost.slice(0, 20).join(", ")}`);
+      if (own.test.end === "passed" && lost.length > 0) own = refused(own, `these tests failed on the target commit, and they did not pass here: ${names(lost)}`);
+      if (own.test.end === "passed" && own.test.skipped.length > 0) {
+        const note = `these tests of the file have no result: ${names(own.test.skipped)}`;
+        // A red-green proof knows its test. Here, a test with no result can be the one that shows the criterion.
+        own = proof.type === "test" ? refused(own, note) : { ...own, record: { ...own.record, note } };
+      }
     }
     const sides = [...(proof.type === "red-green" && target !== undefined ? [target] : []), own];
     const outputs: EvidenceItem[] = [], commands: CommandRecord[] = [];
@@ -259,9 +259,9 @@ export class ContainerVerification implements VerificationPort {
         return notTested(side, "The test did not start: a setup command changed the file of the test, so it is not the file of the candidate commit.", run);
       const result = await this.#execute(w, box, run, command.seconds);
       const { end = "container-lost", exit_code } = result ?? {};
-      const test: TestResult = result === undefined || end !== "exited" || exit_code === undefined ? { end: "other-error", note: `the command ended with: ${end}`, red: [], green: new Set() }
-        : result.truncated ? { end: "other-error", note: "the output is too large, so the report is not complete", red: [], green: new Set() }
-        : readVitestReport(result.stdout, exit_code, file);
+      const test: TestResult = result === undefined || end !== "exited" || exit_code === undefined ? { end: "other-error", note: `the command ended with: ${end}`, red: [], green: new Set(), skipped: [] }
+        : result.truncated ? { end: "other-error", note: "the output is too large, so the report is not complete", red: [], green: new Set(), skipped: [] }
+        : readVitestReport(result.stdout, exit_code, file, (text, max) => w.recorder.quote(text, max));
       return {
         test, output: result === undefined ? Buffer.alloc(0) : w.recorder.outputOf(result),
         record: {
@@ -273,14 +273,14 @@ export class ContainerVerification implements VerificationPort {
   }
 
   /** `setup` executes code of the commit. After it, no process of it operates, so the file stays as it is here until the test starts. */
-  async #isUnchanged(w: Work, box: Box, file: string, content: Uint8Array): Promise<boolean> {
+  async #isUnchanged(w: Work, box: string, file: string, content: Uint8Array): Promise<boolean> {
     const r = await this.#execute(w, box, ["cat", file], 60, content.length + 1);
     return r?.end === "exited" && r.exit_code === 0 && Buffer.from(r.stdout).equals(content);
   }
 
   // Containers.
 
-  async #inContainer<T>(w: Work, spec: { files: Entries; seconds: number; withScripts: boolean }, work: (box: Box) => Promise<T>): Promise<T> {
+  async #inContainer<T>(w: Work, spec: { files: Entries; seconds: number; withScripts: boolean }, work: (box: string) => Promise<T>): Promise<T> {
     const { sandbox } = this.#options, { input, git, network, signal } = w;
     const { image, ...limits } = input.policy.sandbox;
     const created = await sandbox.create({
@@ -290,58 +290,55 @@ export class ContainerVerification implements VerificationPort {
       hosts: w.checks.setup.length > 0 ? network.hosts : network.check_hosts, limits: { ...limits, seconds: spec.seconds },
     }, signal);
     if (!created.ok) throw created.reason === "aborted" ? new Aborted() : new Error(`the container of the verification did not start: ${created.reason}`);
-    const box: Box = { id: created.container_id, usable: true };
+    const box = created.container_id;
     let result: T;
     try {
       for (const [files, place] of [[archiveOfEntries(git, spec.files), "worktree"], ...(spec.withScripts ? [[archiveOfScripts(git, w.target), "verify"] as const] : [])] as const) {
-        const copied = await sandbox.copyIn(box.id, files, signal, place);
+        const copied = await sandbox.copyIn(box, files, signal, place);
         if (!copied.ok) throw copied.reason === "aborted" ? new Aborted() : new Error(`the container of the verification refused the files: ${copied.reason}`);
       }
       result = await work(box);
     } catch (e) {
       try {
-        await sandbox.remove(box.id);
+        await sandbox.remove(box);
       } catch (e2) {
-        throw new AggregateError([e, e2], `the verification stopped, and its container ${box.id} stays`);
+        throw new AggregateError([e, e2], `the verification stopped, and its container ${box} stays`);
       }
       throw e;
     }
-    await sandbox.remove(box.id);
+    await sandbox.remove(box);
     return result;
   }
 
   /** Gives the cause if one command failed. After a good end, the network has only the hosts for checks, or none (VER-3). */
-  async #setUp(w: Work, box: Box, isRecorded: boolean): Promise<string | undefined> {
+  async #setUp(w: Work, box: string, isRecorded: boolean): Promise<string | undefined> {
     for (const s of w.checks.setup) {
       const planned: Planned = { check_id: `setup-${s.id}`, run: s.run, seconds: s.seconds, exit: 0, type: "check" };
       const result = await this.#execute(w, box, s.run, s.seconds);
       // After a crash, the setup operates again in the new container, but the log has its result already.
       if (isRecorded && !w.recorded.has(planned.check_id)) await this.#recordCheck(w, planned, result);
       if (result?.end !== "exited" || result.exit_code !== 0) {
-        const output = result === undefined ? "" : w.recorder.outputOf(result).toString("utf8").slice(-2000);
-        return `the setup command ${s.id} ended with ${result?.end ?? "container-lost"}${result?.exit_code === undefined ? "" : `, code ${result.exit_code}`}. ${output}`.trim();
+        const output = result === undefined ? "" : ` Its output ends with: ${w.recorder.quote(w.recorder.outputOf(result).toString("utf8").slice(-2000), 2000)}.`;
+        return `the setup command ${s.id} ended with ${result?.end ?? "container-lost"}${result?.exit_code === undefined ? "" : `, code ${result.exit_code}`}.${output}`;
       }
-      if (!box.usable) return `the container stopped after the setup command ${s.id}`;
     }
-    const closed = await this.#options.sandbox.setNetwork(box.id, w.network.check_hosts);
+    const closed = await this.#options.sandbox.setNetwork(box, w.network.check_hosts);
     if (!closed.ok && closed.reason === "stopped") return "the container stopped before the first check";
     if (!closed.ok) throw new Error(`the network of the verification did not change: ${closed.reason}`);
     return undefined;
   }
 
   /** `undefined`: the container stopped before the command. After each command, no process of it operates. */
-  async #execute(w: Work, box: Box, command: readonly string[], seconds: number, max = MAX_STREAM_BYTES + CUT_BYTES): Promise<ExecResult | undefined> {
+  async #execute(w: Work, box: string, command: readonly string[], seconds: number, max = MAX_STREAM_BYTES + CUT_BYTES): Promise<ExecResult | undefined> {
     const { sandbox } = this.#options, [program = "", ...rest] = command;
-    const r = await sandbox.exec(box.id, { command: [program, ...rest], timeout_ms: seconds * 1000, max_output_bytes: max }, w.signal);
+    const r = await sandbox.exec(box, { command: [program, ...rest], timeout_ms: seconds * 1000, max_output_bytes: max }, w.signal);
     if (!r.ok) {
       if (r.reason === "aborted") throw new Aborted();
       if (r.reason !== "stopped") throw new Error(`the container of the verification refused a command: ${r.reason}`);
-      box.usable = false;
       return undefined;
     }
-    const ended = await sandbox.endProcesses(box.id);
+    const ended = await sandbox.endProcesses(box);
     if (!ended.ok && ended.reason !== "stopped") throw new Error(`the processes of the verification did not end: ${ended.reason}`);
-    if (!ended.ok || r.result.end === "container-lost") box.usable = false;
     return r.result;
   }
 }
@@ -353,7 +350,7 @@ function stopIfAborted(signal: AbortSignal): void {
 const durationOf = (r: ExecResult | undefined) => Math.max(0, Math.round(r?.duration_ms ?? 0));
 
 function notTested(side: Side, note: string, command: readonly string[] = []): SideResult {
-  return { test: { end: "other-error", note, red: [], green: new Set() }, output: Buffer.alloc(0), record: { side, command, end: "not-started", test_end: "other-error", duration_ms: 0, truncated: false, note } };
+  return { test: { end: "other-error", note, red: [], green: new Set(), skipped: [] }, output: Buffer.alloc(0), record: { side, command, end: "not-started", test_end: "other-error", duration_ms: 0, truncated: false, note } };
 }
 const refused = (s: SideResult, note: string): SideResult => ({ ...s, test: { ...s.test, end: "other-error", note }, record: { ...s.record, test_end: "other-error", note } });
 

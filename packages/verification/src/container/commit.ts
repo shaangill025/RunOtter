@@ -36,6 +36,8 @@ export function runCheckErrors(checks: ChecksFile, task: Task): string[] {
   const scripts = [...checks.verify, ...checks.modules.flatMap((m) => m.verify)];
   for (const id of [...checks.setup.map((s) => `setup-${s.id}`), ...scripts.map((s) => `verify-${s.id}`)])
     if (!zId.safeParse(id).success) errors.push(`the ID ${id} is too long for a result of a run`);
+  // The container gets no content of an excluded file, and an empty script of a shell ends with code 0.
+  for (const s of scripts) if (maskOf(`${VERIFY_FOLDER}/${s.script}`) !== undefined) errors.push(`the verify script ${s.script} has a name whose content a container never gets`);
   for (const [n, { proof }] of task.criteria.entries()) {
     if (proof.type === "verify" && !scripts.some((s) => s.id === proof.script)) errors.push(`the criterion ${n} names the verify script ${proof.script}, which ${CHECKS_PATH} does not contain`);
     // A task names only the file of the test, so with two commands the harness would have to guess.

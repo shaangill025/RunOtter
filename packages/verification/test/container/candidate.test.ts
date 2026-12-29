@@ -3,7 +3,7 @@ import { POLICY, RunDriver, TASK, commit, hash, makePlan } from "@harness/contra
 import { afterAll, describe, expect, it } from "vitest";
 import { completionOf, readRunChecks, runCheckErrors } from "@harness/verification/container";
 import { PrivateGit } from "@harness/verification";
-import { shorten } from "../../src/container/repair.ts";
+import { quote, shorten } from "../../src/container/text.ts";
 import type { Files } from "../../testing/index.ts";
 import { SOURCE, Sample, TEST, criterion, removeCommits } from "./sample.ts";
 

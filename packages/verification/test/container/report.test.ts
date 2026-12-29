@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import type { TestEnd } from "@harness/contracts";
 import { describe, expect, it } from "vitest";
 import { readVitestReport } from "../../src/container/report.ts";
+import { quote } from "../../src/container/text.ts";
 import { RED, reportOf } from "./sample.ts";
 
 /** Made with vitest 5.1.2. Only the paths and the stack traces are different. */
 const REAL = readFileSync(new URL("fixtures/vitest-5.1.2.json", import.meta.url), "utf8");
 const FILE = "/workspace/tests/a.spec.ts";
-const read = (text: string | Uint8Array, code = 0, file = FILE) => readVitestReport(typeof text === "string" ? Buffer.from(text) : text, code, file);
+const read = (text: string | Uint8Array, code = 0, file = FILE) => readVitestReport(typeof text === "string" ? Buffer.from(text) : text, code, file, quote);
 const real = (name: string, code: number) => read(REAL, code, `/workspace/tests/${name}.spec.ts`);
 
 describe("the reader of a report of vitest", () => {

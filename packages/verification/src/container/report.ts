@@ -10,10 +10,12 @@ export interface TestResult {
   readonly red: readonly string[];
   /** The tests that passed. A name that two tests have is here only if both passed. */
   readonly green: ReadonlySet<string>;
+  /** The tests with no result, for example `skip` and `todo`. */
+  readonly skipped: readonly string[];
 }
 
 const START = '{"numTotalTestSuites":';
-const nothing = (end: TestEnd, note: string): TestResult => ({ end, note, red: [], green: new Set() });
+const nothing = (end: TestEnd, note: string): TestResult => ({ end, note, red: [], green: new Set(), skipped: [] });
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const list = (v: unknown): readonly Record<string, unknown>[] | undefined => (Array.isArray(v) && v.every(isObject) ? v : undefined);
 
@@ -54,9 +56,9 @@ const ASSERTION = /^AssertionError(?: \[ERR_ASSERTION\])?(?::|\n|$)/;
 
 /**
  * Reads the output of one test file in the format `vitest-json` (measured with vitest 5.1.2). `file` is the full path in
- * the container. `exit_code` comes from outside. Each form that is not known gives no proof.
+ * the container. `exitCode` comes from outside. `quote` makes each text of the commit safe for a note. Each form that is not known gives no proof.
  */
-export function readVitestReport(stdout: Uint8Array, exitCode: number, file: string): TestResult {
+export function readVitestReport(stdout: Uint8Array, exitCode: number, file: string, quote: (text: string, max?: number) => string): TestResult {
   const report = findReport(Buffer.from(stdout).toString("utf8"));
   if (typeof report === "string") return nothing("other-error", report);
   const files = list(report["testResults"])?.filter((f) => f["name"] === file);
@@ -65,24 +67,26 @@ export function readVitestReport(stdout: Uint8Array, exitCode: number, file: str
   const tests = list(own["assertionResults"]);
   if (tests === undefined || !tests.every((t) => typeof t["fullName"] === "string" && typeof t["status"] === "string")) return nothing("other-error", "the report has a form that is not known");
   const message = typeof own["message"] === "string" ? own["message"] : "";
-  if (tests.length === 0) return nothing(endOfLoad(message), `no test operated: ${message.slice(0, 1000)}`);
+  if (tests.length === 0) return nothing(endOfLoad(message), `no test operated: ${quote(message, 1000)}`);
 
   const name = (t: Record<string, unknown>) => String(t["fullName"]);
+  const names = (all: readonly string[]) => all.slice(0, 20).map((n) => quote(n)).join(", ");
   const failed = tests.filter((t) => t["status"] === "failed");
   const notGreen = new Set(tests.filter((t) => t["status"] !== "passed").map(name));
+  const skipped = tests.filter((t) => t["status"] !== "passed" && t["status"] !== "failed").map(name);
   const green = new Set(tests.map(name).filter((n) => !notGreen.has(n)));
   // A second error of the same test, for example of a type, can be the true cause.
   const isRed = ({ failureMessages: m }: Record<string, unknown>) => Array.isArray(m) && m.length > 0 && m.every((x) => typeof x === "string" && ASSERTION.test(x));
   const red = failed.filter(isRed).map(name);
-  const other = (note: string): TestResult => ({ end: "other-error", note, red: [], green });
+  const other = (note: string): TestResult => ({ end: "other-error", note, red: [], green, skipped });
   if (failed.length > 0) {
     if (exitCode === 0) return other("the report shows a failed test, but the command ended with code 0");
-    if (red.length === 0) return other(`no test failed because of an assertion (AssertionError): ${failed.map(name).slice(0, 20).join(", ")}`);
-    return { end: "assertion-failed", note: `these tests failed because of an assertion: ${red.slice(0, 20).join(", ")}`, red, green };
+    if (red.length === 0) return other(`no test failed because of an assertion (AssertionError): ${names(failed.map(name))}`);
+    return { end: "assertion-failed", note: `these tests failed because of an assertion: ${names(red)}`, red, green, skipped };
   }
-  if (own["status"] !== "passed" || exitCode !== 0) return other(`no test failed, but the file or the command did (code ${exitCode}): ${message.slice(0, 1000)}`);
+  if (own["status"] !== "passed" || exitCode !== 0) return other(`no test failed, but the file or the command did (code ${exitCode}): ${quote(message, 1000)}`);
   if (green.size === 0) return other("each test was left out");
-  return { end: "passed", red, green };
+  return { end: "passed", red, green, skipped };
 }
 
 /** Why a file has no test. The text is only for the message: each of these ends gives no proof. */
