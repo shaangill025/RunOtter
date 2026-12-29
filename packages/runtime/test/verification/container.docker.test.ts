@@ -6,7 +6,7 @@ import { GitReader } from "@harness/verification";
 import { ContainerVerification } from "@harness/verification/container";
 import { type Files, SampleRepo, tempFolder } from "@harness/verification/testing";
 import { describe, expect, it } from "vitest";
-import { type Installation, installation, never } from "../sandbox/docker.ts";
+import { type Installation, forSuite, installation, never } from "../sandbox/docker.ts";
 
 // These tests are here and not in `verification`, because that package must not know the Docker driver.
 const LONG = { timeout: 240_000 };
@@ -96,7 +96,7 @@ describe("the verification with real containers has the rules of the port (VER-1
   it.each(verificationSuite.cases.map((c) => [c.name, c] as const))("%s", LONG, (_name, c) => use(async (i) => {
     const r = new Repository(i.image, {}, { [TEST]: "old" }), executed: string[] = [];
     let before: (id: string) => void = () => undefined;
-    const sandbox = watch(i.sandbox, (command) => {
+    const sandbox = watch(forSuite(i.sandbox, i.image), (command) => {
       const id = command[1] === "tools/report.mjs" ? "proof-0" : command[2] === "echo types" ? "types" : command[0] === "sh" ? "tests" : undefined;
       if (id === undefined) return;
       before(id);
