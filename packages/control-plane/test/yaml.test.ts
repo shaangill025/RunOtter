@@ -47,6 +47,11 @@ describe("readYaml", () => {
     for (const t of ["a: 1\na: 2", "x: { a: 1, 'a': 2 }", "- a: 1\n  \"a\": 2", "1: a\n'1': b"]) expect(() => read(t), t).toThrow("two times");
     for (const t of ["[a]: 1", "{ a: 1 }: 1", "&x a: 1\n*x : 2"]) expect(() => read(t), t).toThrow(ConfigurationError);
     expect(read("x: { a: 1 }\ny: { a: 1 }")).toEqual({ x: { a: 1 }, y: { a: 1 } });
-    expect(() => read("a: 1\nb: 'x")).toThrow(/ at line 2$/);
+    expect(() => read("a: 1\nb: 'x")).toThrow(/^the file is not correct YAML: [^\n]* at line 2$/);
+  });
+
+  it("POL-3 too many levels are an error of the configuration, also if the schema finds them", () => {
+    expect(() => read("[".repeat(20_000) + "]".repeat(20_000))).toThrow(ConfigurationError);
+    expect(() => readYaml("a: 1", "the file", () => { throw new RangeError("Maximum call stack size exceeded"); })).toThrow("the file is not correct: it has too many levels");
   });
 });
