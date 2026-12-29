@@ -39,6 +39,8 @@ export type ApiRefusal = "token" | "scope" | "role" | "approver-is-requester" | 
 export type ApiResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: ApiRefusal; readonly detail?: string };
 
 export interface DecisionInput {
+  /** The run of the session that asks, from the log. A token of a different run gives `scope` (SEC-2). */
+  readonly run_id: string;
   readonly action: Action;
   readonly policy: PolicySnapshot;
   /** From the log. The agent cannot give it (POL-6). */
@@ -73,7 +75,7 @@ export interface CompileInput {
 /** A call that rejects or gives no answer means deny. The caller makes this decision (POL-10). */
 export interface ControlPlaneClient {
   compilePolicy(token: string, input: CompileInput): Promise<ApiResult<PolicySnapshot>>;
-  /** An action of the agent. The actor and the run come from the agent token. */
+  /** An action of the agent. The actor comes from the agent token, and the run of the token must be `run_id`. */
   decide(agentToken: string, input: DecisionInput): Promise<ApiResult<GateDecision>>;
   /** `git.push` and `pr.open` of the orchestrator, in `checking`. No engine session exists, so an agent token is refused. */
   decidePublication(personToken: string, input: PublicationDecisionInput): Promise<ApiResult<GateDecision>>;
