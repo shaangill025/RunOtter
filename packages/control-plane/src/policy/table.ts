@@ -20,6 +20,7 @@ export interface BaselineCase {
 /** The same data as `READ_EXCLUSION_CASES` of the contracts. Production code cannot import that entry point; a test compares the two. */
 export const BASELINE_CASES: readonly BaselineCase[] = [
   { name: "a source file", resolution: inTree("src/billing/total.ts"), expected: "default-allow" },
+  { name: "the top folder", resolution: inTree("."), expected: "default-allow" },
   { name: "an example environment file", resolution: inTree(".env.example"), expected: "default-allow" },
   { name: "an environment file", resolution: inTree(".env"), expected: "credential" },
   { name: "a local environment file in a module", resolution: inTree("apps/web/.env.local"), expected: "credential" },

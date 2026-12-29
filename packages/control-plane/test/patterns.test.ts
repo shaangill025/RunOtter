@@ -7,7 +7,7 @@ import { canMatch, isPlainTarget } from "../src/policy/patterns.ts";
 import { layer } from "./samples.ts";
 
 const PATHS = ["fs.read", "fs.write", "fs.delete"] as const, BRANCHES = ["git.commit", "git.push", "pr.open"] as const;
-const BAD_PATHS = ["secret/", "./secret/**", "/secret/**", "a//b", "a/./b", "a/../b", "../a", "a\\b", "", "**/"];
+const BAD_PATHS = ["secret/", "./secret/**", "/secret/**", "a//b", "a/./b", "a/../b", "../a", "a\\b", "", "**/", " secret/**", "secret/**\n", "secret /**", "\u00a0secret"];
 const BAD_BRANCHES = [
   "refs/heads/main", "refs/**", "Refs/heads/main", "heads/main", "remotes/origin/main", "tags/v1", "/main", "./main", "main/", "release/", "a//b", "a/./b", "a/../b",
   "main ", " main", "a\\b", "HEAD", "head", "@", "+main", ":main", "HEAD:main", "main^", "*.lock", "a.lock/b", "a/.b", "main.", "[ab]", "ma\u200bin", "",
@@ -42,7 +42,7 @@ describe("patterns of rules", () => {
 
   it("POL-19 the other kinds: a host, a command, and a tool", () => {
     for (const [kind, p] of [["net.fetch", "*.example.com"], ["net.fetch", "Example.com."], ["shell.exec", "rm *"], ["shell.exec", "ls ?"], ["mcp.call", "*"]] as const) expect(() => readLayer(text(kind, "deny", p), "repository", "f"), p).not.toThrow();
-    for (const [kind, p] of [["net.fetch", "https://example.com"], ["shell.exec", ""], ["mcp.call", ""]] as const) expect(() => readLayer(text(kind, "deny", p), "repository", "f"), p).toThrow(ConfigurationError);
+    for (const [kind, p] of [["net.fetch", "https://example.com"], ["shell.exec", ""], ["mcp.call", ""], ["shell.exec", "rm *\n"], ["mcp.call", " deploy"]] as const) expect(() => readLayer(text(kind, "deny", p), "repository", "f"), p).toThrow(ConfigurationError);
   });
 
   it("POL-19 each accepted pattern matches a target that the evaluator accepts, and a refused one matches none", async () => {
@@ -51,7 +51,8 @@ describe("patterns of rules", () => {
     await fc.assert(fc.property(fc.constantFrom(...PATHS, ...BRANCHES), word, word, (kind, pattern, target) => {
       const some = pattern.replaceAll(/[*?]/g, "x");
       if (canMatch(kind, pattern)) return isPlainTarget(kind, some) && matchesRule(kind, pattern, some, "deny");
-      return !(isPlainTarget(kind, target) && matchesRule(kind, pattern, target, "deny"));
+      // A name can have a space at its end, but a rule cannot: it is nearly always a mistake.
+      return target.split("/").some((p) => p !== p.trim()) || !(isPlainTarget(kind, target) && matchesRule(kind, pattern, target, "deny"));
     }), { numRuns: 3000 });
   });
 
@@ -65,6 +66,12 @@ describe("patterns of rules", () => {
     expect(evaluate(push, context([allow({})], [revocation("git.push", "release/*")])).decision).toBe("allow");
     // An allow with no effect stays without effect.
     expect(evaluate(push, context([layer("repository", { actions: { "git.push": { allow: ["refs/heads/main"] } } })])).decision).toBe("deny");
+  });
+
+  it("POL-19 POL-22 the rules for reads apply to the top folder also", () => {
+    const top = makeAction("fs.read", ".", { resolution: { status: "resolved", location: "worktree", path: "." } });
+    const read = (actions: object) => evaluate(top, context([layer("repository", { actions })])).decision;
+    expect([read({}), read({ "fs.read": { deny: ["**"] } }), read({ "fs.read": { ask: ["*"] } }), read({ "fs.read": { deny: ["src/**"] } })]).toEqual(["allow", "deny", "ask", "allow"]);
   });
 
   it("POL-19 a branch with a second meaning is refused for each git action, also with allow for all", () => {
