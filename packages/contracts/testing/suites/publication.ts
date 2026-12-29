@@ -34,26 +34,30 @@ export function makePublicationInput(over: Partial<PublicationInput> = {}): Publ
 }
 
 /**
- * The text of a PR without its code, as GitHub reads it: only this part can make a mention, a link, or HTML. A block of code
- * starts with three or more of ` or ~, and ends with the same sign, the same number or more. If it has no end, all that
- * follows is code. A sign after `\\` starts no code. An inline code span must end in its paragraph, heading, list item, or table row.
+ * The text of a PR without its code, as GitHub reads it: only this part can make a mention, a link, or HTML. It knows a block
+ * of code that starts in the first column, and an inline code span in one line.
+ *
+ * It is strict: for each other form that can end or hide code, all of the text counts as active. These forms are HTML, an
+ * address in `<>`, a fence after a space, a span of more than one line, a span with a `|`, and a sign with no partner. So a
+ * correct PR can fail here, but a mention does not stay hidden. It does not know the extensions of a different Git host.
  */
 export function activeMarkdown(text: string): string {
-  const parts: string[] = [""];
+  const active: string[] = [];
   let fence: string | undefined;
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of text.split(/\r\n?|\n/)) {
     if (fence !== undefined) {
       const end = /^ {0,3}(`+|~+)[ \t]*$/.exec(line)?.[1];
       if (end !== undefined && end.length >= fence.length && end[0] === fence[0]) fence = undefined;
       continue;
     }
-    const start = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line);
+    const start = /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line);
     fence = start?.[1] ?? start?.[2];
-    if (fence !== undefined || /^\s*$/.test(line)) parts.push("");
-    else if (/^\s*(?:#{1,6}(?:\s|$)|[-*+](?:\s|$)|\d+[.)]\s|[>|])/.test(line)) parts.push(line, "");
-    else parts.push(`${parts.pop() ?? ""}\n${line}`);
+    if (fence !== undefined) continue;
+    const rest = line.replace(/(?<![`\\])(`+)(?!`)[^|]*?(?<!`)\1(?!`)/g, "");
+    if (/[`<]|~~~/.test(rest)) return text;
+    active.push(rest);
   }
-  return parts.map((p) => p.replace(/(?<![`\\])(`+)(?!`)[^]*?(?<!`)\1(?!`)/g, "")).join("\n");
+  return active.join("\n");
 }
 
 async function published(s: PublicationSubject, over: Partial<PublicationInput> = {}) {
