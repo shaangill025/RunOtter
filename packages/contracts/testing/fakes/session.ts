@@ -1,6 +1,6 @@
 import {
   type ArchiveEntry, type OpenSession, type PathResolution, type SessionEnvironment, type SessionInput, type SessionQuestion,
-  type ToolPort, type ToolRefusal, SANDBOX_WORKSPACE, effectiveNetwork, exclusionOf, isProtectedPath,
+  type ToolPort, type ToolRefusal, ROOT_FOLDER, SANDBOX_WORKSPACE, effectiveNetwork, exclusionOf, isProtectedPath,
 } from "../../src/index.ts";
 import { archiveOf, file, fromText } from "../archive.ts";
 import type { SessionSubject } from "../suites/session.ts";
@@ -23,7 +23,7 @@ export class FakeTools implements ToolPort {
   #refusal(call: string, path: string, write: boolean): ReturnType<typeof refuse> | undefined {
     this.calls.push(`${call} ${path}`);
     if (this.stopped) return refuse("stopped");
-    if (linkInPath(this.files, path) !== undefined) return refuse("changed-path");
+    if (linkInPath(this.files, path) !== undefined || (write && path === ROOT_FOLDER)) return refuse("changed-path");
     return write && !this.#writable(path) ? refuse("read-only") : undefined;
   }
 
@@ -31,10 +31,19 @@ export class FakeTools implements ToolPort {
     const no = this.#refusal("read", path, false);
     if (no) return Promise.resolve(no);
     const f = this.files.get(path);
+    const names = f === undefined ? this.#names(path) : [];
+    if (names.length > 0) return Promise.resolve({ ok: true, text: names.slice(first_line - 1).slice(0, max_lines).join("\n"), truncated: names.length - first_line + 1 > max_lines });
     if (f?.type !== "file") return Promise.resolve(refuse("not-found"));
     if (f.content.includes(0)) return Promise.resolve(refuse("not-text"));
     const lines = fromText(f.content).split("\n").slice(first_line - 1);
     return Promise.resolve({ ok: true, text: lines.slice(0, max_lines).join("\n"), truncated: lines.length > max_lines });
+  }
+
+  /** The names in a folder. A folder has a `/` at the end. */
+  #names(folder: string): string[] {
+    const start = folder === ROOT_FOLDER ? "" : `${folder}/`;
+    const below = [...this.files.keys()].filter((p) => p.startsWith(start)).map((p) => p.slice(start.length));
+    return [...new Set(below.map((p) => (p.includes("/") ? `${p.slice(0, p.indexOf("/"))}/` : p)))].sort();
   }
 
   write({ path, content }: Parameters<ToolPort["write"]>[0]): ReturnType<ToolPort["write"]> {
@@ -153,7 +162,7 @@ export class FakeSessionEnvironment implements SessionEnvironment {
 /** Follows links in memory, one part of the path after the other, as a file system does: `link/..` is the parent of the target. */
 function resolveIn(files: ReadonlyMap<string, ArchiveEntry>, asked: string): PathResolution {
   const outside: PathResolution = { status: "resolved", location: "outside" };
-  const rest = (asked.startsWith(`${SANDBOX_WORKSPACE}/`) ? asked.slice(SANDBOX_WORKSPACE.length + 1) : asked).split("/");
+  const rest = (`${asked}/`.startsWith(`${SANDBOX_WORKSPACE}/`) ? asked.slice(SANDBOX_WORKSPACE.length + 1) : asked).split("/");
   if (rest.length > 1 && rest[0] === "") return outside;
   const at: string[] = [];
   let links = 0;
@@ -169,7 +178,7 @@ function resolveIn(files: ReadonlyMap<string, ArchiveEntry>, asked: string): Pat
     else if (++links > 10) return { status: "unresolved", reason: "loop" };
     else rest.unshift(...entry.target.split("/"));
   }
-  return at.length === 0 ? { status: "unresolved", reason: "error" } : { status: "resolved", location: "worktree", path: at.join("/") };
+  return { status: "resolved", location: "worktree", path: at.join("/") || ROOT_FOLDER };
 }
 
 export function makeFakeSession(): SessionSubject {

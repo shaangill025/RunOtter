@@ -15,6 +15,7 @@ export type CommandResultText = { readonly ok: true; readonly end: CommandEnd; r
  * real path that the gate examined (`OpenSession.resolve`). A tool refuses a link in it.
  */
 export interface ToolPort {
+  /** The lines of a file, or the names in a folder. Only this tool accepts `ROOT_FOLDER`. */
   read(input: { path: string; first_line?: number; max_lines?: number }, signal: AbortSignal): Promise<ToolResult>;
   /** Writes a new file and then renames it. */
   write(input: { path: string; content: string }, signal: AbortSignal): Promise<ToolResult>;
