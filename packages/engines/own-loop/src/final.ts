@@ -1,5 +1,5 @@
 // @req CTX-3
-import { MAX_EXPLANATION, type Phase, zPlan } from "@harness/contracts";
+import { type Phase, zPlan } from "@harness/contracts";
 import { type Fields, isFields } from "./formats/data.ts";
 
 export type Final =
@@ -34,8 +34,8 @@ export function readFinal(phase: Phase, answer: string): Final {
     return { type: "incorrect", errors: "a question has the fields text (a text) and blocking (true or false)" };
   }
   if (phase !== "planning") {
-    if (text === "") return { type: "incorrect", errors: "the answer has no text" };
-    return text.length > MAX_EXPLANATION ? { type: "incorrect", errors: `the explanation has more than ${MAX_EXPLANATION} characters` } : { type: "message", text };
+    // The runtime cuts a text above `MAX_EXPLANATION`.
+    return text === "" ? { type: "incorrect", errors: "the answer has no text" } : { type: "message", text };
   }
   if (o === undefined) return { type: "incorrect", errors: "the answer is not one JSON object" };
   const r = zPlanDraft.safeParse(o);
