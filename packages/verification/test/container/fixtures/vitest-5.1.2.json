@@ -1,0 +1,358 @@
+{"numTotalTestSuites": 11,
+ "numPassedTestSuites": 3,
+ "numFailedTestSuites": 8,
+ "numPendingTestSuites": 0,
+ "numTotalTests": 19,
+ "numPassedTests": 4,
+ "numFailedTests": 12,
+ "numPendingTests": 2,
+ "numTodoTests": 1,
+ "snapshot": {
+  "added": 0,
+  "failure": false,
+  "filesAdded": 0,
+  "filesRemoved": 0,
+  "filesRemovedList": [],
+  "filesUnmatched": 1,
+  "filesUpdated": 0,
+  "matched": 0,
+  "total": 1,
+  "unchecked": 0,
+  "uncheckedKeysByFile": [],
+  "unmatched": 1,
+  "updated": 0,
+  "didUpdate": false
+ },
+ "startTime": 1798505200008,
+ "success": false,
+ "testResults": [
+  {
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "fullName": "a",
+     "status": "failed",
+     "title": "a",
+     "duration": 1,
+     "failureMessages": [
+      "AssertionError: expected 1 to be 2 // Object.is equality"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "n",
+     "status": "failed",
+     "title": "n",
+     "duration": 1,
+     "failureMessages": [
+      "AssertionError [ERR_ASSERTION]: 1 == 2"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "t",
+     "status": "failed",
+     "title": "t",
+     "duration": 1,
+     "failureMessages": [
+      "TypeError: Cannot read properties of undefined (reading 'x')"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "snap",
+     "status": "failed",
+     "title": "snap",
+     "duration": 1,
+     "failureMessages": [
+      "Error: Snapshot `snap 1` mismatched"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "rej",
+     "status": "failed",
+     "title": "rej",
+     "duration": 1,
+     "failureMessages": [
+      "Error: promise resolved \"1\" instead of rejecting"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "throws",
+     "status": "failed",
+     "title": "throws",
+     "duration": 1,
+     "failureMessages": [
+      "AssertionError: expected [Function] to throw an error"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "time",
+     "status": "failed",
+     "title": "time",
+     "duration": 1,
+     "failureMessages": [
+      "TestTimeoutError: Test timed out in 50ms.\nIf this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\"."
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "fake",
+     "status": "failed",
+     "title": "fake",
+     "duration": 1,
+     "failureMessages": [
+      "Error: AssertionError: no"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "exp",
+     "status": "failed",
+     "title": "exp",
+     "duration": 1,
+     "failureMessages": [
+      "Error: expected number of assertions to be 1, but got 0"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "fail",
+     "status": "failed",
+     "title": "fail",
+     "duration": 1,
+     "failureMessages": [
+      "AssertionError: x"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "poll",
+     "status": "failed",
+     "title": "poll",
+     "duration": 1,
+     "failureMessages": [
+      "Error: expected 1 to be 2 // Object.is equality"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "soft",
+     "status": "failed",
+     "title": "soft",
+     "duration": 1,
+     "failureMessages": [
+      "AssertionError: expected 1 to be 2 // Object.is equality",
+      "TypeError: Cannot read properties of undefined (reading 'x')"
+     ],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    }
+   ],
+   "startTime": 1798505200445,
+   "endTime": 1798505200585.5784,
+   "status": "failed",
+   "message": "",
+   "name": "/workspace/tests/assert.spec.ts"
+  },
+  {
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "fullName": "a",
+     "status": "skipped",
+     "title": "a",
+     "failureMessages": [],
+     "meta": {},
+     "tags": [],
+     "benchmarks": [],
+     "duration": 1
+    }
+   ],
+   "startTime": 1798505200008,
+   "endTime": 1798505200008,
+   "status": "failed",
+   "message": "expected 1 to be 2 // Object.is equality",
+   "name": "/workspace/tests/before.spec.ts"
+  },
+  {
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "fullName": "a",
+     "status": "passed",
+     "title": "a",
+     "duration": 1,
+     "failureMessages": [],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    }
+   ],
+   "startTime": 1798505201026,
+   "endTime": 1798505201027.5593,
+   "status": "passed",
+   "message": "",
+   "name": "/workspace/tests/direct.spec.ts"
+  },
+  {
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "fullName": "a",
+     "status": "passed",
+     "title": "a",
+     "duration": 1,
+     "failureMessages": [],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    }
+   ],
+   "startTime": 1798505200519,
+   "endTime": 1798505200521.1755,
+   "status": "failed",
+   "message": "hook",
+   "name": "/workspace/tests/hook.spec.ts"
+  },
+  {
+   "assertionResults": [],
+   "startTime": 1798505200008,
+   "endTime": 1798505200008,
+   "status": "failed",
+   "message": "Cannot find module './absent.ts' imported from /workspace/tests/import.spec.ts",
+   "name": "/workspace/tests/import.spec.ts"
+  },
+  {
+   "assertionResults": [],
+   "startTime": 1798505200008,
+   "endTime": 1798505200008,
+   "status": "failed",
+   "message": "Cannot find package 'no-package-x' imported from /workspace/tests/importpkg.spec.ts",
+   "name": "/workspace/tests/importpkg.spec.ts"
+  },
+  {
+   "assertionResults": [],
+   "startTime": 1798505200008,
+   "endTime": 1798505200008,
+   "status": "failed",
+   "message": "No test suite found in file /workspace/tests/none.spec.ts",
+   "name": "/workspace/tests/none.spec.ts"
+  },
+  {
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "fullName": "a",
+     "status": "passed",
+     "title": "a",
+     "duration": 1,
+     "failureMessages": [],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "s",
+     "status": "skipped",
+     "title": "s",
+     "failureMessages": [],
+     "meta": {},
+     "tags": [],
+     "benchmarks": [],
+     "duration": 1
+    },
+    {
+     "ancestorTitles": [],
+     "fullName": "t",
+     "status": "todo",
+     "title": "t",
+     "failureMessages": [],
+     "meta": {},
+     "tags": [],
+     "benchmarks": [],
+     "duration": 1
+    }
+   ],
+   "startTime": 1798505200446,
+   "endTime": 1798505200451.0898,
+   "status": "passed",
+   "message": "",
+   "name": "/workspace/tests/pass.spec.ts"
+  },
+  {
+   "assertionResults": [],
+   "startTime": 1798505200008,
+   "endTime": 1798505200008,
+   "status": "failed",
+   "message": "Transform failed with 1 error:\n\n[PARSE_ERROR] Expected `}` but found `EOF`\n   ╭─[ packages/verification/test/container/tmpv/syntax.spec.ts:1:47 ]\n   │\n 1 │ import { it } from \"vitest\"; it(\"a\", () => {\n   │                                            ┬  │ \n   │                                            ╰──── Opened here\n   │                                               │ \n   │                                               ╰─ `}` expected\n───╯\n",
+   "name": "/workspace/tests/syntax.spec.ts"
+  },
+  {
+   "assertionResults": [],
+   "startTime": 1798505200008,
+   "endTime": 1798505200008,
+   "status": "failed",
+   "message": "top",
+   "name": "/workspace/tests/top.spec.ts"
+  },
+  {
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "fullName": "a",
+     "status": "passed",
+     "title": "a",
+     "duration": 1,
+     "failureMessages": [],
+     "meta": {},
+     "tags": [],
+     "benchmarks": []
+    }
+   ],
+   "startTime": 1798505200519,
+   "endTime": 1798505200542.987,
+   "status": "passed",
+   "message": "",
+   "name": "/workspace/tests/unhandled.spec.ts"
+  }
+ ]
+}
