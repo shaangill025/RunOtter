@@ -5,6 +5,7 @@ import {
 } from "@harness/contracts";
 import { ConfigurationError } from "../errors.ts";
 import { readYaml } from "../yaml.ts";
+import { examinePatterns } from "./patterns.ts";
 
 export interface ScopedLayer {
   readonly scope: PolicyScope;
@@ -21,6 +22,7 @@ export function readLayer(text: string, scope: PolicyScope, where: string): Scop
 function examineFields({ scope, policy }: ScopedLayer, where: string): void {
   const forbidden = forbiddenFields(scope, policy);
   if (forbidden.length > 0) throw new ConfigurationError(`${where} is not correct: only the organization can set ${forbidden.join(", ")}`);
+  examinePatterns(policy, where);
 }
 
 type Fields<K extends "budgets" | "waits" | "sandbox"> = NonNullable<PolicyLayer[K]>;

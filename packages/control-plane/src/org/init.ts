@@ -1,11 +1,11 @@
 // @req ORG-7
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type Organization, type PolicyLayer, ROLES, organizationFormat, policyFormat, zId, zImage } from "@harness/contracts";
 import { stringify } from "yaml";
 import { ConfigurationError } from "../errors.ts";
 import { createSigningKey, findSigningKey, keyFile } from "../identity/key.ts";
 import { readLayer } from "../policy/compile.ts";
-import { createFile, ensureFolder, examineFolder, examineHome, readProtected } from "./files.ts";
+import { createFile, ensureFolder, examineFolder, examineHome, readProtected, removeOldParts } from "./files.ts";
 import { readOrganization, readOrganizationLayers } from "./organization.ts";
 
 const DAY = 86_400_000;
@@ -47,6 +47,7 @@ export function initOrganization(r: InitRequest): InitResult {
   }
   ensureFolder(home, "own");
   ensureFolder(folder, "own");
+  for (const f of [home, folder, dirname(keyFile(home))]) if (examineFolder(f, "own")) removeOldParts(f);
   const made: [string, boolean][] = [
     [keyFile(home), createSigningKey(home)],
     [policyFile, createFile(policyFile, organizationPolicy(r.image))],

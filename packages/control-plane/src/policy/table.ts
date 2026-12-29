@@ -1,7 +1,7 @@
 // @req POL-11, POL-22
 import { posix } from "node:path";
 import {
-  type Action, type ActionKind, type GateDecision, type PathResolution, type PolicyTests, type ReadExclusionKind,
+  ACTION_KINDS, type Action, type ActionKind, type GateDecision, type PathResolution, type PolicyTests, type ReadExclusionKind,
   actionDigest, baseClass, compileNetwork, exclusionRuleId, policyTestsFormat, zRepoPath,
 } from "@harness/contracts";
 import { readYaml } from "../yaml.ts";
@@ -87,5 +87,8 @@ export function runPolicyTests(layers: readonly ScopedLayer[], tests: PolicyTest
   const named = new Set(layers.flatMap((l) => l.policy.actions?.["net.fetch"]?.allow ?? []));
   const warnings = [...named].filter((h) => !open.includes(h.toLowerCase().replace(/\.+$/, "")))
     .map((h) => `the rule net.fetch allow ${h} does not open the network: the host is not in the result of network.hosts`);
-  return { baseline, cases, warnings };
+  // A branch can have this name, so the rule is valid. Usually it is the name that git gives to the branch of a remote.
+  const remote = ACTION_KINDS.filter((k) => k.startsWith("git.") || k === "pr.open").flatMap((k) =>
+    layers.flatMap((l) => (["deny", "ask", "allow"] as const).flatMap((e) => (l.policy.actions?.[k]?.[e] ?? []).filter((p) => /^(?:origin|upstream)\//.test(p)).map((p) => `the rule ${k} ${e} ${p} matches only a branch with this full name. For the branch of a remote, write the name without ${p.split("/")[0] ?? ""}/`))));
+  return { baseline, cases, warnings: [...warnings, ...remote] };
 }

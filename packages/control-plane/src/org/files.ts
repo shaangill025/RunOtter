@@ -1,6 +1,6 @@
 // @req ORG-7, SEC-1
 import { randomUUID } from "node:crypto";
-import { type Stats, closeSync, constants, existsSync, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { ConfigurationError } from "../errors.ts";
 import { MAX_FILE_BYTES } from "../yaml.ts";
@@ -11,8 +11,8 @@ export type Protection = "secret" | "own";
 const hasCode = (e: unknown, ...codes: string[]) => e instanceof Error && "code" in e && codes.includes(String(e.code));
 
 /** Windows has no owner number and no such mode. It is not verified there. */
-function assertProtected(what: string, s: Stats, protection: Protection): void {
-  if (process.getuid !== undefined && s.uid !== process.getuid()) throw new ConfigurationError(`${what} belongs to a different user`);
+export function assertProtected(what: string, s: { readonly uid: number; readonly mode: number }, protection: Protection, user = process.getuid?.()): void {
+  if (user !== undefined && s.uid !== user) throw new ConfigurationError(`${what} belongs to a different user`);
   if (protection === "secret" && (s.mode & 0o077) !== 0) throw new ConfigurationError(`other users have a permission for ${what}. Remove it with chmod go-rwx`);
   if ((s.mode & 0o022) !== 0) throw new ConfigurationError(`other users can change ${what}. Remove this permission with chmod go-w`);
 }
@@ -56,6 +56,22 @@ export function ensureFolder(folder: string, protection: Protection): void {
   if (!examineFolder(folder, protection)) throw new ConfigurationError(`${folder} was removed`);
 }
 
+const PART = /^\.part-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const OLD_MS = 3_600_000;
+
+/**
+ * Removes the incomplete files of a process that stopped more than one hour ago. A file of a process that operates now is newer.
+ * If a computer sleeps for an hour during the command, that command gives an error and makes no file.
+ */
+export function removeOldParts(folder: string): void {
+  for (const name of readdirSync(folder)) {
+    const file = join(folder, name);
+    if (!PART.test(name)) continue;
+    const s = lstatSync(file, { throwIfNoEntry: false });
+    if (s?.isFile() === true && Date.now() - s.mtimeMs > OLD_MS) rmSync(file, { force: true });
+  }
+}
+
 /**
  * Gives a complete file its name in one step, and never replaces a file. `false`: a file, a folder, or a link with this name
  * exists. Thus a second process sees the full file or no file.
@@ -67,7 +83,8 @@ export function createFile(file: string, text: string): boolean {
     try {
       // The mode of `open` can lose bits because of the umask.
       fchmodSync(handle, 0o600);
-      writeSync(handle, text);
+      // It writes all bytes, or gives an error. `writeSync` can write only a part.
+      writeFileSync(handle, text);
       fsyncSync(handle);
     } finally {
       closeSync(handle);

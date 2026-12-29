@@ -1,8 +1,9 @@
 // @req POL-1, POL-6, POL-17, POL-19, POL-22
 import {
   type Action, type ActionClass, type ActionKind, type DecisionValue, type GateDecision, type Phase, type PolicySnapshot, type Revocation,
-  defaultDecision, exclusionOf, exclusionRuleId, isAtLeast, isHostName, isProtectedPath, matchesRule,
+  defaultDecision, exclusionOf, exclusionRuleId, isAtLeast, isProtectedPath,
 } from "@harness/contracts";
+import { applies, isPlainTarget } from "./patterns.ts";
 
 /** The context of a decision. Each value comes from the log or from the runtime, never from the agent (POL-6). */
 export interface EvaluationContext {
@@ -24,34 +25,11 @@ function classOf(action: Action, layers: EvaluationContext["layers"]): ActionCla
   return strict;
 }
 
-/**
- * True for a full host name. `https://evil.com` ends with `.com`, but it is not equal to `evil.com`,
- * so a target with a different form could go around a deny rule.
- */
-const isPlainHost = (target: string) => isHostName(target.toLowerCase().replace(/\.$/, ""));
-
-/** True for the short name of a branch. git reads `refs/heads/main` and `HEAD:main` as `main`, but a rule for `main` does not match them. */
-const isPlainBranch = (target: string) =>
-  !/^(?:refs|heads|tags|remotes)\/|^(?:HEAD|@)$/i.test(target) && !/^[-+/.]|[\s:~^?*[\\\p{Cc}\p{Cf}]|\.\.|@\{|\/\/|[/.]$|\.lock$/u.test(target);
-
 /** The text that the rules examine, or undefined if the target has no clear meaning. Then no rule can permit the action. */
 function targetOf({ kind, target, resolution }: Action): string | undefined {
-  switch (kind) {
-    case "fs.read":
-    case "fs.write":
-    case "fs.delete":
-      // The path that the agent asked for shows nothing: a link can point to a different place.
-      return resolution?.status === "resolved" && resolution.location === "worktree" ? resolution.path : undefined;
-    case "net.fetch":
-      return isPlainHost(target) ? target : undefined;
-    case "git.push":
-    case "pr.open":
-      return isPlainBranch(target) ? target : undefined;
-    case "git.commit":
-    case "shell.exec":
-    case "mcp.call":
-      return target;
-  }
+  if (kind !== "fs.read" && kind !== "fs.write" && kind !== "fs.delete") return isPlainTarget(kind, target) ? target : undefined;
+  // The path that the agent asked for shows nothing: a link can point to a different place.
+  return resolution?.status === "resolved" && resolution.location === "worktree" ? resolution.path : undefined;
 }
 
 function baseline({ kind, resolution }: Action, secretFound: boolean): string | undefined {
@@ -67,7 +45,7 @@ function baseline({ kind, resolution }: Action, secretFound: boolean): string | 
 
 function revoked(kind: ActionKind, target: string, c: EvaluationContext): string | undefined {
   return c.revocations.find(({ effect: e }) =>
-    e.type === "remove-engine" ? e.engine === c.engine : e.type === "deny" && e.action === kind && e.patterns.some((p) => matchesRule(kind, p, target, "deny")))?.revocation_id;
+    e.type === "remove-engine" ? e.engine === c.engine : e.type === "deny" && e.action === kind && e.patterns.some((p) => applies(kind, p, target, "deny")))?.revocation_id;
 }
 
 /** The first line of the table in docs/m2/plan-foundation.md that applies. It is a pure function of its input. */
@@ -86,7 +64,7 @@ export function evaluate(action: Action, c: EvaluationContext): GateDecision {
   for (const decision of ["deny", "ask", "allow"] as const satisfies readonly DecisionValue[]) {
     if (decision === "allow" && cls === "destructive") continue;
     for (const { scope, policy } of c.layers) {
-      const pattern = policy.actions?.[kind]?.[decision]?.find((p) => matchesRule(kind, p, target, decision));
+      const pattern = policy.actions?.[kind]?.[decision]?.find((p) => applies(kind, p, target, decision));
       if (pattern !== undefined) return { decision, rule_id: `${scope}.${kind}.${decision}.${pattern}` };
     }
   }

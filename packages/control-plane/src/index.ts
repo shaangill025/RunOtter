@@ -2,6 +2,7 @@ export { ConfigurationError } from "./errors.ts";
 export { type EvaluationContext, evaluate } from "./policy/evaluate.ts";
 export { type ScopedLayer, compile, readLayer } from "./policy/compile.ts";
 export { type CaseOutcome, type TableOutcome, readPolicyTests, runPolicyTests } from "./policy/table.ts";
+export { examineRevocation } from "./policy/patterns.ts";
 export { type ReplayDifference, type RunReplay, replayPolicy } from "./policy/replay.ts";
 export { COMMAND_SECONDS, LocalIdentity, MAX_SECONDS, type PersonTokenRequest, validateToken } from "./identity/issuer.ts";
 export { SigningKey, VerifyingKey, readSigningKey } from "./identity/key.ts";

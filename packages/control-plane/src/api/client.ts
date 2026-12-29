@@ -77,7 +77,7 @@ export class LocalControlPlane implements ControlPlaneClient {
     if (!c.ok) return c;
     // The permissions of an agent end with the ones of the person who started the run (ORG-4).
     const { started_by: person, team_ids } = c.claims;
-    if (!rolesOf(c.org, person).includes("requester") || !team_ids.every((t) => teamsOf(c.org, person).includes(t))) return no("role");
+    if (!rolesOf(c.org, person).includes("requester") || team_ids.length === 0 || !team_ids.every((t) => teamsOf(c.org, person).includes(t))) return no("role");
     const phase = zPhase.safeParse(input.phase);
     if (!phase.success || typeof input.secret_found !== "boolean") return no("invalid", "the phase or the result of the secret scan is not correct");
     return decisionFor(input, { phase: phase.data, secretFound: input.secret_found });
@@ -97,6 +97,8 @@ export class LocalControlPlane implements ControlPlaneClient {
     const c = await this.#claims(token, "person", rule?.scope);
     if (!c.ok) return c;
     if (rule === undefined) return no("invalid", "the command is not known");
+    // An empty requester is different from each person, so the rule of ORG-5 would not apply.
+    if (requester !== undefined && !zId.safeParse(requester).success) return no("invalid", "the requester of the run is not correct");
     const person = currentPerson(c.org, c.claims);
     if (!person.team_ids.includes(team_id)) return no("role");
     const own = requester === person.subject;
@@ -117,6 +119,8 @@ export class LocalControlPlane implements ControlPlaneClient {
     if (!c.ok) return c;
     const lists = [request.scope, request.team_ids, request.roles];
     if (!lists.every((l) => Array.isArray(l))) return no("invalid");
+    // With no team, the end of the membership of the person would have no effect on the token.
+    if (request.team_ids.length === 0) return no("invalid", "an agent token needs a team");
     if (request.scope.some((s) => !(AGENT_SCOPES as readonly string[]).includes(s)) || excessPermissions(c.person, request).length > 0) return no("excess-permissions");
     const r = await this.#parts.identity.issueAgentToken(token, request, Math.floor(this.#parts.now() / 1000));
     if (r.ok) return yes({ token: r.token });
