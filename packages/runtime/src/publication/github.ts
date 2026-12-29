@@ -119,6 +119,8 @@ export class GitHubHost implements GitHostPort {
         if (answer.status === 201) return { ok: true, pr: await this.#require(idOf(record(answer)["number"])) };
         problem = `the status ${answer.status} ${messageOf(answer.data)}`;
         if (answer.status !== 422) break;
+        // A different process can have made the PR, and the list can show it a moment later.
+        await client.pause(attempt * 1000, request);
       } catch (e) {
         // The answer can be lost after the server made the PR. The next look at the list shows it.
         if (!(e instanceof GitHostError) || e.kind === "aborted") throw e;
@@ -127,7 +129,8 @@ export class GitHubHost implements GitHostPort {
     }
     // The last request can have made it.
     const own = this.match(input, await this.pullRequestsOf(branch));
-    if (own !== undefined && own !== "conflict") return { ok: true, pr: await this.#require(own.pr_id) };
+    if (own === "conflict") return { ok: false, reason: "idempotency-conflict" };
+    if (own !== undefined) return { ok: true, pr: await this.#require(own.pr_id) };
     throw new GitHostError("unavailable", `the Git host did not open the PR: ${problem}`);
   }
 

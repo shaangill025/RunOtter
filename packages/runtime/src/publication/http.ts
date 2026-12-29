@@ -76,6 +76,11 @@ export class ApiClient {
     return this.#send("POST", path, JSON.stringify(body), options);
   }
 
+  /** Waits a short time before the caller reads a state again. */
+  pause(ms: number, options: RequestOptions): Promise<void> {
+    return this.#wait(ms, { ...options, longest_wait_ms: ms });
+  }
+
   async #send(method: "GET" | "POST", path: string, body: string | undefined, options: RequestOptions): Promise<Answer> {
     if (!/^[\x21-\x7e]{8,}$/.test(options.token)) throw new GitHostError("unavailable", "the credential of the Git host has a form that is not correct");
     const cached = method === "GET" && options.conditional === true ? this.#cache.get(path) : undefined;
