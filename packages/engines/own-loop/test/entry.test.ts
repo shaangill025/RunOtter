@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-// This test makes the entry points of the package visible to the tools. A stream can replace it.
 it("the entry points of the package load", async () => {
-  expect(await import("@harness/engine-own-loop")).toBeDefined();
+  const entry = await import("@harness/engine-own-loop");
+  expect(Object.keys(entry).sort()).toEqual(["OwnLoop", "PROMPT_HASH", "TOOL_VERSIONS"]);
 });
