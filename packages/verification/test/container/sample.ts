@@ -124,7 +124,7 @@ export class Sample {
   }
   /** The text of all evidence. */
   async allEvidence(): Promise<string> {
-    const all = await Promise.all(this.items.map((i) => this.evidence.read(i.org_id, i.run_id ?? "", i.id)));
+    const all = await Promise.all(this.items.map((i) => this.evidence.read(i.org_id, i.run_id, i.id)));
     return all.map((b) => Buffer.from(b ?? []).toString("utf8")).join("\n---\n");
   }
 }

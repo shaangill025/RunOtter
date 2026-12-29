@@ -64,7 +64,7 @@ class Repository {
     return Object.fromEntries(this.results.map((r) => [r.check_id, r.result]));
   }
   async allEvidence(): Promise<string> {
-    return (await Promise.all(this.items.map(async (i) => Buffer.from((await this.evidence.read(i.org_id, i.run_id ?? "", i.id)) ?? []).toString("utf8")))).join("\n");
+    return (await Promise.all(this.items.map(async (i) => Buffer.from((await this.evidence.read(i.org_id, i.run_id, i.id)) ?? []).toString("utf8")))).join("\n");
   }
 }
 /** No object of the installation can stay after the work. A verification has no volume that must stay. */

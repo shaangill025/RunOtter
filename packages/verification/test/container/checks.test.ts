@@ -114,7 +114,7 @@ describe.concurrent("the record comes from outside the container", () => {
     expect(s.summary).toEqual({ types: "passed", tests: "failed" });
   });
   it("SEC-3 VER-12 hides a secret in the output, the error output, a file and its name, also at the place of the cut", async () => {
-    const own = ["own", "value", "of", "the", "harness", "0123456789"].join("-"), token = `gh${"p_"}${"a1B2".repeat(9)}`;
+    const own = ["own", "value", "of", "the", "harness", "0123456789"].join("-"), token = `ghp_${"a1B2".repeat(9)}`;
     const s = await Sample.make({
       ...withScript((box, folder) => { put(box, `${folder}/${own}.txt`, `${own} ${token}`); }), secrets: () => [own],
     });

@@ -90,7 +90,7 @@ export async function* archiveOfEntries(git: PrivateGit, entries: Entries): Arch
     const [first] = waiting;
     if (waiting.length >= READERS && first !== undefined) {
       yield await first;
-      waiting.shift();
+      void waiting.shift();
     }
   }
   for (const w of waiting) yield await w;

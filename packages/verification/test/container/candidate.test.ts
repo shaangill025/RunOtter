@@ -1,8 +1,7 @@
 import type { Payload, Plan, Task } from "@harness/contracts";
 import { POLICY, RunDriver, TASK, commit, hash, makePlan } from "@harness/contracts/testing";
 import { afterAll, describe, expect, it } from "vitest";
-import { completionOf, runCheckErrors } from "@harness/verification/container";
-import { readRunChecks } from "../../src/container/commit.ts";
+import { completionOf, readRunChecks, runCheckErrors } from "@harness/verification/container";
 import { PrivateGit } from "@harness/verification";
 import { shorten } from "../../src/container/repair.ts";
 import type { Files } from "../../testing/index.ts";
