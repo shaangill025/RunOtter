@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { needsExact } from "../../src/sandbox/docker/meter.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -112,6 +113,20 @@ describe("the archive of a volume (SBX-10, VER-12)", () => {
     const names = await all(readWorkspace((p) => Promise.resolve(parts(p === "tree" ? large : Buffer.concat([many.subarray(0, 512), Buffer.alloc(1024)]), 65_536)), [], [], { ...limits, bytes: 1e9 }));
     expect(names).toHaveLength(100_001);
     expect(performance.now() - start).toBeLessThan(5000);
+  });
+
+  it("SBX-10 an archive that does not have each name is an error", async () => {
+    const b = await tarOf([{ type: "file", path: "tree/a" }, { type: "file", path: "tree/b" }]);
+    const names = (n: number) => all(readWorkspace(() => Promise.resolve(parts(b)), ["b"], [], { ...limits, names: n }));
+    expect(await names(2)).toHaveLength(2);
+    await expect(names(3)).rejects.toThrow("has 2 of 3 names");
+  });
+
+  it("SBX-4 an exact measurement is necessary only if the lost space can be above the limit", () => {
+    const at = (size: number, free: number) => ({ size, free, exact: false });
+    expect([at(0, 1000), at(0, 901), at(0, 900), at(0, 899)].map((now) => needsExact(at(700, 1000), now, 800))).toEqual([false, false, false, true]);
+    // Not for each byte of a different program.
+    expect(needsExact(at(799, 1000), at(0, 950), 800)).toBe(false);
   });
 
   it("POL-22 the content of a masked path is not in the result, and a socket is", async () => {

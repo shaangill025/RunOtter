@@ -2,8 +2,11 @@
 /**
  * The program of the meter. It measures a container that continues to operate, so each question has its own answer:
  *
- * - `size <length> <blocks> <names>`, one second after the last one: the size of the files by their length, the size by
- *   their blocks, and the number of names. A hard link counts for each name, because the archive has its content each time.
+ * - `size <length> <blocks> <names> <free>`, one second after the last one: the size of the files by their length, the
+ *   size by their blocks, the number of names, and then the free space. A hard link counts for each name, because the
+ *   archive has its content each time.
+ * - `exact ...`, the same, immediately after a line on the standard input. The harness sends it when the container is
+ *   frozen. A file or a folder that moves can hide from each other measurement, so the harness does not trust those alone.
  * - `free <bytes>`, four times each second, from a second process: a long measurement of the size does not delay it.
  * - `error: <text>`: the size is not known. Only a name that disappeared during the measurement is no error.
  *
@@ -40,14 +43,24 @@ sub each_name {
   }
 }
 
+sub free_bytes {
+  my $b = "\0" x 256;
+  syscall($statfs, $place, $b) == 0 or fail("the free space: $!");
+  my @s = unpack "q10", $b;
+  return $s[4] * $s[9];
+}
+
+# A path can be longer than the kernel accepts in one call.
+sub enter {
+  for my $part ($_[0] =~ /\G(.{1,4000})(?:\/|\z)/gs) { chdir $part or return 0 }
+  return 1;
+}
+
 my $parent = $$;
 defined(my $child = fork) or fail("fork: $!");
 if ($child == 0) {
   while (getppid() == $parent) {
-    my $b = "\0" x 256;
-    syscall($statfs, $place, $b) == 0 or fail("the free space: $!");
-    my @s = unpack "q10", $b;
-    printf "free %.0f\n", $s[4] * $s[9];
+    printf "free %.0f\n", free_bytes();
     select undef, undef, undef, 0.25;
   }
   exit;
@@ -55,18 +68,21 @@ if ($child == 0) {
 
 my $dev = (stat $place)[0];
 $SIG{ALRM} = sub { fail("no size in $limit seconds" . ($refused ? ", a process cannot be read" : "")) };
-for (my $end = time + $seconds; time < $end; sleep 1) {
+my $kind = "size";
+for (my $end = time + $seconds; time < $end;) {
   alarm $limit;
   my ($length, $blocks, $n) = (0, 0, 0);
   my $add = sub { $length += $_[7]; $blocks += $_[12]; $n++ };
   my @folders = ($place);
   while (defined(my $folder = pop @folders)) {
-    each_name($folder, "a folder", sub {
+    if (!enter($folder)) { gone("a folder"); next }
+    each_name(".", "a folder", sub {
       my @s = lstat $_[0] or return gone("a file");
       $add->(@s);
-      push @folders, $_[0] if S_ISDIR($s[2]);
+      push @folders, "$folder/$_[1]" if S_ISDIR($s[2]);
     });
   }
+  chdir "/" or fail("the first folder: $!");
   my (@files, @memories, %seen);
   each_name("/proc", "the processes", sub {
     return if $_[1] !~ /^\d+$/;
@@ -87,8 +103,14 @@ for (my $end = time + $seconds; time < $end; sleep 1) {
       }
     });
   });
-  printf "size %.0f %.0f %d\n", $length, $blocks * 512, $n;
+  printf "$kind %.0f %.0f %d %.0f\n", $length, $blocks * 512, $n, free_bytes();
   alarm 0;
+  vec(my $input = "", fileno(STDIN), 1) = 1;
+  $kind = "size";
+  if (select($input, undef, undef, 1) > 0) {
+    sysread(STDIN, my $line, 100) or exit;
+    $kind = "exact";
+  }
 }
 `;
 
@@ -97,10 +119,20 @@ const SIZE_SECONDS = 5;
 
 export const meterCommand = (place: string, seconds: number): readonly string[] => ["perl", "-e", PROGRAM, "--", place, String(seconds), String(SIZE_SECONDS)];
 
+export interface Size { readonly size: number; readonly free: number; readonly exact: boolean }
+
 /** `undefined`: the line is not a measurement, so the size is not known. */
-export function readMeterLine(line: string): { readonly free: number } | { readonly size: number } | undefined {
-  const free = /^free (\d+)$/.exec(line), size = /^size (\d+) (\d+) (\d+)$/.exec(line);
+export function readMeterLine(line: string): { readonly free: number } | Size | undefined {
+  const free = /^free (\d+)$/.exec(line), size = /^(?:size|(exact)) (\d+) (\d+) (\d+) (\d+)$/.exec(line);
   if (free !== null) return { free: Number(free[1]) };
   // A file with no content also uses space.
-  return size === null ? undefined : { size: Math.max(Number(size[1]), Number(size[2])) + 512 * Number(size[3]) };
+  return size === null ? undefined : { size: Math.max(Number(size[2]), Number(size[3])) + 512 * Number(size[4]), free: Number(size[5]), exact: size[1] !== undefined };
 }
+
+/**
+ * `exact`: the last exact measurement. After it, the agent cannot have used more than the free space that Docker lost.
+ * If this can be above the limit, only a new exact measurement shows it: a different program can also have used the space.
+ * An eighth of the limit is the smallest step, so that other programs do not cause it all the time.
+ */
+export const needsExact = (exact: Size, now: Size, limit: number): boolean =>
+  exact.free - now.free > limit / 8 && exact.size + exact.free - now.free > limit;

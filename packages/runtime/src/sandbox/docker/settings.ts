@@ -81,11 +81,11 @@ export const MIN_FREE_BYTES = 1024 * MB;
  * uses space. It has a different user than the agent, which can see it and cannot stop it.
  */
 export const meterContainer = (image: string, source: string, labels: Labels, agent: string, seconds: number): object =>
-  ownContainer(image, source, labels, {}, meterCommand(VOLUME_PLACE, seconds), { PidMode: `container:${agent}`, CapAdd: ["DAC_READ_SEARCH", "SYS_PTRACE", "CHECKPOINT_RESTORE"] }, true);
+  ({ ...ownContainer(image, source, labels, {}, meterCommand(VOLUME_PLACE, seconds), { PidMode: `container:${agent}`, CapAdd: ["DAC_READ_SEARCH", "SYS_PTRACE", "CHECKPOINT_RESTORE"] }, true), OpenStdin: true, StdinOnce: true, AttachStdin: true });
 
-/** The names of all sockets, each with a zero at its end. After it, the container is only a way to the files. */
+/** For each name, a zero. For a socket, its path is before it. After it, the container is only a way to the files. */
 export const readerContainer = (image: string, source: string, labels: Labels): object =>
-  ownContainer(image, source, labels, labels, ["find", `${VOLUME_PLACE}/${TREE}`, "-type", "s", "-print0"]);
+  ownContainer(image, source, labels, labels, ["find", `${VOLUME_PLACE}/${TREE}`, "-mindepth", "1", "-type", "s", "-print0", "-o", "-printf", "\\0"]);
 
 function ownContainer(image: string, source: string, labels: Labels, volumeLabels: Labels, command: readonly string[], more: object = {}, read_only = false): object {
   return {
