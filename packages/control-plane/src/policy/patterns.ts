@@ -10,7 +10,7 @@ const isPlainHost = (target: string) => isHostName(target.toLowerCase().replace(
 
 /** True for the short name of a branch. git reads `refs/heads/main` and `HEAD:main` as `main`, but a rule for `main` does not match them. */
 const isPlainBranch = (target: string) =>
-  !/^(?:refs|heads|tags|remotes)\/|^(?:HEAD|@)$/i.test(target) && !/^[-+/.]|[\s:~^?*[\\\p{Cc}\p{Cf}]|\.\.|@\{|\/\/|[/.]$|\.lock$/u.test(target);
+  !/^(?:refs|heads|tags|remotes)\/|^(?:HEAD|@)$/i.test(target) && !/^$|^[-+/.]|[\s:~^?*[\\\p{Cc}\p{Cf}]|\.\.|@\{|\/[/.]|[/.]$|\.lock(?:\/|$)/u.test(target);
 
 /** True if the target has one clear meaning, so the rules can examine it. For a file action, `target` is the resolved path. */
 export function isPlainTarget(kind: ActionKind, target: string): boolean {

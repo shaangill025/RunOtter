@@ -1,11 +1,13 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createPrivateKey } from "node:crypto";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import { type Action, type ApiResult, COMMAND_RULES, type DecisionInput, type Organization, PERSON_COMMANDS, type PersonCommand, TOKEN_SCOPES, type TokenScope, organizationFormat } from "@harness/contracts";
 import { type ControlPlaneSubject, READ_EXCLUSION_CASES, START, SUITE_ORGANIZATION, commit, controlPlaneSuite, makeAction, makePolicy, runSuite } from "@harness/contracts/testing";
-import { openControlPlane } from "../src/index.ts";
-import { FULL, layer, makeHome } from "./samples.ts";
+import { SigningKey, openControlPlane } from "../src/index.ts";
+import { signToken } from "../src/identity/issuer.ts";
+import { FULL, knownKey, layer, makeHome } from "./samples.ts";
 
 interface Subject extends ControlPlaneSubject { readonly home: string }
 function subject(home = makeHome()): Subject {
@@ -42,7 +44,7 @@ describe("the API of the control plane", () => {
     const s = subject(), a = await agent(s);
     const operations: [string, TokenScope, (t: string) => Promise<ApiResult<unknown>>][] = [
       ["compile", "run.start", (t) => s.client.compilePolicy(t, compileInput("schema_version: 2"))],
-      ["issue", "run.start", (t) => s.client.issueAgentToken(t, { agent_id: "a", run_id: "1", team_ids: [], roles: [], scope: [], expires_at: 1 })],
+      ["issue", "run.start", (t) => s.client.issueAgentToken(t, { agent_id: "a", run_id: "1", team_ids: ["core"], roles: [], scope: [], expires_at: 1 })],
       ["publication", "run.publish", (t) => s.client.decidePublication(t, publication(makeAction("git.push", "agent/1")))],
       ...PERSON_COMMANDS.map((command): [string, TokenScope, (t: string) => Promise<ApiResult<unknown>>] => [command, COMMAND_RULES[command].scope, (t) => s.client.authorize(t, { command, team_id: "core", requester: "me" })]),
     ];
@@ -75,6 +77,21 @@ describe("the API of the control plane", () => {
     expect(reason(await s.client.decide(a, input(makeAction("fs.read", "a"))))).toBe("role");
     expect(reason(await s.client.authorize(old, { command: "read", team_id: "core" }))).toBe("role");
     expect(reason(await s.client.authorize(old, { command: "read", team_id: "web" }))).toBe("role");
+  });
+
+  it("SEC-1 ORG-4 an agent token with a correct signature gives no decision without a team or without the scope", async () => {
+    const s = subject();
+    const claims = { kind: "agent", subject: "a", org_id: "my-co", team_ids: ["core"], roles: [], scope: ["gate.decide"], expires_at: Math.floor(s.now() / 1000) + 60, run_id: "0042", started_by: "me" };
+    const decide = async (over: object) => reason(await s.client.decide(signToken(new SigningKey(createPrivateKey(knownKey())), { ...claims, ...over }), input(makeAction("fs.read", "a"))));
+    expect([await decide({}), await decide({ team_ids: [] }), await decide({ scope: [] })]).toEqual(["ok", "role", "scope"]);
+    expect(await s.client.issueAgentToken(s.personToken(), { agent_id: "a", run_id: "1", team_ids: [], roles: [], scope: ["gate.decide"], expires_at: claims.expires_at })).toEqual({ ok: false, reason: "invalid", detail: "an agent token needs a team" });
+  });
+
+  it("ORG-5 a requester that is not a person never gives an approval", async () => {
+    const s = subject();
+    for (const requester of ["", " ", "a b", null, 0, {}, []])
+      for (const who of ["me", "lead"])
+        expect(await s.client.authorize(s.personToken({ subject: who }), { command: "approve", team_id: "core", requester: requester as string }), JSON.stringify(requester)).toEqual({ ok: false, reason: "invalid", detail: "the requester of the run is not correct" });
   });
 
   it("ORG-10 a person with all roles gets deny for a push to main and for a protected path", async () => {
@@ -165,6 +182,22 @@ describe("the API of the control plane", () => {
     }
     writeFileSync(join(teams, "web.yaml"), "schema_version: 2\nsandbox: { image: 'x@sha256:' }");
     await expect(compile()).rejects.toThrow("web.yaml is not correct");
+  });
+
+  it("POL-15 two teams that can have the same policy file are an error", async () => {
+    const s = subject();
+    setOrg(s.home, { teams: [{ id: "core", members: ["me"] }, { id: "Core", members: ["lead"] }] });
+    await expect(s.client.compilePolicy(s.personToken(), compileInput("schema_version: 2"))).rejects.toThrow("can have the same policy file: Core.yaml");
+  });
+
+  it("POL-15 ORG-7 the policy folder must exist, and other users must not be able to change it", async () => {
+    const s = subject(), folder = join(s.home, "policy"), compile = () => s.client.compilePolicy(s.personToken(), compileInput("schema_version: 2"));
+    chmodSync(folder, 0o777);
+    await expect(compile()).rejects.toThrow(/other users can change .*policy\./);
+    chmodSync(folder, 0o700);
+    expect(reason(await compile())).toBe("ok");
+    renameSync(folder, join(s.home, "moved"));
+    await expect(compile()).rejects.toThrow(/policy is absent/);
   });
 
   it("POL-3 POL-7 an incorrect input for the compilation is refused with a reason", async () => {
