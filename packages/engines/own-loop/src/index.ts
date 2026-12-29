@@ -1,2 +1,4 @@
-// Empty until its stream of M2 is approved (docs/m2/plan-shared.md).
-export {};
+export { type LoopModel, type LoopOptions, OwnLoop } from "./loop.ts";
+export type { PlanDraft } from "./final.ts";
+export { PROMPT_HASH } from "./prompt.ts";
+export { TOOL_VERSIONS } from "./tools.ts";
