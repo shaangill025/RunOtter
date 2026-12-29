@@ -75,6 +75,8 @@ export class LocalControlPlane implements ControlPlaneClient {
   async decide(agentToken: string, input: DecisionInput): Promise<ApiResult<GateDecision>> {
     const c = await this.#claims(agentToken, "agent", "gate.decide");
     if (!c.ok) return c;
+    // An agent of one run must not act for a different run (SEC-2).
+    if (c.claims.run_id !== input.run_id) return no("scope");
     // The permissions of an agent end with the ones of the person who started the run (ORG-4).
     const { started_by: person, team_ids } = c.claims;
     if (!rolesOf(c.org, person).includes("requester") || team_ids.length === 0 || !team_ids.every((t) => teamsOf(c.org, person).includes(t))) return no("role");

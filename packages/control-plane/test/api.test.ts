@@ -28,7 +28,7 @@ async function agent(s: Subject, over = {}): Promise<string> {
   return value(await s.client.issueAgentToken(s.personToken(), { agent_id: "agent-me-own-loop", run_id: "0042", team_ids: ["core"], roles: [], scope: ["gate.decide"], expires_at: Math.floor(s.now() / 1000) + 60, ...over })).token;
 }
 const POLICY = makePolicy({ layers: [layer("repository", { actions: { "fs.write": { allow: ["**"] }, "git.push": { allow: ["**"], deny: ["main"] }, "pr.open": { ask: ["main"] } } })] });
-const input = (action: Action, over: Partial<DecisionInput> = {}): DecisionInput => ({ action, policy: POLICY, phase: "running", engine: "own-loop", secret_found: false, revocations: [], ...over });
+const input = (action: Action, over: Partial<DecisionInput> = {}): DecisionInput => ({ run_id: "0042", action, policy: POLICY, phase: "running", engine: "own-loop", secret_found: false, revocations: [], ...over });
 const publication = (action: Action, over = {}) => ({ run_id: "0042", action, candidate_sha: commit("c"), engine: "own-loop", policy: POLICY, revocations: [], ...over });
 const compileInput = (policy_text: string, over = {}) => ({ team_id: "core", repository: "billing", commit: commit("t"), policy_text, ...over });
 
@@ -85,6 +85,15 @@ describe("the API of the control plane", () => {
     const decide = async (over: object) => reason(await s.client.decide(signToken(new SigningKey(createPrivateKey(knownKey())), { ...claims, ...over }), input(makeAction("fs.read", "a"))));
     expect([await decide({}), await decide({ team_ids: [] }), await decide({ scope: [] })]).toEqual(["ok", "role", "scope"]);
     expect(await s.client.issueAgentToken(s.personToken(), { agent_id: "a", run_id: "1", team_ids: [], roles: [], scope: ["gate.decide"], expires_at: claims.expires_at })).toEqual({ ok: false, reason: "invalid", detail: "an agent token needs a team" });
+  });
+
+  it("SEC-2 a token of a different run gives no decision, before each other examination", async () => {
+    const s = subject(), a = await agent(s), read = makeAction("fs.read", "a");
+    for (const run_id of ["0043", "", undefined, null, ["0042"]] as string[])
+      expect(await s.client.decide(a, input(read, { run_id })), JSON.stringify(run_id)).toEqual({ ok: false, reason: "scope" });
+    expect(await s.client.decide(await agent(s, { run_id: "0043" }), input(read))).toEqual({ ok: false, reason: "scope" });
+    setOrg(s.home, { roles: { ...SUITE_ORGANIZATION.roles, me: [] } });
+    expect(reason(await s.client.decide(a, input(read, { run_id: "0043" })))).toBe("scope");
   });
 
   it("ORG-5 a requester that is not a person never gives an approval", async () => {
