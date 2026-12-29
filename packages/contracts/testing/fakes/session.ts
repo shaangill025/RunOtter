@@ -162,6 +162,7 @@ export class FakeSessionEnvironment implements SessionEnvironment {
 /** Follows links in memory, one part of the path after the other, as a file system does: `link/..` is the parent of the target. */
 function resolveIn(files: ReadonlyMap<string, ArchiveEntry>, asked: string): PathResolution {
   const outside: PathResolution = { status: "resolved", location: "outside" };
+  if (asked === "") return { status: "unresolved", reason: "error" };
   const rest = (`${asked}/`.startsWith(`${SANDBOX_WORKSPACE}/`) ? asked.slice(SANDBOX_WORKSPACE.length + 1) : asked).split("/");
   if (rest.length > 1 && rest[0] === "") return outside;
   const at: string[] = [];

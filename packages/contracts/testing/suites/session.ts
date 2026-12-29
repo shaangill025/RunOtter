@@ -89,6 +89,7 @@ export const sessionSuite: ContractSuite<SessionSubject> = {
       for (const name of ["src/", "double.txt", ".env", "to-host"]) assert.ok(names.includes(name), name);
       assert.ok(!names.some((n) => n.includes("a.ts")), "only the names in the folder itself");
       assert.deepEqual(await resolve(".."), { status: "resolved", location: "outside" });
+      assert.deepEqual(await resolve(""), { status: "unresolved", reason: "error" });
       assert.equal(reason(await tools.write({ path: ".", content: "x" }, never())), "changed-path");
       assert.equal(reason(await tools.edit({ path: ".", old_text: "a", new_text: "b" }, never())), "changed-path");
     }),

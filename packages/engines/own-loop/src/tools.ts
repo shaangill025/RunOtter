@@ -12,7 +12,7 @@ interface Tool { readonly description: string; readonly fields: Readonly<Record<
 const path: Field = { type: "string", description: "The path from the root of the repository, for example src/index.ts." };
 const TOOLS = {
   read: {
-    description: "Reads a text file, or lists the names in a folder. The path \".\" is the root of the repository.",
+    description: "Reads a text file, or lists the names in a folder. The path \".\" is the root of the repository. The sandbox can add empty files and folders for CI systems there, so read such a file before you conclude that the repository uses it.",
     fields: {
       path,
       first_line: { type: "integer", description: "The first line to read. The first line of a file is 1.", optional: true },
