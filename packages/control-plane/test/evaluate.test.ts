@@ -41,8 +41,8 @@ describe("evaluate", () => {
   const kind = fc.constantFrom<ActionKind>("fs.read", "fs.write");
   const anyLayer = rules.map((r) => ({ "fs.read": r, "fs.write": r }));
 
-  it("POL-19 a further layer never makes the decision of a rule or a default allow less strict", () => {
-    fc.assert(fc.property(kind, path, fc.array(anyLayer, { maxLength: 3 }), anyLayer, (k, p, before, more) => {
+  it("POL-19 a further layer never makes the decision of a rule or a default allow less strict", async () => {
+    await fc.assert(fc.property(kind, path, fc.array(anyLayer, { maxLength: 3 }), anyLayer, (k, p, before, more) => {
       const layers = before.map((actions) => layer("team", { actions }));
       const a = decide(makeAction(k, p), layers), b = decide(makeAction(k, p), [...layers, layer("repository", { actions: more })]);
       if (a.rule_id.startsWith("default.") && a.decision === "deny") return;
@@ -50,8 +50,8 @@ describe("evaluate", () => {
     }), seeded());
   });
 
-  it("POL-19 the order of the rules and of the layers has no effect on the decision", () => {
-    fc.assert(fc.property(kind, path, fc.array(anyLayer, { maxLength: 4 }), (k, p, all) => {
+  it("POL-19 the order of the rules and of the layers has no effect on the decision", async () => {
+    await fc.assert(fc.property(kind, path, fc.array(anyLayer, { maxLength: 4 }), (k, p, all) => {
       const turned = all.map((l) => Object.fromEntries(Object.entries(l).map(([n, r]) => [n, Object.fromEntries(Object.entries(r).map(([d, ps]) => [d, [...ps].reverse()]))]))).reverse();
       expect(decide(makeAction(k, p), turned.map((actions) => layer("team", { actions }))).decision).toBe(decide(makeAction(k, p), all.map((actions) => layer("team", { actions }))).decision);
     }), seeded());

@@ -30,7 +30,7 @@ export const FULL: PolicyLayer = {
 /** A key that everyone knows. It is made from parts, and it is always the same, so each token is repeatable. */
 export function knownKey(seed = 7): string {
   const der = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, seed)]);
-  return createPrivateKey({ key: der, format: "der", type: "pkcs8" }).export({ type: "pkcs8", format: "pem" }).toString();
+  return createPrivateKey({ key: der, format: "der", type: "pkcs8" }).export({ type: "pkcs8", format: "pem" });
 }
 
 /** A complete `~/.harness` in a temporary folder. */

@@ -108,7 +108,7 @@ export class LocalControlPlane implements ControlPlaneClient {
     const name = "approver-differs-from-requester";
     const waiver = activeWaiver(c.org, name, this.#parts.now());
     if (waiver !== undefined) return yes({ actor_id: person.subject, waiver });
-    const ended = c.org.exceptions.find((e) => e.rule === name && e.waived);
+    const ended = c.org.exceptions.find((e) => e.waived);
     return no("approver-is-requester", ended === undefined ? `there is no waiver for the rule ${name}` : `the waiver of ${ended.owner} for the rule ${name} ended after ${ended.expires} (UTC)`);
   }
 
