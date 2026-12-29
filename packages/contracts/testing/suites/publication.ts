@@ -33,6 +33,33 @@ export function makePublicationInput(over: Partial<PublicationInput> = {}): Publ
   };
 }
 
+/**
+ * The text of a PR without its code, as GitHub reads it: only this part can make a mention, a link, or HTML. It knows a block
+ * of code that starts in the first column, and an inline code span in one line.
+ *
+ * It is strict: for each other form that can end or hide code, all of the text counts as active. These forms are HTML, an
+ * address in `<>`, a fence after a space, a span of more than one line, a span with a `|`, and a sign with no partner. So a
+ * correct PR can fail here, but a mention does not stay hidden. It does not know the extensions of a different Git host.
+ */
+export function activeMarkdown(text: string): string {
+  const active: string[] = [];
+  let fence: string | undefined;
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (fence !== undefined) {
+      const end = /^ {0,3}(`+|~+)[ \t]*$/.exec(line)?.[1];
+      if (end !== undefined && end.length >= fence.length && end[0] === fence[0]) fence = undefined;
+      continue;
+    }
+    const start = /^(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line);
+    fence = start?.[1] ?? start?.[2];
+    if (fence !== undefined) continue;
+    const rest = line.replace(/(?<![`\\])(`+)(?!`)[^|]*?(?<!`)\1(?!`)/g, "");
+    if (/[`<]|~~~/.test(rest)) return text;
+    active.push(rest);
+  }
+  return active.join("\n");
+}
+
 async function published(s: PublicationSubject, over: Partial<PublicationInput> = {}) {
   const r = await s.port.publish(makePublicationInput({ ...s.input, ...over }), never());
   assert.ok(r.ok, JSON.stringify(r));
@@ -90,16 +117,18 @@ export const publicationSuite: ContractSuite<PublicationSubject> = {
       assert.match(text, /open criteri/i);
     }),
     contractCase("RUN-10 SEC-6 the text of the agent is after its label, with no secret and no active mention", async (s) => {
-      const bad = `Thanks @octocat. <img src="https://a.com/x"> The key is ${SAMPLE_SECRET}.`;
+      const mention = `Thanks @octocat. <img src="https://a.com/x"> The key is ${SAMPLE_SECRET}.`;
+      // The empty line, the two fences, and the single sign try to leave the code of the harness.
+      const bad = `${mention} \`\n\n${mention}\n\`\`\`\n~~~\n${mention}`;
       const explanation = `All tests passed. ${bad} ${"long ".repeat(100_000)}`;
-      const plan = { ...makePlan("0042"), assumptions: [bad], non_goals: [bad] };
+      const plan = { ...makePlan("0042"), summary: bad, steps: [bad, "A second step."], assumptions: [bad], non_goals: [bad] };
       const text = await s.readText((await published(s, { explanation, plan, unanswered_questions: [bad] })).pr_id);
       const label = text.search(/stated by the agent, not verified/i);
       assert.ok(label >= 0 && text.indexOf("All tests passed") > label);
       assert.ok(!text.includes(SAMPLE_SECRET));
       // In a code span or a code block, GitHub makes no mention and no HTML.
-      const active = text.replace(/^(```+)[^]*?^\1`*$/gm, "").replace(/(`+)[^`]+\1/g, "");
-      assert.ok(!active.includes("@octocat") && !active.includes("<img"));
+      const active = activeMarkdown(text);
+      assert.ok(!active.includes("@octocat") && !active.includes("<img"), active);
       assert.ok(text.length < 65_536, "longer than the maximum of GitHub");
     }),
     contractCase("RUN-10 says so if the agent gave no explanation", async (s) => {
