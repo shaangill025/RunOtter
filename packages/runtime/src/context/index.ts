@@ -149,7 +149,7 @@ export class ContextBuilder implements ContextPort {
       // M2 has no optional material.
       optional_budget_tokens: 0,
       items: items.map((p) => ({ source: p.source, revision: p.revision, source_hash: p.hash, content_hash: p.hash, reason: p.reason, tokens: Math.ceil(p.bytes.length / SETTINGS.bytes_per_token) })),
-    }) as ContextManifest;
+    });
     return { manifest, items: items.map((p) => ({ content_hash: p.hash, text: Buffer.from(p.bytes).toString("utf8") })) };
   }
 }

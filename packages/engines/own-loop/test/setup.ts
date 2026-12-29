@@ -3,7 +3,6 @@ import { type ModelReply, type ProviderStep, type ReplyPart, SAMPLE_MODELS, Scri
 import type { Delivery, EngineEvent } from "@harness/contracts";
 import { type LoopModel, type LoopOptions, OwnLoop } from "@harness/engine-own-loop";
 import { onTestFinished } from "vitest";
-import { Marks } from "../src/marks.ts";
 
 export const FORMATS = Object.keys(RUN_KEY_HEADERS) as ModelFormat[];
 export const MARK = "test-mark";
@@ -41,7 +40,7 @@ export const sentTo = (server: ScriptedProvider): Sent[] => server.requests.map(
 export async function play(format: ModelFormat, script: readonly ProviderStep[], input: Input = {}, onEvent?: (e: EngineEvent, stop: () => void) => void): Promise<Outcome> {
   const { baseUrl, server } = await provider(script);
   const waits: number[] = [];
-  const loop = new OwnLoop({ model: modelOf(format, input.model), marks: () => new Marks(MARK), wait: (ms) => { waits.push(ms); return Promise.resolve(); }, ...input.options });
+  const loop = new OwnLoop({ model: modelOf(format, input.model), mark: MARK, wait: (ms) => { waits.push(ms); return Promise.resolve(); }, ...input.options });
   const context = makeRunContext({ gateway: { baseUrl, runKey: "test-run" }, ...input.context });
   const session = loop.start(await loop.prepare(context), makeDelivery(input.delivery));
   const events: EngineEvent[] = [];

@@ -86,7 +86,7 @@ async function attempt(call: ModelCall): Promise<Attempt> {
   }
   const error = `status ${status}: ${await errorOf(response)}`;
   response.destroy();
-  const after = /^\d{1,6}$/.exec(String(headers["retry-after"] ?? ""))?.[0];
+  const after = /^\d{1,6}$/.exec(headers["retry-after"] ?? "")?.[0];
   return {
     error, again: headers["x-should-retry"] !== "false" && (status === 408 || status === 429 || status >= 500),
     ...(after === undefined ? {} : { after_s: Number(after) }),

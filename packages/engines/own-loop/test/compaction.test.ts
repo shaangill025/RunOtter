@@ -17,8 +17,9 @@ const group = fc.record({ calls: fc.nat(3), length: fc.nat(3000), text: fc.strin
 const idsOf = (m: Message | undefined) => (m?.role === "assistant" ? m.blocks.flatMap((b) => (b.type === "call" ? [b.id] : [])) : []);
 
 describe("CTX-4 compaction", () => {
-  it("CTX-4 keeps the first message, each call with its result, and the newest group, for each conversation and size", () => {
-    fc.assert(fc.property(fc.array(group, { minLength: 1, maxLength: 8 }), fc.integer({ min: 0, max: 20_000 }), (groups, limit) => {
+  it("CTX-4 keeps the first message, each call with its result, and the newest group, for each conversation and size", async () => {
+    await fc.assert(fc.asyncProperty(fc.array(group, { minLength: 1, maxLength: 8 }), fc.integer({ min: 0, max: 20_000 }), async (groups, limit) => {
+      await Promise.resolve();
       const all = [HEAD, ...groups.flat()];
       const r = compact(all, 1, () => NOTE, (m) => size(m) <= limit);
       expect(r.messages[0]).toBe(HEAD);

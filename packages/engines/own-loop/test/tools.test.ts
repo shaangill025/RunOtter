@@ -101,7 +101,7 @@ describe("SBX-6 the loop does not trust a path or a tool", () => {
     expect(r.text.endsWith(`[end of data ${MARK}]`)).toBe(true);
   });
   it("SBX-6 an error of a tool is an unknown result, and never a success", async () => {
-    const tools: ToolPort = { ...new FakeTools(), read: () => { throw new Error("lost"); }, write: () => Promise.reject(new Error("lost")), edit: never, bash: never };
+    const tools: ToolPort = { read: () => { throw new Error("lost"); }, write: () => Promise.reject(new Error("lost")), edit: never, bash: never };
     const s = setup({ tools });
     for (const [name, input] of [["read", { path: "a" }], ["write", { path: "a", content: "" }]] as const) expect(await s.run(name, input)).toMatchObject({ ok: false, text: expect.stringContaining("not known") as string });
     expect(s.events).toEqual(["failed", "failed"]);

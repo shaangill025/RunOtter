@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
-  type CompiledPolicy, type Delivery, type EngineAdapter, type EngineCapabilities, type EngineEvent, type EngineSession, type ModelAlias, type PreparedEngine, type RunContext,
+  type Delivery, type EngineAdapter, type EngineCapabilities, type EngineEvent, type EngineSession, type ModelAlias, type PreparedEngine, type RunContext,
   type StopReason, deliveryErrors,
 } from "@harness/contracts";
 import { type ModelCall, bodyOf, callModel } from "./client.ts";
@@ -23,7 +23,7 @@ export interface LoopOptions {
   readonly model: LoopModel;
   /** For tests. */
   readonly wait?: ModelCall["wait"];
-  readonly marks?: () => Marks;
+  readonly mark?: string;
   readonly grace_ms?: number;
 }
 
@@ -77,7 +77,7 @@ export class OwnLoop implements EngineAdapter {
   }
 
   /** What the code intends. Only a contract test makes a capability count (ASR-9). */
-  capabilities(_policy: CompiledPolicy): EngineCapabilities {
+  capabilities(): EngineCapabilities {
     const request = { availability: "enabled", mediation: "request" } as const;
     const absent = { availability: "unavailable", by: "not-present" } as const;
     return {
@@ -141,7 +141,7 @@ class Session {
     this.#options = options;
     this.#signal = signal;
     this.#emit = emit;
-    this.#marks = options.marks?.() ?? new Marks();
+    this.#marks = new Marks(options.mark);
     const { alias, max_output_tokens, cache_duration } = options.model;
     this.#settings = { model: alias, max_output_tokens, cache_duration, system: systemPrompt(context.phase, this.#marks), tools: toolsOf(context.phase) };
     this.#messages = [];

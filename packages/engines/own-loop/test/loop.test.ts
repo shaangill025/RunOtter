@@ -22,7 +22,7 @@ function scripted(format: ModelFormat, task: EngineTask): EngineAdapter {
   const loop = new OwnLoop({ model: modelOf(format) });
   const contexts = new Map<object, Parameters<OwnLoop["prepare"]>[0]>();
   return {
-    id: loop.id, capabilities: (p) => loop.capabilities(p), resume: () => loop.resume(),
+    id: loop.id, capabilities: () => loop.capabilities(), resume: () => loop.resume(),
     prepare: async (context) => { const e = await loop.prepare(context); contexts.set(e, context); return e; },
     start: (engine, delivery) => {
       const context = contexts.get(engine);
@@ -197,9 +197,9 @@ describe.each(FORMATS)("%s", (format) => {
       context: { tools: big, ask: () => Promise.resolve({ answer: "Round half up." }) }, model: { context_window: 30_000, max_output_tokens: 1000, input_addition: 0 },
     });
     expect(resultOf(o)?.result).toBe("completed");
-    const firstOf = (s: (typeof o.sent)[number]) => JSON.stringify((s.body["messages"] ?? s.body["input"]) as unknown[]).slice(0, JSON.stringify(((s.body["messages"] ?? s.body["input"]) as unknown[])[0]).length);
+    const firstOf = (s: (typeof o.sent)[number]) => JSON.stringify(((s.body["messages"] ?? s.body["input"]) as unknown[])[0]);
     expect(new Set(o.sent.map(firstOf)).size).toBe(1);
-    expect(firstOf(o.sent[0] as never)).toContain(TASK.criteria[0]?.text);
+    expect(o.sent.map(firstOf)[0]).toContain(TASK.criteria[0]?.text);
     const last = o.sent.at(-1);
     expect(last?.text).toContain("the harness removed this text");
     expect(last?.text).toContain("Round half up.");
@@ -279,7 +279,7 @@ describe("the start of a session", () => {
     await loop.start(engine, makeDelivery()).stop("stop-command");
     expect(() => loop.start(engine, makeDelivery())).toThrow("started before");
     expect(() => loop.resume()).toThrow("cannot resume");
-    expect(loop.capabilities(POLICY).resume).toBe(false);
+    expect(loop.capabilities().resume).toBe(false);
   });
   it("GW-1 a delivery that does not agree with its phase or manifest, and a model that the policy does not name, cause no call", async () => {
     for (const input of [{ delivery: { items: [] } }, { context: { phase: "planning" as const } }, { model: { alias: "other" } }]) expect(resultOf(await play("anthropic-messages", [], input))?.result).toBe("error");
