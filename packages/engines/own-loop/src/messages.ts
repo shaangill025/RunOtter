@@ -48,6 +48,12 @@ export interface Answer {
 /** The stream ended before the answer was complete, or the harness cannot read it. No call of it operates. */
 export class BrokenAnswer extends Error {
   override readonly name = "BrokenAnswer";
+  /** The cause is the connection or the load of the provider. For each other cause, a new call would only cost more. */
+  readonly again: boolean;
+  constructor(message: string, again: boolean, options?: ErrorOptions) {
+    super(message, options);
+    this.again = again;
+  }
 }
 
 /** Reads the events of one stream. `push` gives the answer only at the end event of the format. */

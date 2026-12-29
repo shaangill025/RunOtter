@@ -61,7 +61,8 @@ const fixedPart = (pattern: string) => pattern.split(/[*?]/, 1)[0] ?? "";
 const applies = (folder: string, patterns: readonly string[], paths: readonly string[]) =>
   patterns.some((p) => fixedPart(p).startsWith(`${folder}/`) || paths.some((f) => f.startsWith(`${folder}/`) && matchesPath(p, f)));
 
-const short = (s: string) => (s.length > SETTINGS.text_characters ? `${s.slice(0, SETTINGS.text_characters)} [the harness removed the remaining text]` : s);
+/** An emoji has two parts in a JavaScript text. A cut between them leaves one half, and a provider can refuse it. */
+const short = (s: string) => (s.length > SETTINGS.text_characters ? `${s.slice(0, SETTINGS.text_characters).replace(/[\ud800-\udbff]$/, "")} [the harness removed the remaining text]` : s);
 
 /**
  * The same action can occur more than one time. The actions operate one after the other, so an end is for the newest one.

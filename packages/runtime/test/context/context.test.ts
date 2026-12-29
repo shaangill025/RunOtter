@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { type Action, type ContextInput, type Plan, actionDigest, hashBytes, manifestHash } from "@harness/contracts";
-import { HISTORIES, POLICY, RunDriver, SCANNER, TASK, contextSuite, makePlan, makeRunIdentity, runSuite } from "@harness/contracts/testing";
+import { type Action, type ContextInput, EVENT_TYPES, type EventType, type Plan, actionDigest, hashBytes, manifestHash } from "@harness/contracts";
+import { HISTORIES, PAYLOAD_SAMPLES, POLICY, RunDriver, SCANNER, TASK, contextSuite, makePlan, makeRunIdentity, runSuite } from "@harness/contracts/testing";
 import { CONTEXT_STRATEGY, ContextBuilder } from "@harness/runtime/context";
 import { RunWorktree } from "@harness/runtime/worktree";
 import { type Files, SampleRepo, tempFolder } from "@harness/verification/testing";
@@ -118,6 +118,51 @@ describe("the context builder", () => {
       `- Earlier action shell.exec ${JSON.stringify(target)}: completed.`, `- Earlier action shell.exec ${JSON.stringify(target)}: the result is not known.`, "- The files that an earlier command read are not known.",
     ]);
     expect(factsOf(await s.build({ ...running("src/**"), events: d.log.events }))).not.toContain("Earlier action");
+  });
+
+  // Six types use one repository, because a repository for each type is slow.
+  it.each([0, 1, 2, 3, 4])("CTX-4 CTX-7 after a stop at each event type, the context comes only from the log and the target commit: part %i", async (part) => {
+    const s = await setup(), target = "npm test", action: Action = { kind: "shell.exec", class: "write", target, digest: actionDigest("shell.exec", target, {}) };
+    // The stopped session changed files, and this must have no effect.
+    s.repo.write({ "AGENTS.md": "Changed by the session", "src/billing/total.ts": "2" });
+    const line = (end: string) => [`- Earlier action shell.exec "${target}": ${end}.`, "- The files that an earlier command read are not known."];
+    // The log has one open action before the event. Each type that is not here changes nothing.
+    const open = line("the result is not known");
+    const facts: Partial<Record<EventType, string[]>> = {
+      "action.completed": line("completed"), "action.failed": line("failed"), "candidate.created": [],
+      "plan.revision_requested": ["- Comment of a person about the plan 0042-p1: \"Add a test for a rate of 0%.\".", ...open],
+    };
+    for (const type of EVENT_TYPES.filter((_, i) => i % 5 === part)) {
+      const { log } = HISTORIES.running();
+      log.add("action.requested", { action });
+      log.add(type, (type === "action.completed" || type === "action.failed" ? { ...PAYLOAD_SAMPLES[type], action_digest: action.digest } : PAYLOAD_SAMPLES[type]) as never);
+      const r = await s.build({ ...running("src/billing/**"), reason: "recovery", events: log.events });
+      expect(r.items.slice(0, 4).map((i) => i.text)).toEqual(["Rules of the organization", "Rules of the repository", "Rules of src", "Rules of billing"]);
+      expect(factsOf(r).split("\n").filter((l) => l !== ""), type).toEqual(facts[type] ?? open);
+      expect(r.manifest.previous_manifest_hash, type).toBe(type === "context.delivered" ? PAYLOAD_SAMPLES[type].manifest_hash : undefined);
+      expect(r.manifest.candidate_sha, type).toBe(type === "candidate.created" ? PAYLOAD_SAMPLES[type].candidate_sha : undefined);
+    }
+  });
+
+  it("CTX-4 a recovery after each event of a full run needs only the events before the stop", async () => {
+    const s = await setup();
+    const d = HISTORIES.running().ask("question").answer("answer").steps("session_ended", "checks_failed");
+    const events = d.log.events, answered = events.findIndex((e) => e.envelope.type === "decision.resolved");
+    for (let n = 1; n <= events.length; n++) {
+      const text = factsOf(await s.build({ ...running("src/**"), reason: "recovery", events: events.slice(0, n) }));
+      expect(text.includes("Round half up."), `event ${n}`).toBe(n > answered);
+    }
+  });
+
+  it("CTX-1 the cut of a long text leaves no half of an emoji", async () => {
+    const s = await setup();
+    for (const start of ["", "x"]) {
+      const d = HISTORIES.running(), target = start + "\u{1f600}".repeat(2000);
+      d.log.add("action.requested", { action: { kind: "shell.exec", class: "write", target, digest: actionDigest("shell.exec", target, {}) } });
+      const text = factsOf(await s.build({ ...running("src/**"), reason: "recovery", events: d.log.events }));
+      expect(text).toContain("removed the remaining text");
+      expect(text).not.toMatch(/\\ud[89a-f]|\ufffd/i);
+    }
   });
 
   it("CTX-4 the actions before the last candidate commit are not in a recovery", async () => {

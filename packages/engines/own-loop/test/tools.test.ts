@@ -42,7 +42,7 @@ describe("RUN-5 the tools of the loop operate only through the tool port", () =>
       ["fetch", {}], ["toString", {}], ["__proto__", {}], ["read", {}], ["read", { path: 5 }], ["read", { path: "" }], ["read", { path: "a", first_line: 0 }], ["read", { path: "a", max_lines: 1.5 }],
       ["read", { path: "a", other: 1 }], ["write", { path: "a" }], ["write", { path: "a", content: "\ud800" }], ["edit", { path: "a", old_text: "", new_text: "" }], ["bash", { command: ["ls"] }],
     ] as const) expect((await s.run(name, input)).ok, JSON.stringify([name, input])).toBe(false);
-    expect((await runCall(s.runner, { id: "1", name: "bash", invalid: "{" })).text).toContain("not one JSON object");
+    expect((await runCall(s.runner, { id: "1", name: "bash", invalid: "{" })).text).toContain("not one correct JSON object");
     const planning = setup({ phase: "planning" });
     for (const [name, input] of [["bash", { command: "ls" }], ["write", { path: "a", content: "" }], ["edit", { path: "a", old_text: "a", new_text: "" }]] as const) expect((await planning.run(name, input)).text).toContain("Available: read.");
     expect([...s.asked, ...planning.asked, ...s.tools.calls, ...planning.tools.calls, ...s.events]).toEqual([]);

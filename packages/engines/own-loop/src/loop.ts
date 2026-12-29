@@ -184,10 +184,10 @@ class Session {
     const tokens = (text: string) => Math.ceil(Buffer.byteLength(text) * this.#tokensPerByte);
     let text = body(this.#messages);
     if (tokens(text) > limit * 0.8) {
-      // Much smaller than the limit, so that this occurs rarely: each time, the provider reads the full conversation again.
-      const r = compact(this.#messages, 1, (n) => this.#note(n), (m) => tokens(body(m)) <= limit * 0.5);
+      // The goal is much smaller than the limit: each time, the provider reads the full conversation again.
+      const r = compact(this.#messages, 1, (n) => this.#note(n), { of: (m) => tokens(body(m)), goal: limit * 0.5, limit });
       text = body(r.messages);
-      if (tokens(text) > limit) throw new LoopError(`the necessary context has approximately ${tokens(text)} tokens, and the model permits ${Math.max(limit, 0)}: make the task, the plan, or the rules smaller`);
+      if (!r.fits) throw new LoopError(`the necessary context has approximately ${tokens(text)} tokens, and the model permits ${Math.max(limit, 0)}: make the task, the plan, or the rules smaller, or use a model with a larger context`);
       this.#messages = r.messages;
     }
     const answer = await callModel({ gateway: this.#context.gateway, format, body: text, context_tokens: tokens(text), signal: this.#signal, wait: this.#options.wait ?? ((ms, signal) => sleep(ms, undefined, { signal })) });

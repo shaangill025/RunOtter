@@ -1,6 +1,7 @@
 // @req GW-1, GW-4, CTX-5
 import { type IncomingMessage, request as send } from "node:http";
 import { CONTEXT_TOKENS_HEADER, MODEL_PATHS, type ModelFormat, RUN_KEY_HEADERS } from "@harness/contracts";
+import { startOf } from "./cut.ts";
 import { anthropic } from "./formats/anthropic.ts";
 import { fieldsOf, readAnswer } from "./formats/data.ts";
 import { openai } from "./formats/openai.ts";
@@ -29,9 +30,11 @@ export interface ModelCall {
 const RETRIES = 2;
 const MAX_WAIT_S = 60;
 const MAX_ERROR = 64 * 1024;
-const short = (s: string) => (s.length > 500 ? `${s.slice(0, 500)}…` : s);
+const short = (s: string) => (s.length > 500 ? `${startOf(s, 500)}…` : s);
 
-export const bodyOf = (format: ModelFormat, c: Conversation): string => JSON.stringify(FORMATS[format].body(c));
+/** No text of a request has one half of an emoji: a provider can refuse it, and the text would stay in the conversation. */
+export const bodyOf = (format: ModelFormat, c: Conversation): string =>
+  JSON.stringify(FORMATS[format].body(c), (_, v: unknown) => (typeof v === "string" ? v.toWellFormed() : v));
 
 /** `node:http` follows no redirection and uses no proxy of the environment, so the run key goes only to the gateway. */
 function open({ gateway, format, body, context_tokens, signal }: ModelCall): Promise<IncomingMessage> {
@@ -79,7 +82,7 @@ async function attempt(call: ModelCall): Promise<Attempt> {
       return { answer: await readAnswer(response as AsyncIterable<Uint8Array>, FORMATS[call.format].reader()) };
     } catch (e) {
       if (!(e instanceof BrokenAnswer)) throw e;
-      return { error: e.message, again: true };
+      return { error: e.message, again: e.again };
     } finally {
       response.destroy();
     }

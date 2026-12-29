@@ -31,6 +31,8 @@ function reasoningOf(item: Fields): AssistantBlock[] {
   }];
 }
 
+const stopped = ({ code, message }: Fields) => broken(`the provider stopped the answer: ${String(code)}: ${String(message)}`, code === "server_error" || code === "rate_limit_exceeded");
+
 /**
  * The stream of `POST /v1/responses`. Each `done` event contains its full item, so the reader does not use the parts. An
  * unknown event has no effect. An unknown item is an error, because it cannot go back.
@@ -60,8 +62,8 @@ class Reader implements AnswerReader {
         const response = fieldsOf(event["response"]);
         return this.#answer(response, fieldsOf(response["incomplete_details"])["reason"] === "content_filter" ? "refused" : "cut");
       }
-      case "response.failed": return broken(`the provider stopped the answer: ${String(fieldsOf(fieldsOf(event["response"])["error"])["message"])}`);
-      case "error": return broken(`the provider stopped the answer: ${String(event["message"])}`);
+      case "response.failed": return stopped(fieldsOf(fieldsOf(event["response"])["error"]));
+      case "error": return stopped(event);
       default: return undefined;
     }
   }

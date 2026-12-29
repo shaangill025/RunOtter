@@ -2,6 +2,7 @@
 import {
   type Action, type CommandResultText, type GateDecision, type PathResolution, type Phase, type RunContext, type ToolResult, actionDigest, baseClass, hashData,
 } from "@harness/contracts";
+import { startOf } from "./cut.ts";
 import type { Marks } from "./marks.ts";
 import type { CallResult, ToolCall, ToolDefinition } from "./messages.ts";
 
@@ -50,7 +51,7 @@ export const TOOL_VERSIONS: Readonly<Record<string, string>> = Object.fromEntrie
 type Input = Readonly<Record<string, string | number>>;
 /** The provider does not guarantee the schema, so the loop examines each field itself. */
 function inputErrors(fields: Readonly<Record<string, Field>>, input: Readonly<Record<string, unknown>>): string[] {
-  const unknown = Object.keys(input).filter((n) => !Object.hasOwn(fields, n)).map((n) => `the field ${JSON.stringify(n.slice(0, 50))} is not known`);
+  const unknown = Object.keys(input).filter((n) => !Object.hasOwn(fields, n)).map((n) => `the field ${JSON.stringify(startOf(n, 50).toWellFormed())} is not known`);
   return [...unknown, ...Object.entries(fields).flatMap(([name, f]) => {
     const v = Object.hasOwn(input, name) ? input[name] : undefined;
     if (v === undefined) return f.optional === undefined ? [`the field ${name} is necessary`] : [];
@@ -152,7 +153,7 @@ export async function runCall(runner: ToolRunner, call: ToolCall): Promise<CallR
   const refused = (line: string): CallResult => ({ id: call.id, ok: false, text: line });
   signal.throwIfAborted();
   if (!isAvailable(call.name, context.phase)) return refused(`This tool is not available in the phase ${context.phase}. Available: ${toolsOf(context.phase).map((t) => t.name).join(", ")}.`);
-  if ("invalid" in call) return refused("The arguments are not one JSON object, so the tool did not start. Send the call again.");
+  if ("invalid" in call) return refused("The arguments are not one correct JSON object, so the tool did not start. Send the call again.");
   const errors = inputErrors(TOOLS[call.name].fields, call.input);
   if (errors.length > 0) return refused(`The arguments are not correct, so the tool did not start: ${errors.slice(0, 5).join("; ")}.`);
   const input = call.input as Input;
@@ -191,6 +192,6 @@ export async function runCall(runner: ToolRunner, call: ToolCall): Promise<CallR
   // A command with an exit code operated. The action is complete, and the result tells the code.
   end(r.ok && (!("end" in r) || r.end === "exited") ? "completed" : "failed");
   signal.throwIfAborted();
-  const text = r.text.length > MAX_RESULT ? `${r.text.slice(0, MAX_RESULT)}\n[the harness removed the remaining text]` : r.text;
-  return { id: call.id, ok, text: `${line}\n${marks.data(call.name === "bash" ? "a command" : `${call.name} ${target}`, text)}` };
+  const cut = r.text.length > MAX_RESULT ? " The harness removed the end of the text." : "";
+  return { id: call.id, ok, text: `${line}${cut}\n${marks.data(call.name === "bash" ? "a command" : `${call.name} ${target}`, startOf(r.text, MAX_RESULT))}` };
 }

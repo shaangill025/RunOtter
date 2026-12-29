@@ -59,7 +59,7 @@ class Reader implements AnswerReader {
       case "message_stop": return this.#answer();
       case "error": {
         const { type, message } = fieldsOf(event["error"]);
-        return broken(`the provider stopped the answer: ${String(type)}: ${String(message)}`);
+        return broken(`the provider stopped the answer: ${String(type)}: ${String(message)}`, ["overloaded_error", "api_error", "rate_limit_error", "timeout_error"].includes(String(type)));
       }
       default: return undefined;
     }
