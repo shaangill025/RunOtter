@@ -56,7 +56,7 @@ function recorded(i: PublicationInput, code: CodeText): string {
     "- The evidence is only on the computer of the run. A reader of this PR cannot open it.",
   ];
   if (changedMasked.length > 0)
-    lines.push(`**${changedMasked.length} masked files are different from the start commit.** The checks saw them as empty, so no check examined their content. A person must examine them:`, code.list(changedMasked, 3000));
+    lines.push(`**${changedMasked.length} masked files are different from the start commit.** The checks saw them as empty, so no check examined their content. A person must examine them:`, code.list(changedMasked, 5000));
   if (masked_paths.length > 0) lines.push(`Masked files, which the checks saw as empty: ${masked_paths.length}`, code.list(masked_paths, 2000));
   if (unanswered_questions.length > 0) lines.push("Unanswered questions, written by the agent:", code.list(unanswered_questions, 2000));
   return lines.join("\n\n");
@@ -89,7 +89,7 @@ function verification(i: PublicationInput, code: CodeText): string {
   return [
     "## Verification",
     "The harness recorded these results outside the container. `candidate` as origin means that code of this commit operated in the process, so it can have changed its own result.",
-    rows.length === 0 ? "**There is no result.**" : `| Check | Criterion | Result | Origin | Environment | Hash of the output |\n| --- | --- | --- | --- | --- | --- |\n${listed(rows, 14_000)}`,
+    rows.length === 0 ? "**There is no result.**" : `| Check | Criterion | Result | Origin | Environment | Hash of the output |\n| --- | --- | --- | --- | --- | --- |\n${listed(rows, 13_000)}`,
     ...(old === 0 ? [] : [`${old} items of evidence are for a different commit and are not in the table.`]),
     "The criteria of the task, written by a person, with their proofs:",
     code.list(task.criteria.map(({ text, proof }, n) => {

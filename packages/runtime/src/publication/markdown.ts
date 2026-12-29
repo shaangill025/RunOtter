@@ -18,13 +18,14 @@ export class CodeText {
    */
   clean(text: string): string {
     const visible = text.toWellFormed().replace(/\r\n?/g, "\n").replace(/[^\P{C}\n\t]|[\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
-    return hideSecrets(Buffer.from(visible), this.#secrets).toString("utf8");
+    const hidden = hideSecrets(Buffer.from(visible), this.#secrets).toString("utf8");
+    // The fence of a block is longer than each run of this sign, so a long run would use the space of the PR two times more.
+    return hidden.replace(/`{17,}/g, (run) => `${"`".repeat(16)}[${run.length - 16} more]`);
   }
 
   /** A block that ends only where the harness ends it: its fence is longer than each fence in the text. */
   block(text: string, limit: number): string {
-    // A very long fence would use the space of the PR.
-    const [shown, isCut] = cut(this.clean(text).replace(/`{17,}/g, (run) => `${"`".repeat(16)}[${run.length - 16} more]`), limit);
+    const [shown, isCut] = cut(this.clean(text), limit);
     const fence = fenceFor(shown, 3);
     return `${fence}\n${shown === "" ? "(empty)" : shown}\n${fence}${isCut ? "\n\nThe harness cut the text above, because it is too long for a PR." : ""}`;
   }
@@ -40,8 +41,7 @@ export class CodeText {
       lines.push(line);
     }
     const missing = texts.length - lines.length;
-    // The entries are clean now. The limit has space for the marks of long signs.
-    return `${lines.length === 0 ? "" : this.block(lines.join("\n"), limit * 2)}${missing === 0 ? "" : `\n\n**${missing} more are not shown here, because the PR has a maximum length.** The log of the run has all of them.`}`.trim();
+    return `${lines.length === 0 ? "" : this.block(lines.join("\n"), limit)}${missing === 0 ? "" : `\n\n**${missing} more are not shown here, because the PR has a maximum length.** The log of the run has all of them.`}`.trim();
   }
 }
 
@@ -67,7 +67,7 @@ function cut(text: string, limit: number): [string, boolean] {
 
 /** The title is not code, so the signs of a mention and of a reference change. GitHub accepts 256 characters. */
 export function titleOf(text: string, code: CodeText): string {
-  const line = code.clean(text).replace(/\s+/g, " ").trim().replaceAll("@", "(at)").replace(/#(?=\d)/g, "no. ").replace(/\b(?=(?:https?:\/\/|www\.))/gi, "[link] ");
-  const all = [...line];
-  return all.length <= 200 ? line : `${all.slice(0, 197).join("")}...`;
+  const line = code.clean(text).replace(/\s+/g, " ").trim().replaceAll("@", "(at)").replace(/#(?=\d)/g, "no. ");
+  const [start, isCut] = cut(line, 200);
+  return isCut ? `${start}...` : line;
 }
