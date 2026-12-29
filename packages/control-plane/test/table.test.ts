@@ -34,6 +34,14 @@ describe("policy tests", () => {
     expect(run({ name: "p", action: "fs.write", target, expect: "deny" }).cases[0]?.result).toEqual({ decision: "deny", rule_id });
   });
 
+  it("POL-11 POL-22 a case can read the top folder, as the gate permits it, and cannot change it", () => {
+    const result = (action: string, target: string) => run({ name: "p", action, target, expect: "deny" }).cases[0]?.result;
+    for (const target of [".", "./", "src/.."]) {
+      expect(result("fs.read", target), target).toEqual({ decision: "allow", rule_id: "default.fs.read" });
+      for (const action of ["fs.write", "fs.delete"]) expect(result(action, target), `${action} ${target}`).toEqual({ decision: "deny", rule_id: `baseline.${action}.unresolved-path` });
+    }
+  });
+
   it("POL-11 a rule for net.fetch gives a warning if the network list does not contain its host", () => {
     expect(run().warnings).toEqual([expect.stringContaining("a.example.com")]);
   });

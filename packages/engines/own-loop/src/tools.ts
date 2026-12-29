@@ -1,6 +1,6 @@
 // @req RUN-5, SBX-6
 import {
-  type Action, type CommandResultText, type GateDecision, type PathResolution, type Phase, type RunContext, type ToolResult, actionDigest, baseClass, hashData,
+  type Action, type CommandResultText, type GateDecision, type PathResolution, type Phase, type RunContext, type ToolResult, ROOT_FOLDER, actionDigest, baseClass, hashData,
 } from "@harness/contracts";
 import { startOf } from "./cut.ts";
 import type { Marks } from "./marks.ts";
@@ -12,7 +12,7 @@ interface Tool { readonly description: string; readonly fields: Readonly<Record<
 const path: Field = { type: "string", description: "The path from the root of the repository, for example src/index.ts." };
 const TOOLS = {
   read: {
-    description: "Reads a text file, or lists a folder. The root of the repository is not a possible path.",
+    description: "Reads a text file, or lists the names in a folder. The path \".\" is the root of the repository. The sandbox can add empty files and folders for CI systems there, so read such a file before you conclude that the repository uses it.",
     fields: {
       path,
       first_line: { type: "integer", description: "The first line to read. The first line of a file is 1.", optional: true },
@@ -63,16 +63,16 @@ function inputErrors(fields: Readonly<Record<string, Field>>, input: Readonly<Re
 
 /**
  * Only the text of the path. Links are not examined here: the runtime resolves the path again for its decision, and the
- * tool refuses a link in it. The gate and the tool get the same text.
+ * tool refuses a link in it. The gate and the tool get the same text. Only a read can name the root of the repository.
  */
-function pathOf(asked: string, workspace: string): { target: string; resolution: PathResolution } {
-  const inside = asked.startsWith(`${workspace}/`) ? asked.slice(workspace.length + 1) : asked;
+function pathOf(asked: string, workspace: string, reads: boolean): { target: string; resolution: PathResolution } {
+  const inside = `${asked}/`.startsWith(`${workspace}/`) ? asked.slice(workspace.length + 1) : asked;
   if (inside.startsWith("/")) return { target: asked, resolution: { status: "resolved", location: "outside" } };
   const parts = inside.split("/").filter((p) => p !== "" && p !== ".");
   // With a link, `a/..` can be a different folder.
   if (parts.includes("..")) return { target: asked, resolution: { status: "unresolved", reason: "ambiguous" } };
-  if (parts.length === 0 || /[\\\0]/.test(inside)) return { target: asked, resolution: { status: "unresolved", reason: "error" } };
-  const target = parts.join("/");
+  if ((parts.length === 0 && !reads) || /[\\\0]/.test(inside)) return { target: asked, resolution: { status: "unresolved", reason: "error" } };
+  const target = parts.join("/") || ROOT_FOLDER;
   return { target, resolution: { status: "resolved", location: "worktree", path: target } };
 }
 
@@ -158,7 +158,7 @@ export async function runCall(runner: ToolRunner, call: ToolCall): Promise<CallR
   if (errors.length > 0) return refused(`The arguments are not correct, so the tool did not start: ${errors.slice(0, 5).join("; ")}.`);
   const input = call.input as Input;
   const kind = call.name === "bash" ? "shell.exec" : call.name === "read" ? "fs.read" : "fs.write";
-  const place = call.name === "bash" ? { target: String(input["command"]) } : pathOf(String(input["path"]), context.workspace);
+  const place = call.name === "bash" ? { target: String(input["command"]) } : pathOf(String(input["path"]), context.workspace, kind === "fs.read");
   const { target } = place;
   const digest = actionDigest(kind, target, { tool: call.name, ...input, ...("resolution" in place ? { path: target } : {}) });
   const action: Action = { kind, class: baseClass(kind), target, digest, ...("resolution" in place ? { resolution: place.resolution } : {}) };

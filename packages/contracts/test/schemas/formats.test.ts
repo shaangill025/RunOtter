@@ -119,6 +119,16 @@ describe("POL-22 baseline read exclusions", () => {
     expect(zPathResolution.safeParse({ status: "unresolved", reason: "loop", path: "src/a.ts" }).success).toBe(false);
     expect(zPathResolution.safeParse({ status: "resolved", location: "outside", path: "src/a.ts" }).success).toBe(false);
   });
+  it("RUN-5 only a read can name the top folder", () => {
+    const top = { status: "resolved", location: "worktree", path: "." } as const;
+    expect(zAction.safeParse({ ...READ_ACTION, resolution: top }).success).toBe(true);
+    for (const kind of ["fs.write", "fs.delete"] as const) {
+      const action = { ...READ_ACTION, kind, class: "destructive" as const };
+      expect(zAction.safeParse(action).success, kind).toBe(true);
+      expect(zAction.safeParse({ ...action, resolution: top }).success, kind).toBe(false);
+    }
+    expect(zRepoPath.safeParse(".").success).toBe(false);
+  });
   it.each(["/etc/passwd", "../x", "a/../b", "./a", "a//b", "a/", "", "a\\b", "a\0b"])("refuses the repository path %j", (p) => {
     expect(zRepoPath.safeParse(p).success).toBe(false);
   });

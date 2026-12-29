@@ -1,5 +1,5 @@
 // @req RUN-5, SBX-4, SBX-6, POL-22
-import { type CommandResultText, type ExecRequest, type ExecResult, type ToolPort, type ToolRefusal, type ToolResult, zRepoPath } from "@harness/contracts";
+import { type CommandResultText, type ExecRequest, type ExecResult, type ToolPort, type ToolRefusal, type ToolResult, ROOT_FOLDER, zRepoPath } from "@harness/contracts";
 import type { DockerSandbox, ExecOptions } from "./docker/driver.ts";
 import { type FileRequest, type FileResponse, MAX_READ_BYTES } from "./inside/files.ts";
 
@@ -49,7 +49,7 @@ export class SandboxTools implements ToolPort {
   }
 
   async #tool(request: FileRequest, signal: AbortSignal): Promise<ToolResult> {
-    if (!zRepoPath.safeParse(request.path).success) return refuse("changed-path");
+    if (!zRepoPath.safeParse(request.path).success && !(request.op === "read" && request.path === ROOT_FOLDER)) return refuse("changed-path");
     const r = await this.#file(request, signal);
     return r !== undefined && "ok" in r ? r : refuse("stopped", "the operation has no result");
   }

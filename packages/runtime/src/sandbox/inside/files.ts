@@ -85,14 +85,20 @@ function textOf(b: Buffer): string {
 
 /** The lines of a file, or the names in a folder. Memory has a limit, also for a very large file. */
 function read(root: string, { path, first_line, max_lines }: Extract<FileRequest, { op: "read" }>): FileResponse {
+  // The top folder has no name in a folder above it.
+  if (path === ".") {
+    const top = openSync(root, O_RDONLY | O_DIRECTORY);
+    try {
+      return names(top, first_line, max_lines);
+    } finally {
+      closeSync(top);
+    }
+  }
   return openParent(root, path, false, (folder, name) => {
     const fd = openFile(folder, name);
     try {
       const stat = fstatSync(fd);
-      if (stat.isDirectory()) {
-        const names = readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true }).map((e) => (e.isDirectory() ? `${e.name}/` : e.name)).sort();
-        return cut(names.slice(first_line - 1), max_lines);
-      }
+      if (stat.isDirectory()) return names(fd, first_line, max_lines);
       if (!stat.isFile()) throw new Refused("not-found", "not a file");
       const lines: string[] = [];
       let line = 1, size = 0, truncated = false, rest = Buffer.alloc(0);
@@ -127,7 +133,9 @@ function read(root: string, { path, first_line, max_lines }: Extract<FileRequest
     }
   });
 }
-function cut(lines: readonly string[], max: number): FileResponse {
+/** The names in an open folder. A folder has a `/` at the end. */
+function names(folder: number, first: number, max: number): FileResponse {
+  const lines = readdirSync(`/proc/self/fd/${folder}`, { withFileTypes: true }).map((e) => (e.isDirectory() ? `${e.name}/` : e.name)).sort().slice(first - 1);
   const shown = lines.slice(0, max);
   return { ok: true, text: shown.join("\n"), truncated: shown.length < lines.length };
 }
@@ -208,7 +216,8 @@ export function resolvePath(root: string, asked: string): FileResponse {
     } else if (!stat.isDirectory() && rest.some((p) => p !== "")) return { status: "unresolved", reason: "not-found" };
   }
   const real = `/${at.join("/")}`;
-  if (!real.startsWith(`${root}/`)) return real === root ? { status: "unresolved", reason: "error" } : { status: "resolved", location: "outside" };
+  if (real === root) return { status: "resolved", location: "worktree", path: "." };
+  if (!real.startsWith(`${root}/`)) return { status: "resolved", location: "outside" };
   return { status: "resolved", location: "worktree", path: real.slice(root.length + 1) };
 }
 

@@ -81,6 +81,7 @@ describe.each(FORMATS)("%s", (format) => {
     expect(at.every((n) => n > 0)).toBe(true);
     expect(at).toEqual(at.toSorted((a, b) => a - b));
     expect(text).toContain("the task, the rules of the module, the rules of the repository, the rules of the organization");
+    expect(text).toContain("the short notices of the harness outside of all marked lines");
   });
 
   it("CTX-3 only the known rule files have the envelope of rules, and no other text can get or close it", async () => {
@@ -156,6 +157,11 @@ describe.each(FORMATS)("%s", (format) => {
     const status = (n: number): ProviderStep => ({ format, answer: { type: "status", status: n } });
     expect(resultOf(await play(format, [{ format, answer: { type: "disconnect" } }, status(529), end]))).toEqual({ type: "result", result: "completed" });
     for (const n of [301, 400, 401, 404]) expect(resultOf(await play(format, [status(n)]))).toMatchObject({ result: "error", detail: expect.stringContaining(`status ${n}`) as string });
+  });
+
+  it("CTX-4 the detail of an error is cut at a full character", async () => {
+    const o = await play(format, [step(format, [question(true)])], { context: { ask: () => Promise.reject(new Error(`${"x".repeat(992)}\u{1f600} end`)) } });
+    expect(resultOf(o)).toEqual({ type: "result", result: "error", detail: `Error: ${"x".repeat(992)}` });
   });
 
   it("RUN-5 a cut answer starts no tool, and three of them end the session", async () => {

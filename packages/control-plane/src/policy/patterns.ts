@@ -32,19 +32,26 @@ export function isPlainTarget(kind: ActionKind, target: string): boolean {
 }
 
 /**
+ * A space or a line end at an end of a name. Such a name can exist, but in a rule it is a mistake, for example of a text
+ * block in YAML: ` secret/**` does not match `secret/a`. A branch cannot contain it.
+ */
+const hasLooseEnd = (kind: ActionKind, pattern: string) => (kind.startsWith("fs.") ? pattern.split("/") : [pattern]).some((p) => p !== p.trim());
+
+/**
  * True if a target exists that the pattern matches and that `isPlainTarget` accepts. With a letter in the place of each
  * wildcard, only the fixed characters of the pattern can make a target not plain, and these are in each target that it matches.
+ * False also for a pattern with a loose end.
  */
 export function canMatch(kind: ActionKind, pattern: string): boolean {
   const sample = (kind === "net.fetch" ? pattern.replace(/\.+$/, "") : pattern).replaceAll(/[*?]/g, (c) => (c === "?" && (kind === "shell.exec" || kind === "mcp.call") ? c : "x"));
-  return isPlainTarget(kind, sample) && matchesRule(kind, pattern, sample, "deny");
+  return !hasLooseEnd(kind, pattern) && isPlainTarget(kind, sample) && matchesRule(kind, pattern, sample, "deny");
 }
 
 /** As `matchesRule`. A deny or ask pattern that can never match applies to each target: a rule with no effect must not open an action. */
 export const applies = (kind: ActionKind, pattern: string, target: string, effect: DecisionValue): boolean =>
   matchesRule(kind, pattern, target, effect) || (effect !== "allow" && !canMatch(kind, pattern));
 
-const HELP = "Write a path from the root of the repository, or the short name of a branch: with no `/` at the start or the end, no empty part, no `.` or `..` part, and no `refs/`";
+const HELP = "Write a path from the root of the repository, or the short name of a branch: with no `/` at the start or the end, no empty part, no `.` or `..` part, no space or line end at an end of a name, and no `refs/`";
 const problem = (where: string, kind: ActionKind, pattern: string) => `${where}: the pattern ${JSON.stringify(pattern)} for ${kind} can never match. ${HELP}`;
 
 /** Refuses a layer with a rule that has no effect because of its form (POL-19). */

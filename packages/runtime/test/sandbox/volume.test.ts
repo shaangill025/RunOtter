@@ -230,13 +230,14 @@ it("POL-22 finds the real path as the kernel does", () => {
     mkdirSync(join(tree, "src"), { recursive: true });
     mkdirSync(join(tree, "deep"));
     writeFileSync(join(tree, "src/a.ts"), "");
-    for (const [name, target] of [["to-src", "src"], ["deep/up", "../src"], ["loop", "loop"], ["out", "/etc"], ["back", join(tree, "src")], ["dead", "src/none"]] as const) symlinkSync(target, join(tree, name));
+    for (const [name, target] of [["to-src", "src"], ["deep/up", "../src"], ["loop", "loop"], ["out", "/etc"], ["back", join(tree, "src")], ["dead", "src/none"], ["to-top", "."]] as const) symlinkSync(target, join(tree, name));
     const inTree = (path: string) => ({ status: "resolved", location: "worktree", path });
     for (const [asked, real] of [
       ["src/a.ts", "src/a.ts"], ["to-src/a.ts", "src/a.ts"], ["deep/up/../src/a.ts", "src/a.ts"], ["back/a.ts", "src/a.ts"], ["src//./new/x", "src/new/x"], [join(tree, "to-src"), "src"], ["dead", "src/none"],
+      [".", "."], ["./", "."], ["src/..", "."], ["deep/up/..", "."], [tree, "."], ["to-top", "."], ["to-top/src/a.ts", "src/a.ts"],
     ] as const) expect(resolvePath(tree, asked), asked).toEqual(inTree(real));
     for (const asked of ["out/passwd", "/etc", "../x", "src/../../x", `${tree}x/a`]) expect(resolvePath(tree, asked), asked).toEqual({ status: "resolved", location: "outside" });
-    for (const [asked, reason] of [["loop", "loop"], ["loop/a", "loop"], ["src/none/../a.ts", "not-found"], ["src/a.ts/b", "not-found"], ["", "error"], [".", "error"], ["a\0b", "error"]] as const)
+    for (const [asked, reason] of [["loop", "loop"], ["loop/a", "loop"], ["src/none/../a.ts", "not-found"], ["src/a.ts/b", "not-found"], ["", "error"], ["a\0b", "error"]] as const)
       expect(resolvePath(tree, asked), asked).toEqual({ status: "unresolved", reason });
   } finally {
     rmSync(root, { recursive: true });
