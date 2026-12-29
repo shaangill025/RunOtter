@@ -47,7 +47,8 @@ export function activeMarkdown(text: string): string {
       if (end !== undefined && end.length >= fence.length && end[0] === fence[0]) fence = undefined;
       continue;
     }
-    fence = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line)?.slice(1).find((f) => f !== undefined);
+    const start = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line);
+    fence = start?.[1] ?? start?.[2];
     if (fence !== undefined || /^\s*$/.test(line)) parts.push("");
     else if (/^\s*(?:#{1,6}(?:\s|$)|[-*+](?:\s|$)|\d+[.)]\s|[>|])/.test(line)) parts.push(line, "");
     else parts.push(`${parts.pop() ?? ""}\n${line}`);
