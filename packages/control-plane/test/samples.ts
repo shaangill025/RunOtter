@@ -1,9 +1,11 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createPrivateKey } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { policyFormat, type PolicyLayer, type PolicyScope } from "@harness/contracts";
-import { hash } from "@harness/contracts/testing";
+import { type Organization, type PolicyLayer, type PolicyScope, policyFormat } from "@harness/contracts";
+import { SUITE_ORGANIZATION, hash } from "@harness/contracts/testing";
 import { onTestFinished } from "vitest";
+import { stringify } from "yaml";
 import type { ScopedLayer } from "../src/index.ts";
 
 /** Never the real home folder. */
@@ -24,3 +26,19 @@ export const FULL: PolicyLayer = {
   network: { hosts: ["registry.npmjs.org", "a.example.com", "b.example.com"], check_hosts: ["a.example.com"] },
   server_tools: [{ format: "anthropic-messages", name: "web_search" }, { format: "anthropic-messages", name: "code" }],
 };
+
+/** A key that everyone knows. It is made from parts, and it is always the same, so each token is repeatable. */
+export function knownKey(seed = 7): string {
+  const der = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, seed)]);
+  return createPrivateKey({ key: der, format: "der", type: "pkcs8" }).export({ type: "pkcs8", format: "pem" }).toString();
+}
+
+/** A complete `~/.harness` in a temporary folder. */
+export function makeHome(org: Organization = SUITE_ORGANIZATION, policy: PolicyLayer = FULL, seed?: number): string {
+  const home = join(tempFolder(), ".harness");
+  for (const d of ["", "keys", "policy", "policy/teams"]) mkdirSync(join(home, d), { mode: 0o700 });
+  writeFileSync(join(home, "keys/signing.pem"), knownKey(seed), { mode: 0o600 });
+  writeFileSync(join(home, "org.yaml"), stringify(org), { mode: 0o600 });
+  writeFileSync(join(home, "policy/organization.yaml"), stringify(policy), { mode: 0o600 });
+  return home;
+}
