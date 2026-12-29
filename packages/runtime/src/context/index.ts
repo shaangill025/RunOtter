@@ -42,7 +42,7 @@ async function organizationRules(folder: string, events: readonly RunEvent[]): P
   const reader = await GitReader.open(folder);
   try {
     // The search for a repository can find one above the folder.
-    if (realpathSync(reader.at.root) !== realpathSync(folder)) throw new Error(`${folder} is not the root of a repository`);
+    if ((reader.at.worktree ?? reader.at.gitDir) !== realpathSync(folder)) throw new Error(`${folder} is not the root of a repository`);
     const recorded = all(events, "context.delivered").flatMap((e) => e.payload.manifest.items).find((i) => i.reason === reason)?.revision;
     const revision = recorded ?? reader.head();
     if (revision === undefined) throw new Error(`${what} has no commit`);
@@ -63,6 +63,21 @@ const applies = (folder: string, patterns: readonly string[], paths: readonly st
 
 const short = (s: string) => (s.length > SETTINGS.text_characters ? `${s.slice(0, SETTINGS.text_characters)} [the harness removed the remaining text]` : s);
 
+/**
+ * The same action can occur more than one time, so each end is for the newest action that has none. An action with no end
+ * can have an effect, so its result is not known.
+ */
+function earlierActions(events: readonly RunEvent[]): { kind: string; target: string; digest: string; end: string }[] {
+  const actions: { kind: string; target: string; digest: string; end: string }[] = [], none = "the result is not known";
+  for (const e of events) {
+    const end = (digest: string, text: string) => { const a = actions.findLast((x) => x.digest === digest && x.end === none); if (a !== undefined) a.end = text; };
+    for (const { payload: { action: a } } of all([e], "action.requested")) actions.push({ kind: a.kind, target: a.target, digest: a.digest, end: none });
+    for (const { payload: p } of all([e], "action.completed")) end(p.action_digest, "completed");
+    for (const { payload: p } of all([e], "action.failed")) end(p.action_digest, "failed");
+  }
+  return actions;
+}
+
 /** What the log knows and what a new session cannot find in the files. It contains text of the agent and of persons, so it is data. */
 function facts({ events, reason }: ContextInput, omitted: readonly string[]): string {
   const lines = omitted.map((p) => `- The harness does not supply ${JSON.stringify(p)}, because a secret scan has a finding in it.`);
@@ -75,16 +90,9 @@ function facts({ events, reason }: ContextInput, omitted: readonly string[]): st
   for (const e of all(events, "plan.revision_requested")) lines.push(`- Comment of a person about the plan ${e.payload.plan_id}: ${JSON.stringify(short(e.payload.comment))}.`);
   const candidate = events.findLastIndex((e) => e.envelope.type === "candidate.created");
   if (reason === "recovery") {
-    const later = events.slice(candidate + 1);
-    const ends = new Map<string, string>();
-    for (const e of later) {
-      if (e.envelope.type === "action.completed") ends.set((e as Of<"action.completed">).payload.action_digest, "completed");
-      if (e.envelope.type === "action.failed") ends.set((e as Of<"action.failed">).payload.action_digest, "failed");
-    }
-    const actions = all(later, "action.requested").map((e) => e.payload.action).filter((a) => a.kind !== "fs.read");
+    const actions = earlierActions(events.slice(candidate + 1)).filter((a) => a.kind !== "fs.read");
     if (actions.length > SETTINGS.actions) lines.push(`- The harness does not show ${actions.length - SETTINGS.actions} older actions.`);
-    // An action with no end can have an effect. The agent must examine the files.
-    for (const a of actions.slice(-SETTINGS.actions)) lines.push(`- Earlier action ${a.kind} ${JSON.stringify(short(a.target))}: ${ends.get(a.digest) ?? "the result is not known"}.`);
+    for (const a of actions.slice(-SETTINGS.actions)) lines.push(`- Earlier action ${a.kind} ${JSON.stringify(short(a.target))}: ${a.end}.`);
     if (actions.length > 0) lines.push("- The files that an earlier command read are not known.");
   }
   return lines.join("\n");
@@ -112,11 +120,13 @@ export class ContextBuilder implements ContextPort {
     const omitted: string[] = [];
     const add = async (path: string, why: string) => {
       signal.throwIfAborted();
+      if (!entries.has(path)) return;
+      if (exclusionOf({ status: "resolved", location: "worktree", path }, found.has(path)) !== undefined) {
+        if (found.has(path)) omitted.push(path);
+        return;
+      }
       const bytes = await instructions({ entry: (p) => Promise.resolve(entries.get(p)), blob: (s) => git.blob(s) }, path, what);
-      if (bytes === undefined) return;
-      const excluded = exclusionOf({ status: "resolved", location: "worktree", path }, found.has(path));
-      if (excluded === undefined) parts.push({ source: path, revision, reason: why, bytes });
-      else if (found.has(path)) omitted.push(path);
+      if (bytes !== undefined) parts.push({ source: path, revision, reason: why, bytes });
     };
     await add(FILE, "repository-rules");
     const paths = [...entries.keys()], patterns = plan?.modules.flatMap((m) => m.paths) ?? [];
