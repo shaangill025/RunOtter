@@ -183,8 +183,8 @@ export async function runCall(runner: ToolRunner, call: ToolCall): Promise<CallR
     r = await operate(runner, call.name, input, target);
   } catch (e) {
     end("failed");
-    signal.throwIfAborted();
     if (e instanceof ToolStillOperates) throw e;
+    signal.throwIfAborted();
     return refused("The tool had an error, and its result is not known. Examine the condition of the files before you continue.");
   }
   const { ok, line } = describe(call.name, r);
