@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as fc from "fast-check";
-import { type ActionKind, type PolicyLayer, type Revocation, matchesRule } from "@harness/contracts";
+import { type ActionKind, type Revocation, matchesRule } from "@harness/contracts";
 import { makeAction } from "@harness/contracts/testing";
 import { ConfigurationError, evaluate, examineRevocation, readLayer, readPolicyTests, runPolicyTests } from "../src/index.ts";
 import { canMatch, isPlainTarget } from "../src/policy/patterns.ts";
@@ -56,7 +56,7 @@ describe("patterns of rules", () => {
   });
 
   it("POL-17 POL-19 a pattern that can never match, in an old snapshot or an old event, refuses each target", () => {
-    const allow = (over: object) => layer("repository", { actions: { "git.push": { allow: ["**"], ...over } } } as Partial<PolicyLayer>);
+    const allow = (over: object) => layer("repository", { actions: { "git.push": { allow: ["**"], ...over } } });
     const push = makeAction("git.push", "main");
     expect(evaluate(push, context([allow({})])).decision).toBe("allow");
     expect(evaluate(push, context([allow({ deny: ["refs/heads/main"] })])).decision).toBe("deny");
