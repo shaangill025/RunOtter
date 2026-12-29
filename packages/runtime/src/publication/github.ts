@@ -26,6 +26,7 @@ export interface GitHubOptions {
 export interface FoundPullRequest {
   readonly pr_id: string;
   readonly isOpen: boolean;
+  readonly base: string;
   readonly key?: string;
   readonly content?: string;
 }
@@ -92,14 +93,14 @@ export class GitHubHost implements GitHostPort {
       // GitHub ignores a filter that it does not know. A repository that does not exist any more is a fork.
       if (head["ref"] !== branch || repo === null || !isSame(objectOf(repo)["full_name"], `${owner}/${name}`)) return [];
       const [, key, content] = RECORD.exec(typeof p["body"] === "string" ? p["body"] : "") ?? [];
-      return [{ pr_id: idOf(p["number"]), isOpen: p["state"] === "open", ...(key === undefined || content === undefined ? {} : { key, content }) }];
+      return [{ pr_id: idOf(p["number"]), isOpen: p["state"] === "open", base: baseOf(p), ...(key === undefined || content === undefined ? {} : { key, content }) }];
     });
   }
 
-  /** The PR of this request, `conflict` for an open PR with a different key or content, or nothing. */
+  /** The PR of this request, `conflict` for an open PR with a different key, content, or target branch, or nothing. */
   match(input: PullRequestInput, found: readonly FoundPullRequest[]): FoundPullRequest | "conflict" | undefined {
     const { key, content } = recordOf(input), own = found.find((p) => p.key === key);
-    if (own !== undefined) return own.content === content ? own : "conflict";
+    if (own !== undefined) return own.content === content && own.base === input.base ? own : "conflict";
     return found.some((p) => p.isOpen) ? "conflict" : undefined;
   }
 
@@ -111,12 +112,12 @@ export class GitHubHost implements GitHostPort {
     for (let attempt = 1; attempt <= 3; attempt++) {
       const own = this.match(input, await this.pullRequestsOf(branch));
       if (own === "conflict") return { ok: false, reason: "idempotency-conflict" };
-      if (own !== undefined) return { ok: true, pr: await this.#require(own.pr_id) };
+      if (own !== undefined) return await this.#opened(own.pr_id, base);
       if (attempt === 1 && (await this.readBranch(branch)) === undefined) return { ok: false, reason: "unknown-branch" };
       try {
         // GitHub accepts only one open PR for the same two branches, so two processes cannot make two.
         const { client, request } = this.#o, answer = await client.post(this.#path("/pulls"), { title, body, head: branch, base, maintainer_can_modify: false }, request);
-        if (answer.status === 201) return { ok: true, pr: await this.#require(idOf(record(answer)["number"])) };
+        if (answer.status === 201) return await this.#opened(idOf(record(answer)["number"]), base);
         problem = `the status ${answer.status} ${messageOf(answer.data)}`;
         if (answer.status !== 422) break;
         // A different process can have made the PR, and the list can show it a moment later.
@@ -130,11 +131,15 @@ export class GitHubHost implements GitHostPort {
     // The last request can have made it.
     const own = this.match(input, await this.pullRequestsOf(branch));
     if (own === "conflict") return { ok: false, reason: "idempotency-conflict" };
-    if (own !== undefined) return { ok: true, pr: await this.#require(own.pr_id) };
+    if (own !== undefined) return await this.#opened(own.pr_id, base);
     throw new GitHostError("unavailable", `the Git host did not open the PR: ${problem}`);
   }
 
   async readPullRequest(prId: string): Promise<PullRequest | undefined> {
+    return (await this.#read(prId))?.pr;
+  }
+
+  async #read(prId: string): Promise<{ pr: PullRequest; base: string } | undefined> {
     const answer = await this.#get(`/pulls/${numberOf(prId)}`);
     if (answer.status === 404) {
       await this.#requireRepository();
@@ -142,12 +147,12 @@ export class GitHubHost implements GitHostPort {
     }
     const p = record(answer), head = objectOf(p["head"]);
     if (typeof head["ref"] !== "string") throw notValid("the PR");
-    const base = { pr_id: idOf(p["number"]), branch: head["ref"], head_commit: commitOf(head["sha"]) };
-    if (p["state"] === "open") return { ...base, state: "open" };
+    const base = baseOf(p), pr = { pr_id: idOf(p["number"]), branch: head["ref"], head_commit: commitOf(head["sha"]) };
+    if (p["state"] === "open") return { base, pr: { ...pr, state: "open" } };
     if (p["state"] !== "closed" || typeof p["merged"] !== "boolean") throw notValid("the PR");
     // Only the issue with the same number names the account that closed a PR.
     const by = accountOf(p["merged"] ? p["merged_by"] : record(await this.#get(`/issues/${numberOf(prId)}`))["closed_by"]);
-    return { ...base, state: p["merged"] ? "merged" : "closed", ended_by: by.name, ended_by_kind: by.kind };
+    return { base, pr: { ...pr, state: p["merged"] ? "merged" : "closed", ended_by: by.name, ended_by_kind: by.kind } };
   }
 
   /**
@@ -225,10 +230,11 @@ export class GitHubHost implements GitHostPort {
     throw new GitHostError("unavailable", "a list of the Git host is too long");
   }
 
-  async #require(prId: string): Promise<PullRequest> {
-    const pr = await this.readPullRequest(prId);
-    if (pr === undefined) throw new GitHostError("unavailable", "the Git host does not show the PR");
-    return pr;
+  /** Reads the PR again, because a person can change its target branch at each moment. */
+  async #opened(prId: string, base: string): ReturnType<GitHostPort["openPullRequest"]> {
+    const r = await this.#read(prId);
+    if (r === undefined) throw new GitHostError("unavailable", "the Git host does not show the PR");
+    return r.pr.state === "open" && r.base !== base ? { ok: false, reason: "idempotency-conflict" } : { ok: true, pr: r.pr };
   }
 
   /** GitHub gives 404 also for a repository that the credential cannot read. This is not an absent branch or PR. */
@@ -260,6 +266,11 @@ const record = (answer: Pick<Answer, "status" | "data">): Record<string, unknown
   if (answer.status === 404) throw new GitHostError("unavailable", "the Git host does not have an object that must exist");
   return objectOf(answer.data);
 };
+function baseOf(pr: Record<string, unknown>): string {
+  const { ref } = objectOf(pr["base"]);
+  if (typeof ref !== "string") throw notValid("the PR");
+  return ref;
+}
 function commitOf(sha: unknown): string {
   const r = zCommit.safeParse(sha);
   if (!r.success) throw notValid("a commit");

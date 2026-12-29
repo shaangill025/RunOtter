@@ -48,7 +48,7 @@ function recorded(i: PublicationInput, code: CodeText): string {
     "Summary:", code.block(plan.summary, 3000), "Steps:", code.list(plan.steps, 3000),
     ...(plan.non_goals.length === 0 ? ["The plan names no non-goal."] : ["Non-goals:", code.list(plan.non_goals, 2000)]),
     "### Affected modules and changed paths",
-    "The agent wrote the names of the modules and of the files. The harness made the list of the changed files from the commit.", code.list(modulesOf(i), 7000),
+    "The agent wrote the names of the modules and of the files. The harness made the list of the changed files from the commit.", code.list(modulesOf(i, code), 7000),
     "### Plan versions",
     earlier.length === 0 ? "This run has no other version of the plan." : listed(earlier.map((p) => `- ${value(p.plan_id)}, version ${p.version}: ${ENDS[p.end]}`), 1500),
     "### Known limits",
@@ -67,7 +67,8 @@ function recorded(i: PublicationInput, code: CodeText): string {
 const MAX_COMPARISONS = 200_000;
 
 /** Each module with its changed paths, then the paths that are in no module. */
-function modulesOf({ plan, changed_paths }: PublicationInput): string[] {
+function modulesOf({ plan, changed_paths }: PublicationInput, code: CodeText): string[] {
+  const line = (text: string) => code.line(text);
   const nameOf = ({ name, paths }: PublicationInput["plan"]["modules"][number]) => `module ${line(name)}, permitted: ${paths.map(line).join(", ")}`;
   const changed = (p: string) => `  changed: ${line(p)}`;
   if (plan.modules.reduce((n, m) => n + m.paths.length, 0) * changed_paths.length > MAX_COMPARISONS)
@@ -80,7 +81,6 @@ function modulesOf({ plan, changed_paths }: PublicationInput): string[] {
   });
   return [...(rest.size === 0 ? [] : [`in no module of the plan: ${rest.size}`, ...[...rest].map(changed)]), ...all.flat()];
 }
-const line = (text: string) => text.replaceAll("\n", "\\n");
 
 function verification(i: PublicationInput, code: CodeText): string {
   const { results, evidence, candidate_sha: sha, task } = i;
@@ -103,7 +103,7 @@ function verification(i: PublicationInput, code: CodeText): string {
     code.list(task.criteria.map(({ text, proof }, n) => {
       const id = proof.type === "verify" ? `verify-${proof.script}` : `proof-${n}`, r = results.find((x) => x.check_id === id);
       const state = proof.type === "human-review" || i.open_criteria.includes(n) ? "open, a person must examine it" : r === undefined ? `${id}: no result` : `${id}: ${verdict(r, sha)}`;
-      return `criterion ${n}, ${proof.type}${"test" in proof ? ` ${line(proof.test)}` : ""}: ${state}\n${text}`;
+      return `criterion ${n}, ${proof.type}${"test" in proof ? ` ${code.line(proof.test)}` : ""}: ${state}\n${text}`;
     }), 5000),
   ].join("\n\n");
 }

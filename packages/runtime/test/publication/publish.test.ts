@@ -161,8 +161,49 @@ describe("a change by a person", () => {
     if (pr === undefined) throw new Error("no PR");
     pr.body = `${pr.body.replaceAll("\n", "\r\n")}\r\nI examined it.`;
     pr.title = "Better";
-    pr.base = "release";
     expect(await publication(s).port.publish(realInput(), never())).toEqual({ ok: true, pr_id: "1", branch: BRANCH });
+  });
+});
+
+describe("a PR with a different target branch", () => {
+  it("GIT-2 a person changed the target branch of the PR: the publication changes nothing and does not succeed", async () => {
+    const s = await GitHubServer.start(), { second, first } = data();
+    s.move(BRANCH, first);
+    await publication(s).port.publish(realInput({ candidate_sha: first }), never());
+    const pr = s.prs[0];
+    if (pr === undefined) throw new Error("no PR");
+    pr.base = "release";
+    s.requests.length = 0;
+    expect(await publication(s).port.publish(realInput({ candidate_sha: first }), never())).toEqual(refused("idempotency-conflict"));
+    expect(await publication(s).port.publish(realInput({ candidate_sha: second, expected_remote_sha: first }), never())).toEqual(refused("idempotency-conflict"));
+    expect([s.branch(BRANCH), s.prs.length, pr.base, s.requests.every((r) => r.method === "GET")]).toEqual([first, 1, "release", true]);
+    // The same content, and a person also moved the branch back: a push would be possible.
+    const again = await GitHubServer.start(), input = realInput({ expected_remote_sha: first });
+    again.move(BRANCH, first);
+    expect(await publication(again).port.publish(input, never())).toMatchObject({ ok: true });
+    again.move(BRANCH, first);
+    if (again.prs[0] !== undefined) again.prs[0].base = "release";
+    expect(await publication(again).port.publish(input, never())).toEqual(refused("idempotency-conflict"));
+    expect(again.branch(BRANCH)).toBe(first);
+    pr.base = "main";
+    expect(await publication(s).port.publish(realInput({ candidate_sha: first }), never())).toMatchObject({ ok: true });
+    // A PR that ended keeps its own reason.
+    pr.base = "release";
+    s.end(1, false, user("me"));
+    expect(await publication(s).port.publish(realInput({ candidate_sha: first }), never())).toEqual(refused("pull-request-ended"));
+  });
+
+  it("GIT-2 a change of the target branch immediately after the PR opened, or after the list, is also no success", async () => {
+    for (const isRepeated of [false, true]) {
+      const s = await GitHubServer.start();
+      if (isRepeated) await publication(s).port.publish(realInput(), never());
+      s.fault = (r) => {
+        if (/\/pulls\/1$/.test(r.path) && s.prs[0] !== undefined) s.prs[0].base = "release";
+        return undefined;
+      };
+      expect(await publication(s).port.publish(realInput(), never()), String(isRepeated)).toEqual(refused("idempotency-conflict"));
+      expect(s.prs).toHaveLength(1);
+    }
   });
 });
 

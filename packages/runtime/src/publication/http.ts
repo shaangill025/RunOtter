@@ -200,10 +200,10 @@ export class ApiClient {
   }
 }
 
-/** Text of the server: only data. */
+/** Text of the server: only data. It can repeat the token and is not cut: a caller must hide secrets first and cut then. */
 export function messageOf(data: unknown): string {
   if (typeof data !== "object" || data === null) return "";
   const { message, errors } = data as { message?: unknown; errors?: unknown };
   const more = (Array.isArray(errors) ? errors : []).map((e: unknown) => (typeof e === "string" ? e : typeof e === "object" && e !== null && "message" in e && typeof e.message === "string" ? e.message : ""));
-  return [typeof message === "string" ? message : "", ...more].filter((m) => m !== "").join(": ").slice(0, 500);
+  return [typeof message === "string" ? message : "", ...more].filter((m) => m !== "").join(": ");
 }

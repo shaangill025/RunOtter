@@ -118,6 +118,37 @@ describe("text that is not of the harness", () => {
     for (let n = 960; n <= 1000; n += 4) expect(body(over(`${"x ".repeat(n / 2)}${s}`))).not.toContain(s.slice(0, 8));
   });
 
+  /** `t` is the only text of an agent or a person in the PR. */
+  const inAll = (t: string): string => {
+    const good = makePlan("0042"), r = text({
+      explanation: t, unanswered_questions: [t], changed_paths: [t], masked_paths: [t], task: { ...TASK, goal: t, criteria: [{ text: t, proof: { type: "test", test: t } }] },
+      plan: { ...good, summary: t, steps: [t], non_goals: [t], assumptions: [t], modules: [{ name: t, paths: [t] }] },
+    });
+    return `${r.title}\n${r.body}`;
+  };
+  // Built from parts, because the CI scans the files for keys.
+  const KEYS = { GitHub: ["gh", "p_", "aB3dE6gH9k".repeat(4).slice(0, 36)].join(""), AWS: ["AK", "IA", "QW3RTY7UIOP5ASDF"].join(""), "a header": `authorization: bearer ${"zX8cV7bN6m".repeat(3)}` };
+  const valueOf = (key: string) => key.split(" ").at(-1) ?? "";
+
+  it.each(Object.entries(KEYS))("SEC-6 hides a secret (%s) next to each sign that the PR changes, in each field", (_name, key) => {
+    for (const sign of ["\n", "\r", "\r\n", "\t", "\0", "\u000b", "\u000c", "\u001b", "\u0085", "\u200b", "\u2028", "\u202e", "\ufeff", "\ufe0f", "\u{e0101}", "\u00e9", "`".repeat(20)])
+      expect(inAll(`billing${sign}${key}${sign}end`), JSON.stringify(sign)).not.toContain(valueOf(key).slice(0, 12));
+    for (const space of ["\r", "\r\n", "\u000b", "\u000c"]) expect(inAll(key.replaceAll(" ", space)), JSON.stringify(space)).not.toContain(valueOf(key).slice(0, 12));
+  });
+
+  it("SEC-6 hides a secret that has invisible characters in it", () => {
+    for (const sign of ["\u200b", "\u00ad", "\ufe0f", "\u{e0101}", "\0", "\u034f"]) {
+      const all = inAll(`billing ${KEYS.GitHub.slice(0, 12)}${sign}${KEYS.GitHub.slice(12, 20)}${sign}${KEYS.GitHub.slice(20)} end`);
+      for (const p of [KEYS.GitHub.slice(0, 12), KEYS.GitHub.slice(12, 20), KEYS.GitHub.slice(20)]) expect(all, JSON.stringify(sign)).not.toContain(p);
+      expect(all).toContain("billing [secret hidden] end");
+    }
+  });
+
+  it("RUN-10 shows a variation selector and each other character that has no form of its own", () => {
+    const all = body({ explanation: "a\ufe0fb\ufe00c\u{e0101}d\u034fe\u180bf\u17b4g e\u0301" });
+    expect(all).toContain("a\\u{fe0f}b\\u{fe00}c\\u{e0101}d\\u{34f}e\\u{180b}f\\u{17b4}g e\u0301");
+  });
+
   it("RUN-10 shows an invisible character, for example one that changes the direction of the text", () => {
     const all = body({ explanation: "a\u202eb\u200bc\0d\u{e0041}e\ud800f \u00e9\u{1f600}" });
     expect(all).toContain("a\\u{202e}b\\u{200b}c\\u{0}d\\u{e0041}e\ufffdf \u00e9\u{1f600}");
@@ -135,6 +166,27 @@ describe("text that is not of the harness", () => {
     expect(part(with_, STATED)).toContain("All tests passed.");
     for (const p of [RECORDED, VERIFICATION]) expect(part(with_, p)).toBe(part(without, p));
     expect(without).toContain("The agent gave no explanation.");
+  });
+});
+
+describe("the reader of the suite", () => {
+  it("RUN-10 SEC-6 finds an active mention next to each form that ends or hides a code span or a block", () => {
+    for (const [name, markdown] of Object.entries({
+      "a table with no sign at the start": "a | b\n--- | ---\n` | x\n@octocat | `",
+      "a sign of a table in a span": "a | b\n--- | ---\n`x | @octocat`",
+      "a line between two signs": "`\n___\n@octocat `",
+      "a line of = between two signs": "`\n===\n@octocat `",
+      "a fence in a comment of HTML": "<!--\n```\n-->\n@octocat",
+      "a fence in a block of HTML": "<details>\n```\n</details>\n\n@octocat",
+      "a sign in an attribute": "<a title=\"`\">@octocat` x",
+      "a sign in an address": "<https://a.com/`>@octocat`",
+      "a fence in an entry of a list": "- a\n  ```\n@octocat",
+      "a fence with a mark of a list": "- ```\n@octocat\n```",
+      "a span of two lines before a mention": "`x\n` @octocat `",
+      "a sign with no effect": "\\` @octocat `x`",
+      "a line end of one character": "```\rx\r```\r@octocat",
+    })) expect(activeMarkdown(markdown), name).toContain("@octocat");
+    for (const markdown of ["`@octocat` x", "```\n@octocat\n``\n<img>\n````\nx", "~~~ a\n```\n@octocat\n~~~\nx", "| `@octocat` | ``@octocat ` `` |"]) expect(activeMarkdown(markdown)).not.toMatch(/@octocat|</);
   });
 });
 
@@ -161,6 +213,14 @@ describe("the length", () => {
     expect(part(all, STATED)).toContain("The harness cut the text above");
     expect(part(all, RECORDED)).toContain("**5000 masked files are different from the start commit.**");
     expect(all.match(/\*\*\d+ more are not shown here/g)?.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it("RUN-10 the title has no reference that can close an issue at a merge", () => {
+    for (const reference of ["#12", "GH-12", "gh-12", "my-co/billing#12", "my-co/billing/GH-12", "https://github.com/my-co/billing/issues/12", "HTTP://github.com/my-co/billing/pull/12"]) {
+      const { title } = text({ task: { ...TASK, goal: `Fixes ${reference} now` } });
+      expect(title).not.toMatch(/#\d|gh-\d|:\/\//i);
+      expect(title).toMatch(/12 now$/);
+    }
   });
 
   it("RUN-10 the title has one line with a limit", () => {

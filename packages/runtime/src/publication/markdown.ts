@@ -3,6 +3,9 @@ import { hideSecrets } from "@harness/verification";
 
 export const bytesOf = (text: string): number => Buffer.byteLength(text);
 
+/** Control and format characters, and each other character that has no form of its own, for example a variation selector. */
+const INVISIBLE = /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+
 /** Text of an agent, a person, or a file name that the PR shows only as code: it makes no mention, no link, and no HTML. */
 export class CodeText {
   readonly #secrets: readonly string[];
@@ -13,14 +16,22 @@ export class CodeText {
   }
 
   /**
-   * Shows each invisible character, for example one that changes the direction of the text, and then hides the known forms of
-   * secrets. The other order is not correct: a removed character could complete a secret.
+   * Hides the known forms of secrets, and then shows each invisible character, for example one that changes the direction of
+   * the text. The other order is not correct: the sign for a character can hide the start or the end of a secret.
+   *
+   * If a secret is there only without the invisible characters, the text loses them, and the secret is hidden.
    */
   clean(text: string): string {
-    const visible = text.toWellFormed().replace(/\r\n?/g, "\n").replace(/[^\P{C}\n\t]|[\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
-    const hidden = hideSecrets(Buffer.from(visible), this.#secrets).toString("utf8");
+    const hide = (t: string) => hideSecrets(Buffer.from(t), this.#secrets).toString("utf8");
+    const hidden = hide(text.toWellFormed()).replace(/\r\n?/g, "\n"), bare = hidden.replace(INVISIBLE, ""), safe = hide(bare);
+    const visible = safe === bare ? hidden.replace(INVISIBLE, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`) : safe;
     // The fence of a block is longer than each run of this sign, so a long run would use the space of the PR two times more.
-    return hidden.replace(/`{17,}/g, (run) => `${"`".repeat(16)}[${run.length - 16} more]`);
+    return visible.replace(/`{17,}/g, (run) => `${"`".repeat(16)}[${run.length - 16} more]`);
+  }
+
+  /** A clean text in one line. The signs for a line end come last, because an `n` before a secret hides its start. */
+  line(text: string): string {
+    return this.clean(text).replaceAll("\n", "\\n");
   }
 
   /** A block that ends only where the harness ends it: its fence is longer than each fence in the text. */
@@ -65,9 +76,12 @@ function cut(text: string, limit: number): [string, boolean] {
   return [bytes.toString("utf8", 0, end), true];
 }
 
-/** The title is not code, so the signs of a mention and of a reference change. GitHub accepts 256 characters. */
+/**
+ * The title is not code, so the signs of a mention, of a reference, and of an address change: a squash merge copies the title
+ * into the commit, and there `Fixes GH-12` or the address of an issue can close it. GitHub accepts 256 characters.
+ */
 export function titleOf(text: string, code: CodeText): string {
-  const line = code.clean(text).replace(/\s+/g, " ").trim().replaceAll("@", "(at)").replace(/#(?=\d)/g, "no. ");
+  const line = code.clean(text).replace(/\s+/g, " ").trim().replaceAll("@", "(at)").replace(/(?:#|\bgh-)(?=\d)/gi, "no. ").replaceAll("://", ": //");
   const [start, isCut] = cut(line, 200);
   return isCut ? `${start}...` : line;
 }

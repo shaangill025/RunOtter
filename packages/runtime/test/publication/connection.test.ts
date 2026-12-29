@@ -44,6 +44,21 @@ describe("the token", () => {
     for (const secret of [TOKEN, basic]) expect(parts.map((p) => p.split("\n").find((l) => l.includes(secret))).filter((l) => l !== undefined)).toEqual([]);
   });
 
+  it("RUN-10 no part of the token is in an error, also if a limit of the length cuts the text of the server", async () => {
+    const s = await GitHubServer.start(), basic = Buffer.from(`x-access-token:${TOKEN}`).toString("base64");
+    for (const secret of [TOKEN, basic]) for (const limit of [300, 500, 1000]) for (const shown of [8, 12]) {
+      // The status and the words of the harness before the text have fewer than 60 characters.
+      for (const length of [limit - shown, limit - shown - 40]) for (const status of [403, 422]) {
+        s.fault = (r) => (status === 403 || r.method === "POST" && r.path.endsWith("/pulls") ? { status, body: { message: "x".repeat(length) + secret, errors: [{ message: "y".repeat(length) + secret }] } } : undefined);
+        const { port, problems } = publication(s);
+        expect(await port.publish(realInput(), never())).toEqual({ ok: false, reason: "unavailable" });
+        const error = await port.readPullRequest(facts).then(() => "", (e: unknown) => (e instanceof Error ? e.message : ""));
+        expect(problems).toHaveLength(1);
+        for (const text of [...problems, error]) expect(text).not.toContain(secret.slice(0, 6));
+      }
+    }
+  });
+
   it("RUN-10 a token with a form that is not correct sends nothing, and the error does not show it", async () => {
     const s = await GitHubServer.start();
     for (const token of ["short", `${TOKEN}\r\nx-other: 1`, ""]) {
