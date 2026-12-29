@@ -33,7 +33,8 @@ export function complete(answer: Answer): Answer {
   return answer;
 }
 
-export const isEmpty = (b: AssistantBlock): boolean => b.type === "text" && b.text === "";
+/** A provider refuses a text with no characters or only spaces in a later request. */
+export const isEmpty = (b: AssistantBlock): boolean => b.type === "text" && b.text.trim() === "";
 
 const MAX_STREAM = 64 * 1024 * 1024;
 

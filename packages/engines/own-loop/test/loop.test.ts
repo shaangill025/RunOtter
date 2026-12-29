@@ -206,6 +206,23 @@ describe.each(FORMATS)("%s", (format) => {
     for (const s of o.sent) expect(Number(s.headers["x-harness-context-tokens"])).toBeLessThanOrEqual(29_000);
   });
 
+  it("CTX-4 the answers of the person stay when their step is removed", async () => {
+    const long = step(format, [tool("bash", { command: `echo ${"y".repeat(8000)}` })]);
+    const o = await play(format, [step(format, [question(false)]), ...Array<ProviderStep>(9).fill(long), end], {
+      context: { ask: () => Promise.resolve({ answer: "Round half up." }) }, model: { context_window: 20_000, max_output_tokens: 1000, input_addition: 0 },
+    });
+    const text = o.sent.at(-1)?.text ?? "";
+    expect(text).toMatch(/The harness removed \d+ older steps/);
+    expect(text.match(/Round half up\./g)).toHaveLength(1);
+    expect(text).toContain("Up or down?");
+  });
+
+  it("RUN-5 a tool that does not end after a stop is named in the result", async () => {
+    const never: ToolPort["bash"] = () => new Promise(() => undefined);
+    const o = await play(format, [step(format, [tool("bash", { command: "x" })])], { context: { tools: Object.assign(new FakeTools(), { bash: never }) }, options: { grace_ms: 20 } }, (e, stop) => { if (e.type === "usage") setTimeout(stop, 20); });
+    expect(resultOf(o)).toMatchObject({ result: "stopped", detail: expect.stringContaining("not known") as string });
+  });
+
   it("CTX-4 necessary parts that are too large end the session with a clear cause and no call", async () => {
     const o = await play(format, [], { model: { context_window: 2000, max_output_tokens: 1000 } });
     expect(resultOf(o)).toMatchObject({ result: "error", detail: expect.stringContaining("the necessary context has") as string });
@@ -273,7 +290,8 @@ describe("the start of a session", () => {
     const loop = new OwnLoop({ model: modelOf("anthropic-messages") });
     const session = loop.start(await loop.prepare(makeRunContext({ tools, gateway: { baseUrl, runKey: "k" } })), makeDelivery());
     for await (const e of session.events) if (e.type === "session") break;
-    await session.stop("stop-command");
+    // No `stop`: the end of the reader is sufficient. The answer would be complete after 30 ms.
+    await new Promise((done) => setTimeout(done, 200));
     expect(tools.calls).toEqual([]);
   });
   it("CTX-3 the runtime gets the hash of the prompt and a version of each tool", () => {
@@ -284,7 +302,7 @@ describe("the start of a session", () => {
     const o = await play("anthropic-messages", [step("anthropic-messages", [say(JSON.stringify(DRAFT))])], {
       context: { phase: "planning" }, delivery: { phase: "planning", reason: "revision", plan: makePlan("0042"), manifest: MANIFEST, feedback: [{ type: "plan-comment", plan_id: "0042-p1", text: "Add a test." }] },
     });
-    expect(o.sent[0]?.text).toContain("# Earlier plan\\nIt is not approved.");
+    expect(o.sent[0]?.text).toMatch(/# Earlier plan\\nNo person approved it[^[]*\[data test-mark from \\"the earlier plan\\"\]/);
     expect(o.sent[0]?.text).not.toContain("# Approved plan\\n");
     expect(o.sent[0]?.text).toContain(`[data ${MARK} from \\"the comment of a person about the plan 0042-p1\\"]\\nAdd a test.`);
   });

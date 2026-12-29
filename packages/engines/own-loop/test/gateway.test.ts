@@ -27,7 +27,7 @@ it.each(FORMATS)("GW-1 GW-4 CTX-5 a full session operates through the real gatew
   const { run_key: runKey } = await gateway.openRun(access);
 
   const tools = new FakeTools([file("a", "text")]);
-  const loop = new OwnLoop({ model: modelOf(format, { alias }) });
+  const loop = new OwnLoop({ model: modelOf(format, { alias }), wait: () => Promise.reject(new Error("a repetition of the call")) });
   const session = loop.start(await loop.prepare(makeRunContext({ tools, policy: makePolicy({ models: ["default", "other"] }), gateway: { baseUrl, runKey } })), makeDelivery());
   const events = [];
   for await (const e of session.events) events.push(e);

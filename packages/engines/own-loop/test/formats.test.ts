@@ -62,6 +62,8 @@ describe.each(FORMATS)("GW-4 %s: the stream", (format) => {
     for (const i of events.keys()) {
       const twice = events.flatMap((e, j) => (i === j ? [e, e] : [e]));
       const answer = await read(format, twice).catch(() => undefined);
+      // Only this format has a number for each event.
+      if (format === "openai-responses") expect(answer).toEqual(full);
       for (const b of answer?.blocks ?? []) if (b.type === "call" && "input" in b) expect(full.blocks).toContainEqual(b);
     }
   });
@@ -69,6 +71,9 @@ describe.each(FORMATS)("GW-4 %s: the stream", (format) => {
     await expect(read(format, streamEvents(format, replyOf({ error: "too busy" })))).rejects.toThrow("too busy");
     await expect(read(format, ["data: {\n\n", ...events])).rejects.toThrow("cannot be read");
     await expect(read(format, ["data: 1\n\n", ...events])).rejects.toThrow("not an object");
+  });
+  it("GW-4 a text of only spaces does not go back, because a provider refuses it", async () => {
+    expect((await read(format, streamEvents(format, replyOf({ parts: [say(" \n"), write("a")] })))).blocks.map((b) => b.type)).toEqual(["call"]);
   });
   it("GW-4 two calls with one ID give no answer", async () => {
     const same = events.map((e) => e.replaceAll("toolu_2", "toolu_1").replaceAll("call_2", "call_1"));

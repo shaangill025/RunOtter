@@ -64,13 +64,13 @@ const applies = (folder: string, patterns: readonly string[], paths: readonly st
 const short = (s: string) => (s.length > SETTINGS.text_characters ? `${s.slice(0, SETTINGS.text_characters)} [the harness removed the remaining text]` : s);
 
 /**
- * The same action can occur more than one time, so each end is for the newest action that has none. An action with no end
- * can have an effect, so its result is not known.
+ * The same action can occur more than one time. The actions operate one after the other, so an end is for the newest one.
+ * An action with no end can have an effect, so its result is not known.
  */
 function earlierActions(events: readonly RunEvent[]): { kind: string; target: string; digest: string; end: string }[] {
   const actions: { kind: string; target: string; digest: string; end: string }[] = [], none = "the result is not known";
   for (const e of events) {
-    const end = (digest: string, text: string) => { const a = actions.findLast((x) => x.digest === digest && x.end === none); if (a !== undefined) a.end = text; };
+    const end = (digest: string, text: string) => { const a = actions.findLast((x) => x.digest === digest); if (a !== undefined) a.end = text; };
     for (const { payload: { action: a } } of all([e], "action.requested")) actions.push({ kind: a.kind, target: a.target, digest: a.digest, end: none });
     for (const { payload: p } of all([e], "action.completed")) end(p.action_digest, "completed");
     for (const { payload: p } of all([e], "action.failed")) end(p.action_digest, "failed");
