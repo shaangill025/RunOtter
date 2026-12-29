@@ -203,7 +203,7 @@ export class GitHubServer {
     if (method === "POST" && path === "/pulls") {
       const { title, body, head, base } = JSON.parse(text) as { title: string; body: string; head: string; base: string };
       if (this.branch(head) === undefined || body.length > 65_536 || title.length > 256) return [422, { message: "Validation Failed", errors: [{ field: "head", code: "invalid" }] }];
-      if (this.prs.some((p) => p.ended === undefined && p.head === head && p.base === base)) return [422, { message: "Validation Failed", errors: [{ message: `A pull request already exists for ${OWNER}:${head}.` }] }];
+      if (this.prs.some((p) => p.ended === undefined && p.head === head && p.base === base && p.repo === `${OWNER}/${NAME}`)) return [422, { message: "Validation Failed", errors: [{ message: `A pull request already exists for ${OWNER}:${head}.` }] }];
       return [201, this.#view(this.addPr({ title, body, head, base }))];
     }
     if (method !== "GET") return none;
@@ -270,6 +270,7 @@ export function publication(s: GitHubServer, over: Partial<PublicationOptions> =
   return { problems, clock, port: new Publication({ credential: () => TOKEN, address: s.address, clock, on_problem: (m) => problems.push(m), ...over }) };
 }
 
+export const GIT_HOST = { kind: "github", owner: OWNER, name: NAME, credential: "github" } as const;
 export const realInput = (over: Partial<PublicationInput> = {}): PublicationInput => {
   const { git_folder, start, second } = data();
   return makePublicationInput({ git_folder, candidate_sha: second, run: makeRunIdentity({ start_commit: start, target_commit: start }), cost: microUsd(1_234_567n), ...over });

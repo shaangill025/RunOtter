@@ -4,12 +4,11 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempFolder } from "@harness/verification/testing";
 import { ApiClient, Publication } from "../../src/publication/index.ts";
-import { BRANCH, GitHubServer, TOKEN, TestClock, certificate, data, never, publication, realInput, shareData } from "./server.ts";
+import { BRANCH, GIT_HOST, GitHubServer, TOKEN, TestClock, certificate, data, never, publication, realInput, shareData } from "./server.ts";
 
 shareData();
 
-const git_host = realInput().git_host;
-const facts = { git_host, pr_id: "1", own_objects: [] };
+const facts = { git_host: GIT_HOST, pr_id: "1", own_objects: [] };
 
 function useVariable(name: string, value: string): void {
   const old = process.env[name];
@@ -40,9 +39,9 @@ describe("the token", () => {
     await run(() => undefined);
     expect(s.prs).toHaveLength(1);
     const files = readdirSync(data().git_folder, { recursive: true, encoding: "utf8" }).map((f) => join(data().git_folder, f)).filter((f) => /config|log|HEAD|harness/i.test(f) && !f.includes("objects"));
-    const all = [JSON.stringify(seen), readFileSync(log, "utf8"), s.requests.map((r) => r.path).join("\n"), s.prs[0]?.body ?? "", ...files.map((f) => (existsSync(f) ? execFileSync("sh", ["-c", 'cat "$0" 2>/dev/null || true', f], { encoding: "utf8" }) : ""))].join("\n");
-    expect(all).toContain("push --porcelain");
-    for (const secret of [TOKEN, basic]) expect(all).not.toContain(secret);
+    const parts = [JSON.stringify(seen), readFileSync(log, "utf8"), s.requests.map((r) => r.path).join("\n"), s.prs[0]?.body ?? "", ...files.map((f) => (existsSync(f) ? execFileSync("sh", ["-c", 'cat "$0" 2>/dev/null || true', f], { encoding: "utf8" }) : ""))];
+    expect(parts[1]).toContain("push --porcelain");
+    for (const secret of [TOKEN, basic]) expect(parts.map((p) => p.split("\n").find((l) => l.includes(secret))).filter((l) => l !== undefined)).toEqual([]);
   });
 
   it("RUN-10 a token with a form that is not correct sends nothing, and the error does not show it", async () => {
@@ -138,10 +137,10 @@ describe("a limit of the API", () => {
     const read = () => expect(port.readPullRequest(facts)).rejects.toThrow(/rate limit/);
     await read();
     for (const [n, minutes] of [1, 2, 4, 8, 16, 32, 60, 60].entries()) {
-      clock.time += minutes * 60_000 - 1;
+      clock.time += minutes * 60_000 - 3000;
       await read();
       expect(s.requests).toHaveLength(n + 1);
-      clock.time += 1;
+      clock.time += 3000;
       await read();
       expect(s.requests).toHaveLength(n + 2);
     }

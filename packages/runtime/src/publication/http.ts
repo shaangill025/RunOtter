@@ -19,6 +19,9 @@ export class GitHostError extends Error {
   }
 }
 
+/** The token, and the form in which git sends it. A server can repeat both. */
+export const formsOf = (token: string): string[] => [token, Buffer.from(`x-access-token:${token}`).toString("base64")];
+
 export interface Clock {
   now(): number;
   sleep(ms: number, signal: AbortSignal | undefined): Promise<void>;
@@ -191,7 +194,7 @@ export class ApiClient {
       r.end(body);
     }).catch((e: unknown) => {
       if (signal?.aborted === true) throw new GitHostError("aborted", "the request was stopped");
-      const message = hideSecrets(Buffer.from(e instanceof Error ? e.message : "unknown"), [token]).toString("utf8").slice(0, 300);
+      const message = hideSecrets(Buffer.from(e instanceof Error ? e.message : "unknown"), formsOf(token)).toString("utf8").slice(0, 300);
       throw new GitHostError("unavailable", `the Git host gave no answer: ${message}`);
     });
   }

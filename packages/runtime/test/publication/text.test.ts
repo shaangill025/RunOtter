@@ -8,10 +8,16 @@ const text = (over: Partial<PublicationInput> = {}) => pullRequestText(makePubli
 const body = (over: Partial<PublicationInput> = {}) => text(over).body;
 /** The text of one part. A title in a block of code is not a title. */
 function part(all: string, title: string): string {
-  const lines = all.split("\n"), isActive = (n: number) => activeMarkdown(lines.slice(0, n + 1).join("\n")).endsWith(lines[n] ?? "");
-  const start = lines.findIndex((l, n) => l === `## ${title}` && isActive(n));
-  const end = lines.findIndex((l, n) => n > start && l.startsWith("## ") && isActive(n));
-  return lines.slice(start, end === -1 ? undefined : end).join("\n");
+  const parts = new Map<string, string[]>();
+  let fence = "", now: string[] = [];
+  for (const l of all.split("\n")) {
+    const mark = /^`{3,}$/.exec(l)?.[0] ?? "";
+    if (fence === "" && l.startsWith("## ")) parts.set(l.slice(3), now = []);
+    now.push(l);
+    if (fence === "") fence = mark;
+    else if (mark.length >= fence.length) fence = "";
+  }
+  return parts.get(title)?.join("\n") ?? "";
 }
 const RECORDED = "Recorded by the harness", VERIFICATION = "Verification", STATED = "Stated by the agent, not verified";
 const proof = (over = {}): PublicationInput["results"][number] =>
@@ -133,6 +139,13 @@ describe("text that is not of the harness", () => {
 });
 
 describe("the length", () => {
+  it("RUN-10 a plan with many modules and many files does not stop the harness", () => {
+    const paths = Array.from({ length: 4000 }, (_, n) => `src/${n}/${"d/".repeat(20)}x`), start = Date.now();
+    const all = body({ changed_paths: paths, masked_paths: paths, plan: { ...makePlan("0042"), modules: paths.map((p) => ({ name: p, paths: [`**/${p}`] })) } });
+    expect(Date.now() - start).toBeLessThan(5000);
+    expect(all).toContain("too many files to show them for each module: 4000 changed files, 4000 modules");
+  });
+
   it("RUN-10 a PR with the maximum of each text is short enough, keeps each part, and names what is missing", () => {
     const long = "\u20ac`".repeat(5000), many = Array.from({ length: 5000 }, (_, n) => `src/${n}/${"d/".repeat(40)}x`), good = makePlan("0042");
     const all = body({

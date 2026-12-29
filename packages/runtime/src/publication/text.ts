@@ -31,8 +31,9 @@ export function pullRequestText(i: PublicationInput, secrets: readonly string[])
 
 function recorded(i: PublicationInput, code: CodeText): string {
   const { plan, history, masked_paths, changed_paths, unanswered_questions } = i;
-  const masks = masked_paths.map(foldPath), isMasked = (path: string) => masks.some((m) => foldPath(path) === m || foldPath(path).startsWith(`${m}/`));
-  const changedMasked = changed_paths.filter(isMasked);
+  const masks = new Set(masked_paths.map(foldPath));
+  // A masked folder hides each file in it.
+  const changedMasked = changed_paths.filter((path) => foldPath(path).split("/").some((_, n, parts) => masks.has(parts.slice(0, n + 1).join("/"))));
   const usd = i.cost.toString().padStart(7, "0"), earlier = history.plans.filter((p) => p.plan_id !== plan.id);
   const lines = [
     "## Recorded by the harness",
@@ -62,15 +63,22 @@ function recorded(i: PublicationInput, code: CodeText): string {
   return lines.join("\n\n");
 }
 
+/** Each comparison of a pattern and a path takes time, and the agent controls the number of both. */
+const MAX_COMPARISONS = 200_000;
+
 /** Each module with its changed paths, then the paths that are in no module. */
 function modulesOf({ plan, changed_paths }: PublicationInput): string[] {
+  const nameOf = ({ name, paths }: PublicationInput["plan"]["modules"][number]) => `module ${line(name)}, permitted: ${paths.map(line).join(", ")}`;
+  const changed = (p: string) => `  changed: ${line(p)}`;
+  if (plan.modules.reduce((n, m) => n + m.paths.length, 0) * changed_paths.length > MAX_COMPARISONS)
+    return [`too many files to show them for each module: ${changed_paths.length} changed files, ${plan.modules.length} modules`, ...changed_paths.map(changed), ...plan.modules.map(nameOf)];
   const rest = new Set(changed_paths);
-  const all = plan.modules.map(({ name, paths }) => {
-    const own = changed_paths.filter((c) => paths.some((p) => matchesPath(p, c)));
+  const all = plan.modules.map((m) => {
+    const own = changed_paths.filter((c) => m.paths.some((p) => matchesPath(p, c)));
     for (const p of own) rest.delete(p);
-    return [`module ${line(name)}, permitted: ${paths.map(line).join(", ")}`, ...(own.length === 0 ? ["  no changed file"] : own.map((p) => `  changed: ${line(p)}`))];
+    return [nameOf(m), ...(own.length === 0 ? ["  no changed file"] : own.map(changed))];
   });
-  return [...(rest.size === 0 ? [] : [`in no module of the plan: ${rest.size}`, ...[...rest].map((p) => `  changed: ${line(p)}`)]), ...all.flat()];
+  return [...(rest.size === 0 ? [] : [`in no module of the plan: ${rest.size}`, ...[...rest].map(changed)]), ...all.flat()];
 }
 const line = (text: string) => text.replaceAll("\n", "\\n");
 

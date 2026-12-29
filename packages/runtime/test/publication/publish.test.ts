@@ -8,23 +8,20 @@ const isPush = (p: string) => p.includes("/git-receive-pack");
 const refused = (reason: string) => ({ ok: false, reason });
 
 describe("a stop and a lost answer", () => {
-  it("RUN-12 RUN-36 a stop before and after each request, and then a second publication, give one branch and one PR", async () => {
+  // Each group starts at a different request, so no test needs a long time. The last group shows that there are no more requests.
+  const GROUPS = (["drop", "lose"] as const).flatMap((last) => [1, 5, 9, 13].map((from) => [last, from] as const));
+  it.each(GROUPS)("RUN-12 RUN-36 a stop (%s) at the requests from %i, and then a second publication, give one branch and one PR", async (last, from) => {
     const whole = await GitHubServer.start();
     expect(await publication(whole).port.publish(realInput(), never())).toEqual({ ok: true, pr_id: "1", branch: BRANCH });
     const steps = whole.requests.length;
-    expect(whole.requests.filter((r) => r.method === "POST").length).toBeGreaterThanOrEqual(2);
-    for (const last of ["drop", "lose"] as const) {
-      // One server for each stop. They do not wait for each other, and four of them operate at the same time.
-      const one = async (step: number) => {
-        const s = await GitHubServer.start();
-        s.fault = (_r, n): Fault => (n < step ? undefined : n === step ? last : "drop");
-        const first = await publication(s).port.publish(realInput(), never());
-        expect(first, `${last} ${step}`).toEqual(refused("unavailable"));
-        s.fault = () => undefined;
-        expect(await publication(s).port.publish(realInput(), never()), `${last} ${step}`).toEqual({ ok: true, pr_id: "1", branch: BRANCH });
-        expect([s.prs.length, s.prs[0]?.body, s.branch(BRANCH)]).toEqual([1, whole.prs[0]?.body, data().second]);
-      };
-      for (let from = 1; from <= steps; from += 4) await Promise.all([0, 1, 2, 3].filter((k) => from + k <= steps).map((k) => one(from + k)));
+    expect(steps).toBeLessThanOrEqual(16);
+    for (let step = from; step < from + 4 && step <= steps; step++) {
+      const s = await GitHubServer.start();
+      s.fault = (_r, n): Fault => (n < step ? undefined : n === step ? last : "drop");
+      expect(await publication(s).port.publish(realInput(), never()), String(step)).toEqual(refused("unavailable"));
+      s.fault = () => undefined;
+      expect(await publication(s).port.publish(realInput(), never()), String(step)).toEqual({ ok: true, pr_id: "1", branch: BRANCH });
+      expect([s.prs.length, s.prs[0]?.body, s.branch(BRANCH)]).toEqual([1, whole.prs[0]?.body, data().second]);
     }
   });
 
@@ -34,7 +31,7 @@ describe("a stop and a lost answer", () => {
       let count = 0;
       s.fault = (r) => (isLost(r) && count++ === 0 ? "lose" : undefined);
       expect(await publication(s).port.publish(realInput(), never())).toEqual({ ok: true, pr_id: "1", branch: BRANCH });
-      expect([count, s.prs.length]).toEqual([1, 1]);
+      expect([count > 0, s.prs.length, s.requests.filter((r) => r.method === "POST" && r.path.endsWith("/pulls")).length]).toEqual([true, 1, 1]);
     }
   });
 

@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { zEvent } from "@harness/contracts";
-import { BRANCH, GitHubServer, NAME, OWNER, TOKEN, TestClock, data, never, publication, realInput, shareData, user } from "./server.ts";
+import { BRANCH, GIT_HOST, GitHubServer, NAME, OWNER, TOKEN, TestClock, data, never, publication, realInput, shareData, user } from "./server.ts";
 import { ApiClient, GitHubHost } from "../../src/publication/index.ts";
 import { readFileSync } from "node:fs";
 
 shareData();
-const git_host = realInput().git_host;
-const read = (own_objects: readonly string[] = []) => ({ git_host, pr_id: "1", own_objects });
+const read = (own_objects: readonly string[] = []) => ({ git_host: GIT_HOST, pr_id: "1", own_objects });
 
 async function opened() {
   const s = await GitHubServer.start(), p = publication(s);

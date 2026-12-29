@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import type { GitHostEntry, PublicationInput, PublicationPort, PublicationRefusal, PullRequestFacts } from "@harness/contracts";
 import { hideSecrets } from "@harness/verification";
 import { GitHubHost } from "./github.ts";
-import { ApiClient, CLOCK, type Clock, GitHostError } from "./http.ts";
+import { ApiClient, CLOCK, type Clock, GitHostError, formsOf } from "./http.ts";
 import { pullRequestText } from "./text.ts";
 
 export { GitHubHost, type GitHubOptions } from "./github.ts";
@@ -59,7 +59,7 @@ export class Publication implements PublicationPort {
     try {
       token = await this.#o.credential(i.git_host.credential);
       const host = this.#host(i.git_host, token, { signal, git_folder: i.git_folder });
-      const request = { branch: i.branch, base: i.target_branch, ...pullRequestText(i, [token]), idempotency_key: i.idempotency_key };
+      const request = { branch: i.branch, base: i.target_branch, ...pullRequestText(i, formsOf(token)), idempotency_key: i.idempotency_key };
 
       // Before the push: nothing must change for a PR that a person ended or that has a different content.
       const found = await host.pullRequestsOf(i.branch);
@@ -113,6 +113,6 @@ const refusalOf = (reason: "idempotency-conflict" | "branch-moved" | "unknown-br
 
 /** A new error, because the text, the stack, and the cause of the old one can contain the token. */
 function withoutToken(e: unknown, token: string): Error {
-  const message = hideSecrets(Buffer.from(e instanceof Error ? e.message : "unknown error"), [token]).toString("utf8").slice(0, 1000);
+  const message = hideSecrets(Buffer.from(e instanceof Error ? e.message : "unknown error"), formsOf(token)).toString("utf8").slice(0, 1000);
   return e instanceof GitHostError ? new GitHostError(e.kind, message) : new Error(message);
 }
