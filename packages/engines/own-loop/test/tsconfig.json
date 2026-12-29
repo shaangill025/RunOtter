@@ -4,7 +4,12 @@
     "composite": true,
     "rootDir": ".",
     "outDir": "../dist/test",
-    "tsBuildInfoFile": "../dist/test.tsbuildinfo"
+    "tsBuildInfoFile": "../dist/test.tsbuildinfo",
+    "paths": {
+      "@harness/gateway": [
+        "../../../gateway/src/index.ts"
+      ]
+    }
   },
   "include": [
     "**/*.ts"
