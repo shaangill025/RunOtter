@@ -22,6 +22,8 @@ const hasUnsafePart = (p: string) =>
 
 /** A path in a repository: relative, with `/`, and with no `.` or `..` part. */
 export const zRepoPath = zText.refine((p) => !hasUnsafePart(p), "the path must be relative and normalized");
+/** The top folder of a repository. It is not a `zRepoPath`: only a read can name it, and the read gives the names in it. */
+export const ROOT_FOLDER = ".";
 /** A pattern for repository paths. `matchesPath` gives the meaning of `*`, `?`, and `**`. */
 export const zPathPattern = zText.refine((p) => !hasUnsafePart(p), "the pattern must be relative and normalized");
 

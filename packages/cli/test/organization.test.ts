@@ -78,7 +78,7 @@ describe("harness policy test", () => {
   it("POL-11 code 0 only if each case agrees, with no organization and no token", () => {
     const home = tempFolder(), repo = repository({ ".harness/policy.yaml": POLICY_TEXT, ".harness/policy-tests.yaml": TABLE("deny"), "sub/x": "" });
     const good = harness(home, join(repo.dir, "sub"), "policy", "test");
-    expect([good.code, good.out]).toEqual([0, expect.stringContaining("1 cases of the table and 15 cases of the baseline: 0 failed")]);
+    expect([good.code, good.out]).toEqual([0, expect.stringContaining("1 cases of the table and 16 cases of the baseline: 0 failed")]);
     expect(good.out).toContain("(repository.git.push.deny.main)");
     expect(good.out).not.toContain("\u001b");
     repo.write({ ".harness/policy-tests.yaml": TABLE("allow") });

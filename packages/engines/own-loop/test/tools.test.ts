@@ -66,11 +66,31 @@ describe("SBX-6 the loop does not trust a path or a tool", () => {
   });
   it("SBX-6 a path outside of the worktree goes to the gate, but never to a tool, also if the gate permits it", async () => {
     const s = setup();
-    const paths = ["/etc/passwd", "../a", "b/../a.txt", "/workspace/../a", "/workspace2/a", "a\\b", "a\0b", ".", "/workspace/", "//workspace/a"];
+    const paths = ["/etc/passwd", "../a", "b/../a.txt", "/workspace/../a", "/workspace2/a", "a\\b", "a\0b", "a/..", "..", "//workspace/a"];
     for (const path of paths) expect((await s.run("read", { path })).ok, path).toBe(false);
     expect(s.asked).toHaveLength(paths.length);
     expect(s.asked.every((a) => a.resolution?.status !== "resolved" || a.resolution.location !== "worktree")).toBe(true);
     expect(s.tools.calls).toEqual([]);
+  });
+  it("RUN-5 SBX-6 a read lists the root of the repository, also in planning, and a write or an edit never gets it", async () => {
+    for (const phase of ["planning", "running"] as const) {
+      const s = setup({ phase });
+      for (const path of [".", "./", "/workspace", "/workspace/"]) {
+        const r = await s.run("read", { path });
+        expect(r.ok, path).toBe(true);
+        expect(r.text).toContain('from "read ."]\n');
+        expect(r.text).toContain("a.txt\n");
+      }
+      expect(new Set(s.asked.map((a) => JSON.stringify(a.resolution)))).toEqual(new Set(['{"status":"resolved","location":"worktree","path":"."}']));
+      expect(new Set(s.tools.calls)).toEqual(new Set(["read ."]));
+    }
+    const s = setup();
+    for (const [name, input] of [["write", { path: ".", content: "x" }], ["edit", { path: "/workspace", old_text: "a", new_text: "b" }]] as const) expect((await s.run(name, input)).ok, name).toBe(false);
+    expect(s.asked.every((a) => a.resolution?.status === "unresolved")).toBe(true);
+    expect(s.tools.calls).toEqual([]);
+    const denied = setup({ gate: () => Promise.resolve({ decision: "deny", rule_id: "repo.no" }) });
+    expect((await denied.run("read", { path: "." })).ok).toBe(false);
+    expect(denied.tools.calls).toEqual([]);
   });
   it("SBX-6 the refusals of the tools come back to the model as errors", async () => {
     const s = setup();

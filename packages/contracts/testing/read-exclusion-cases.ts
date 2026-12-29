@@ -16,6 +16,7 @@ const inTree = (path: string): PathResolution => ({ status: "resolved", location
 
 export const READ_EXCLUSION_CASES: readonly ReadCase[] = [
   { name: "a source file", resolution: inTree("src/billing/total.ts"), expected: "default-allow" },
+  { name: "the top folder", resolution: inTree("."), expected: "default-allow" },
   { name: "an example environment file", resolution: inTree(".env.example"), expected: "default-allow" },
   { name: "an environment file", resolution: inTree(".env"), expected: "credential" },
   { name: "a local environment file in a module", resolution: inTree("apps/web/.env.local"), expected: "credential" },

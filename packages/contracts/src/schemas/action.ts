@@ -1,7 +1,7 @@
 // @req POL-2, POL-13, POL-20
 import { z } from "zod";
 import { type Sha256, hashData } from "../formats/canonical.ts";
-import { zRepoPath, zSha256, zText } from "./common.ts";
+import { ROOT_FOLDER, zRepoPath, zSha256, zText } from "./common.ts";
 
 export const ACTION_KINDS = [
   "fs.read", "fs.write", "fs.delete", "shell.exec", "git.commit", "git.push", "net.fetch", "mcp.call", "pr.open",
@@ -27,9 +27,10 @@ export function baseClass(kind: ActionKind, forced = false): ActionClass {
 /**
  * The result of the path resolution of POL-22. The runtime resolves the path before it asks for a decision.
  * A path that is not resolved has no other data, so it cannot look like a path in the worktree.
+ * `ROOT_FOLDER` is the top folder of the worktree. A rule such as `**` applies to it as to each other path.
  */
 export const zPathResolution = z.union([
-  z.strictObject({ status: z.literal("resolved"), location: z.literal("worktree"), path: zRepoPath }),
+  z.strictObject({ status: z.literal("resolved"), location: z.literal("worktree"), path: zRepoPath.or(z.literal(ROOT_FOLDER)) }),
   z.strictObject({ status: z.literal("resolved"), location: z.enum(["other-run", "harness", "outside"]) }),
   z.strictObject({ status: z.literal("unresolved"), reason: z.enum(["not-found", "loop", "ambiguous", "error"]) }),
 ]);
@@ -49,7 +50,8 @@ export const zAction = z
   })
   .refine((a) => a.forced === undefined || a.kind === "git.push", "only git.push can be forced")
   .refine((a) => isAtLeast(a.class, baseClass(a.kind, a.forced)), "the class is less strict than the class of the action")
-  .refine((a) => (a.resolution !== undefined) === isFile(a.kind), "exactly the file actions have a path resolution");
+  .refine((a) => (a.resolution !== undefined) === isFile(a.kind), "exactly the file actions have a path resolution")
+  .refine((a) => a.kind === "fs.read" || a.resolution?.status !== "resolved" || a.resolution.location !== "worktree" || a.resolution.path !== ROOT_FOLDER, "only a read can name the top folder");
 export type Action = z.infer<typeof zAction>;
 
 /** Names one action with its full input. A decision for one digest does not apply to a different input (RUN-6). */

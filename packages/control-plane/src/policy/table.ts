@@ -2,7 +2,7 @@
 import { posix } from "node:path";
 import {
   ACTION_KINDS, type Action, type ActionKind, type GateDecision, type PathResolution, type PolicyTests, type ReadExclusionKind,
-  actionDigest, baseClass, compileNetwork, exclusionRuleId, policyTestsFormat, zRepoPath,
+  ROOT_FOLDER, actionDigest, baseClass, compileNetwork, exclusionRuleId, policyTestsFormat, zRepoPath,
 } from "@harness/contracts";
 import { readYaml } from "../yaml.ts";
 import type { ScopedLayer } from "./compile.ts";
@@ -20,6 +20,7 @@ export interface BaselineCase {
 /** The same data as `READ_EXCLUSION_CASES` of the contracts. Production code cannot import that entry point; a test compares the two. */
 export const BASELINE_CASES: readonly BaselineCase[] = [
   { name: "a source file", resolution: inTree("src/billing/total.ts"), expected: "default-allow" },
+  { name: "the top folder", resolution: inTree("."), expected: "default-allow" },
   { name: "an example environment file", resolution: inTree(".env.example"), expected: "default-allow" },
   { name: "an environment file", resolution: inTree(".env"), expected: "credential" },
   { name: "a local environment file in a module", resolution: inTree("apps/web/.env.local"), expected: "credential" },
@@ -38,17 +39,18 @@ export const BASELINE_CASES: readonly BaselineCase[] = [
 
 export const readPolicyTests = (text: string, where: string): PolicyTests => readYaml(text, where, (data) => policyTestsFormat.read(data));
 
-/** The table names a path with no file system: `..` is resolved, and a link is not possible. */
-function resolutionOf(target: string): PathResolution {
+/** The table names a path with no file system: `..` is resolved, and a link is not possible. Only a read can name the top folder. */
+function resolutionOf(kind: ActionKind, target: string): PathResolution {
   const path = posix.normalize(target).replace(/\/$/, "");
   if (posix.isAbsolute(target) || path === ".." || path.startsWith("../")) return { status: "resolved", location: "outside" };
+  if (path === ROOT_FOLDER && kind === "fs.read") return inTree(ROOT_FOLDER);
   return zRepoPath.safeParse(path).success ? inTree(path) : { status: "unresolved", reason: "ambiguous" };
 }
 
 function actionOf(kind: ActionKind, target: string, forced?: true): Action {
   return {
     kind, class: baseClass(kind, forced), target, digest: actionDigest(kind, target, {}),
-    ...(forced === undefined ? {} : { forced }), ...(kind.startsWith("fs.") ? { resolution: resolutionOf(target) } : {}),
+    ...(forced === undefined ? {} : { forced }), ...(kind.startsWith("fs.") ? { resolution: resolutionOf(kind, target) } : {}),
   };
 }
 
